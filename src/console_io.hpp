@@ -57,11 +57,17 @@ public:
     void start();
     void stop();
 
-    // Console & game lifecycle
+    // Console & game lifecycle (full control)
     bool kill_game(pid_t pid, std::string& err);
     bool launch_game(const std::string& title_id, std::string& err);
+    bool suspend_game(pid_t pid, std::string& err);
+    bool resume_game(pid_t pid, std::string& err);
     bool restart_game(std::string& err);
     bool reboot_console(std::string& err);
+    bool shutdown_console(std::string& err);
+    std::string list_installed_apps_json() const;
+    bool install_pkg(const std::string& pkg_path, std::string& err);
+    bool install_title_dir(const std::string& title_id, const std::string& base_dir, std::string& err);
 
     // Crash/hang & Panic Watchdog
     CrashReport last_crash() const;

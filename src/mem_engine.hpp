@@ -147,11 +147,17 @@ public:
     bool remove_hook(uint64_t id, std::string& err_code, std::string& err_hint);
     std::vector<HookEntry> list_hooks() const;
 
-    // Debugger controls: pause / resume / regs / single-step (game-process locked)
+    // Debugger controls: pause / resume / regs / single-step / threads / backtrace / INT3 bp / open files
     bool debug_pause(pid_t pid, std::string& err_code, std::string& err_hint);
     bool debug_resume(pid_t pid, std::string& err_code, std::string& err_hint);
     bool debug_regs_json(pid_t pid, std::string& out_json, std::string& err_code, std::string& err_hint);
     bool debug_step_json(pid_t pid, std::string& out_json, std::string& err_code, std::string& err_hint);
+    bool debug_threads_json(pid_t pid, std::string& out_json, std::string& err_code, std::string& err_hint);
+    bool debug_backtrace_json(pid_t pid, int32_t lwpid, size_t max_frames,
+                              std::string& out_json, std::string& err_code, std::string& err_hint);
+    bool debug_sw_breakpoint(pid_t pid, uint64_t addr, bool is_rva, uint32_t timeout_ms,
+                             std::string& out_json, std::string& err_code, std::string& err_hint);
+    std::string list_open_files_json(pid_t pid) const;
 
     // Fast In-ELF Pointer Scanner (finds pointers to [target - max_off .. target])
     bool scan_pointers_json(pid_t pid, uint64_t target_addr, uint64_t max_offset, size_t max_results,

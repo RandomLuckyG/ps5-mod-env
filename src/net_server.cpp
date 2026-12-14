@@ -6,6 +6,7 @@
 #include "vfs_save.hpp"
 #include "console_io.hpp"
 #include "selftest.hpp"
+#include "ftp_server.hpp"
 #include "webui.hpp"
 
 #include <sys/socket.h>
@@ -475,7 +476,8 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     if (req.method == "GET" && req.path == "/health") {
         resp.body = ok_resp("{\"status\":\"up\",\"version\":" + json_str(PS5_MOD_ENV_VERSION) +
                             ",\"http_port\":" + std::to_string(http_port_) +
-                            ",\"bin_port\":" + std::to_string(bin_port_) + "}");
+                            ",\"bin_port\":" + std::to_string(bin_port_) +
+                            ",\"ftp_port\":" + std::to_string(FtpServer::instance().active_port()) + "}");
         return resp;
     }
 
@@ -491,6 +493,7 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
             "\"version\":" + json_str(PS5_MOD_ENV_VERSION) + ","
             "\"http_port\":" + std::to_string(http_port_) + ","
             "\"bin_port\":" + std::to_string(bin_port_) + ","
+            "\"ftp_port\":" + std::to_string(FtpServer::instance().active_port()) + ","
             "\"services\":" + ConsoleIO::instance().detect_services_json() + ","
             "\"safety\":{\"fs_write_whitelist\":[\"/data/\",\"/mnt/usb0/\"],\"game_proc_lock\":true,\"unsafe_mode\":" +
             std::string(SafetyGuard::instance().config().unsafe_mode ? "true" : "false") + "},"
@@ -1168,6 +1171,48 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         resp.body = ok_resp(out_j);
         return resp;
     }
+    if (req.method == "GET" && req.path == "/debug/threads") {
+        pid_t pid = resolve_pid_arg(jbody, req);
+        std::string out_j, ec, eh;
+        if (!MemEngine::instance().debug_threads_json(pid, out_j, ec, eh)) {
+            resp.status = (ec == "E_SYS_PROC_LOCKED") ? 403 : 500;
+            resp.body = err_resp(ec, eh);
+            return resp;
+        }
+        resp.body = ok_resp(out_j);
+        return resp;
+    }
+    if (req.method == "GET" && req.path == "/debug/backtrace") {
+        pid_t pid = resolve_pid_arg(jbody, req);
+        int32_t lwpid = req.params.count("lwpid") ? atoi(req.params.at("lwpid").c_str()) : 0;
+        std::string out_j, ec, eh;
+        if (!MemEngine::instance().debug_backtrace_json(pid, lwpid, 16, out_j, ec, eh)) {
+            resp.status = (ec == "E_SYS_PROC_LOCKED") ? 403 : 500;
+            resp.body = err_resp(ec, eh);
+            return resp;
+        }
+        resp.body = ok_resp(out_j);
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/debug/bp") {
+        pid_t pid = resolve_pid_arg(jbody, req);
+        std::string out_j, ec, eh;
+        if (!MemEngine::instance().debug_sw_breakpoint(
+                pid, jbody.u64("addr", 0), jbody.boolean("is_rva", true),
+                static_cast<uint32_t>(jbody.i64("timeout_ms", 4000)), out_j, ec, eh)) {
+            resp.status = (ec == "E_SYS_PROC_LOCKED") ? 403 : 500;
+            resp.body = err_resp(ec, eh);
+            return resp;
+        }
+        resp.body = ok_resp(out_j);
+        return resp;
+    }
+    if (req.method == "GET" && req.path == "/proc/files") {
+        pid_t pid = resolve_pid_arg(jbody, req);
+        resp.body = ok_resp("{\"pid\":" + std::to_string(pid) + ",\"files\":" +
+                            MemEngine::instance().list_open_files_json(pid) + "}");
+        return resp;
+    }
 
     // === WATCHPOINTS ===
     if (req.method == "POST" && req.path == "/watchpoint/set") {
@@ -1436,6 +1481,46 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         std::string err;
         bool ok = ConsoleIO::instance().reboot_console(err);
         resp.body = ok ? ok_resp("{\"rebooting\":true}") : err_resp("E_CONSOLE_OP", err);
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/console/shutdown") {
+        std::string err;
+        bool ok = ConsoleIO::instance().shutdown_console(err);
+        resp.body = ok ? ok_resp("{\"shutting_down\":true}") : err_resp("E_CONSOLE_OP", err);
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/console/suspend") {
+        std::string err;
+        bool ok = ConsoleIO::instance().suspend_game(static_cast<pid_t>(jbody.i64("pid", -1)), err);
+        resp.body = ok ? ok_resp("{\"suspended\":true}") : err_resp("E_CONSOLE_OP", err);
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/console/resume") {
+        std::string err;
+        bool ok = ConsoleIO::instance().resume_game(static_cast<pid_t>(jbody.i64("pid", -1)), err);
+        resp.body = ok ? ok_resp("{\"resumed\":true}") : err_resp("E_CONSOLE_OP", err);
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/console/toast") {
+        std::string msg = jbody.str("msg", "");
+        if (!msg.empty()) notify_toast(msg);
+        resp.body = ok_resp("{\"sent\":true}");
+        return resp;
+    }
+    if (req.method == "GET" && req.path == "/apps/list") {
+        resp.body = ok_resp("{\"apps\":" + ConsoleIO::instance().list_installed_apps_json() + "}");
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/pkg/install") {
+        std::string err;
+        bool ok = ConsoleIO::instance().install_pkg(jbody.str("path", ""), err);
+        resp.body = ok ? ok_resp("{\"installing\":true}") : err_resp("E_PKG_INSTALL", err);
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/pkg/install_dir") {
+        std::string err;
+        bool ok = ConsoleIO::instance().install_title_dir(jbody.str("title_id", ""), jbody.str("base_dir", "/user/app/"), err);
+        resp.body = ok ? ok_resp("{\"installed\":true}") : err_resp("E_PKG_INSTALL", err);
         return resp;
     }
     if (req.method == "GET" && req.path == "/console/crash") {

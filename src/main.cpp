@@ -4,6 +4,7 @@
 #include "mem_engine.hpp"
 #include "injector.hpp"
 #include "console_io.hpp"
+#include "ftp_server.hpp"
 #include "net_server.hpp"
 
 #include <signal.h>
@@ -31,6 +32,7 @@ int main(int argc, char* argv[]) {
     ps5mod::MemEngine::instance().start();
     ps5mod::Injector::instance().start();
     ps5mod::ConsoleIO::instance().start();
+    ps5mod::FtpServer::instance().start(1337);
 
     const auto& cfg = ps5mod::SafetyGuard::instance().config();
     if (!ps5mod::NetServer::instance().start(cfg.http_port, cfg.bin_port)) {
@@ -39,8 +41,9 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    std::string ready_msg = "ps5_mod_env v" PS5_MOD_ENV_VERSION " ready on :" +
-                            std::to_string(ps5mod::NetServer::instance().active_http_port());
+    std::string ready_msg = "ps5_mod_env v" PS5_MOD_ENV_VERSION " ready HTTP:" +
+                            std::to_string(ps5mod::NetServer::instance().active_http_port()) +
+                            " FTP:" + std::to_string(ps5mod::FtpServer::instance().active_port());
     ps5mod::LogHub::instance().push("daemon", "INFO", ready_msg);
     ps5mod::notify_toast(ready_msg);
 
@@ -50,6 +53,7 @@ int main(int argc, char* argv[]) {
 
     ps5mod::LogHub::instance().push("daemon", "INFO", "Shutting down cleanly...");
     ps5mod::NetServer::instance().stop();
+    ps5mod::FtpServer::instance().stop();
     ps5mod::ConsoleIO::instance().stop();
     ps5mod::Injector::instance().stop();
     ps5mod::MemEngine::instance().stop();
