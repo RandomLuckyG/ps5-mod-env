@@ -188,6 +188,20 @@ class PS5Client:
             buf.extend(chunk)
         return bytes(buf)
 
+    def send_payload(self, local_path: Path, port: int = 0) -> Dict[str, Any]:
+        """Send an .elf or .bin payload to the PS5 loader (auto-detects 9021/9020/9022/9023 if port=0)."""
+        data = local_path.read_bytes()
+        ports = [port] if port > 0 else [9021, 9020, 9022, 9023]
+        last_err = ""
+        for p in ports:
+            try:
+                with socket.create_connection((self.host, p), timeout=4.0) as s:
+                    s.sendall(data)
+                return {"ok": True, "port": p, "bytes": len(data), "file": str(local_path)}
+            except Exception as e:
+                last_err = str(e)
+        return {"ok": False, "code": "E_LOADER_UNREACHABLE", "hint": f"Tried ports {ports}: {last_err}"}
+
     def dump_eboot(self, pid: Optional[int] = None, out_path: Optional[Path] = None) -> Path:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         cmd = f"DUMP_EBOOT {pid}" if pid else "DUMP_EBOOT"
@@ -467,6 +481,54 @@ def scan_xrefs(binary: bytes, target_rva: int, limit: int = 64) -> List[Dict[str
                 xrefs.append({"rva": hex(i), "type": "CALL" if b == 0xE8 else "JMP", "target_rva": hex(target_rva)})
         i += 1
     return xrefs
+
+
+def generate_unique_aob(binary: bytes, target_rva: int, min_len: int = 12, max_len: int = 32) -> Dict[str, Any]:
+    """Generate a unique wildcarded x86-64 AOB signature at target_rva (masks disp32/rel32)."""
+    if target_rva < 0 or target_rva + min_len > len(binary):
+        return {"ok": False, "error": "target_rva out of bounds"}
+    chunk = binary[target_rva : min(len(binary), target_rva + max_len)]
+    # Mask 4-byte displacements on CALL/JMP (E8/E9) and RIP-relative LEA (48/4C 8D 05/0D/...)
+    wild = [False] * len(chunk)
+    i = 0
+    while i < len(chunk):
+        if chunk[i] in (0xE8, 0xE9) and i + 5 <= len(chunk):
+            for k in range(i + 1, i + 5):
+                wild[k] = True
+            i += 5
+        elif chunk[i] in (0x48, 0x4C) and i + 7 <= len(chunk) and chunk[i + 1] == 0x8D and (chunk[i + 2] & 0xC7) == 0x05:
+            for k in range(i + 3, i + 7):
+                wild[k] = True
+            i += 7
+        else:
+            i += 1
+
+    for length in range(min_len, len(chunk) + 1):
+        pat = chunk[:length]
+        w = wild[:length]
+        # Count occurrences in binary
+        matches = 0
+        pos = 0
+        anchor = pat[0]
+        while True:
+            idx = binary.find(bytes([anchor]), pos)
+            if idx < 0 or idx + length > len(binary):
+                break
+            ok = True
+            for j in range(1, length):
+                if not w[j] and binary[idx + j] != pat[j]:
+                    ok = False
+                    break
+            if ok:
+                matches += 1
+                if matches > 1:
+                    break
+            pos = idx + 1
+        if matches == 1:
+            tokens = ["??" if w[j] else f"{pat[j]:02X}" for j in range(length)]
+            return {"ok": True, "rva": hex(target_rva), "length": length, "unique": True, "aob": " ".join(tokens)}
+    tokens = ["??" if wild[j] else f"{chunk[j]:02X}" for j in range(len(chunk))]
+    return {"ok": True, "rva": hex(target_rva), "length": len(chunk), "unique": False, "aob": " ".join(tokens)}
 
 
 def resolve_pointer_chain(client: PS5Client, pid: Optional[int], base_rva: int, offsets: List[int]) -> Dict[str, Any]:
@@ -945,6 +1007,10 @@ MCP_TOOLS = [
     {"name": "ps5_pad_send", "description": "Send Virtual DualSense button press / combo (optionally with delay + read/screenshot).", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "capture": {"type": "boolean"}}}},
     {"name": "ps5_pad_and_see", "description": "AI Vision-Action loop in 1 call: press Virtual DualSense button(s), wait delay_ms, and immediately grab a live screenshot to PC so the AI can decide the next button.", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "out_path": {"type": "string"}, "max_dim": {"type": "integer"}}, "required": ["buttons"]}},
     {"name": "ps5_scan_pointer_chain", "description": "Recursive multi-level pointer scanner (depth 1-4) tracing a dynamic heap address back to static eboot.bin+RVA.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "max_depth": {"type": "integer"}, "max_offset": {"type": "integer"}}, "required": ["addr"]}},
+    {"name": "ps5_send_payload", "description": "Send an .elf or .bin payload to the PS5 loader (auto-detects ports 9021/9020/9022/9023 or uses explicit port).", "inputSchema": {"type": "object", "properties": {"local_path": {"type": "string"}, "remote_path": {"type": "string"}, "port": {"type": "integer"}}}},
+    {"name": "ps5_gen_aob", "description": "Auto-generate a unique wildcarded x86-64 AOB signature from a cached eboot.bin at target_rva.", "inputSchema": {"type": "object", "properties": {"eboot_path": {"type": "string"}, "target_rva": {"type": "string"}}, "required": ["eboot_path", "target_rva"]}},
+    {"name": "ps5_storage_info", "description": "Get free and total storage (MiB) on /data, /user, and /mnt/usb0.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "ps5_pad_control", "description": "Manage OS Virtual DualSense: action = open | close | status | bind | evict.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "device_id": {"type": "string"}, "user_id": {"type": "integer"}}, "required": ["action"]}},
     {"name": "ps5_selftest", "description": "Run internal /selftest/run suite on PS5 daemon.", "inputSchema": {"type": "object", "properties": {}}},
 ]
 
@@ -1110,6 +1176,19 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
             if not frontier or len(chains) >= 16:
                 break
         return {"ok": True, "static_chains": chains, "count": len(chains)}
+    if name == "ps5_send_payload":
+        if args.get("local_path"):
+            return client.send_payload(Path(args["local_path"]), int(args.get("port", 0)))
+        return client.request_json("POST", "/payload/send", body={"path": args.get("remote_path", ""), "port": int(args.get("port", 0))})
+    if name == "ps5_gen_aob":
+        return generate_unique_aob(Path(args["eboot_path"]).read_bytes(), int(str(args["target_rva"]), 0))
+    if name == "ps5_storage_info":
+        return client.request_json("GET", "/console/storage")
+    if name == "ps5_pad_control":
+        act = args.get("action", "status")
+        if act == "status":
+            return client.request_json("GET", "/pad/status")
+        return client.request_json("POST", f"/pad/{act}", body=args)
     if name == "ps5_selftest":
         return client.request_json("POST", "/selftest/run", body={})
     return {"ok": False, "code": "E_UNKNOWN_TOOL", "hint": f"Unknown tool: {name}"}
@@ -1222,6 +1301,14 @@ def main() -> int:
     p_grab.add_argument("--max-dim", type=int, default=1280)
     p_grab.add_argument("--watch", type=float, default=0.0, help="Continuously grab every N seconds")
 
+    p_pay = sub.add_parser("send-payload", help="Send .elf/.bin payload to PS5 (auto-probes 9021/9020/9022/9023)")
+    p_pay.add_argument("path", type=Path)
+    p_pay.add_argument("--port", type=int, default=0)
+
+    p_aob = sub.add_parser("gen-aob", help="Generate unique wildcarded AOB signature from cached eboot.bin")
+    p_aob.add_argument("eboot", type=Path)
+    p_aob.add_argument("target_rva")
+
     args = ap.parse_args()
     client = PS5Client(args.host, args.api_key, args.port, args.bin_port)
 
@@ -1281,6 +1368,12 @@ def main() -> int:
             res = client.grab_screenshot(args.out, trigger=not args.no_trigger, crop=crop, max_dim=args.max_dim)
             print(json.dumps(res, indent=2))
             return 0 if res.get("ok") else 1
+    elif args.cmd == "send-payload":
+        res = client.send_payload(args.path, args.port)
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    elif args.cmd == "gen-aob":
+        print(json.dumps(generate_unique_aob(args.eboot.read_bytes(), int(args.target_rva, 0)), indent=2))
     else:
         ap.print_help()
     return 0

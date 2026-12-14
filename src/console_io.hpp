@@ -68,6 +68,8 @@ public:
     std::string list_installed_apps_json() const;
     bool install_pkg(const std::string& pkg_path, std::string& err);
     bool install_title_dir(const std::string& title_id, const std::string& base_dir, std::string& err);
+    bool send_local_payload(const std::string& payload_path, uint16_t port, uint16_t& used_port_out, std::string& err);
+    std::string get_storage_json() const;
 
     // Crash/hang & Panic Watchdog
     CrashReport last_crash() const;
@@ -77,6 +79,8 @@ public:
     // Virtual DualSense controller (OS-level libScePad virtual device + IPC fallback)
     bool init_virtual_pad(std::string& detail_out);
     void close_virtual_pad();
+    bool bind_virtual_pad(uint64_t device_id, int32_t user_id, std::string& detail_out);
+    bool evict_pad_device(uint64_t device_id, std::string& detail_out);
     bool inject_pad(const PadState& st, int32_t user_id, std::string& err);
     bool start_pad_record();
     std::vector<PadMacroEvent> stop_pad_record();
