@@ -4,7 +4,9 @@
 #include "safety.hpp"
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/reboot.h>
@@ -18,6 +20,14 @@ int  sceKernelGetCpuTemperature(int* temp);
 int  sceKernelGetSocSensorTemperature(int sensor, int* temp);
 int  sceKernelLoadStartModule(const char* path, size_t args, const void* argp, uint32_t flags, void* opt, int* res);
 int  sceKernelDlsym(int handle, const char* symbol, void** addrp);
+
+int32_t scePadInit(void);
+int32_t scePadSetProcessPrivilege(int32_t privilege);
+int32_t scePadVirtualDeviceAddDevice(void* param, int32_t device_type);
+int32_t scePadVirtualDeviceInsertData(int32_t handle, const void* data);
+int32_t scePadVirtualDeviceDeleteDevice(int32_t handle);
+int     sceUserServiceInitialize(void* param);
+int     sceUserServiceGetForegroundUser(int* user_id);
 }
 
 struct ps5_lnc_launch_param {
@@ -64,6 +74,7 @@ void ConsoleIO::start() {
 void ConsoleIO::stop() {
     if (!running_.exchange(false)) return;
     LogHub::instance().set_klog_callback(nullptr);
+    close_virtual_pad();
     pthread_join(watchdog_tid_, nullptr);
 }
 
@@ -434,6 +445,277 @@ bool ConsoleIO::install_title_dir(const std::string& title_id, const std::string
     return true;
 }
 
+// Real PS5 Virtual DualSense (libSceMbus + libScePad, 120-byte report @ 125Hz)
+struct Ps5PadTouch {
+    uint16_t x;
+    uint16_t y;
+    uint8_t  id;
+    uint8_t  reserved[3];
+};
+
+struct Ps5PadData {
+    uint32_t    buttons;
+    uint8_t     lx, ly, rx, ry;
+    uint8_t     l2, r2;
+    uint8_t     reserved0[2];
+    float       orientation[4];
+    float       acceleration[3];
+    float       angular_velocity[3];
+    uint8_t     touch_count;
+    uint8_t     reserved1[7];
+    Ps5PadTouch touch[2];
+    uint8_t     connected;
+    uint8_t     reserved2[3];
+    uint64_t    timestamp;
+    uint8_t     extension[16];
+    uint8_t     connected_count;
+    uint8_t     reserved3[15];
+};
+static_assert(sizeof(Ps5PadData) == 120, "PS5 pad_data must be exactly 120 bytes");
+
+struct Ps5AddDeviceParam {
+    int32_t size;
+    int32_t user_id;
+    int32_t unknown[6];
+};
+
+static pthread_mutex_t g_vpad_mu = PTHREAD_MUTEX_INITIALIZER;
+static bool g_vpad_libs_loaded = false;
+static bool g_vpad_open = false;
+static bool g_vpad_thread_started = false;
+static pthread_t g_vpad_tid{};
+static int32_t g_vpad_handle = -1;
+static uint64_t g_vpad_device_id = 0;
+static int32_t g_vpad_user_id = -1;
+static int32_t g_vpad_last_rc = 0;
+static std::string g_vpad_mode = "uninitialized";
+static Ps5PadData g_vpad_state{};
+static int32_t (*g_mbus_bind)(uint64_t, int32_t) = nullptr;
+static int32_t (*g_content_delete_by_path)(const char*) = nullptr;
+
+static uint64_t monotonic_us_now() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<uint64_t>(ts.tv_sec) * 1000000ULL + static_cast<uint64_t>(ts.tv_nsec) / 1000ULL;
+}
+
+static void pad_set_neutral(Ps5PadData* d) {
+    memset(d, 0, sizeof(*d));
+    d->lx = d->ly = d->rx = d->ry = 128;
+    d->orientation[3] = 1.0f;
+    d->acceleration[1] = 1.0f;
+    d->connected = 1;
+    d->connected_count = 1;
+}
+
+static int32_t pad_insert_stamped(int32_t handle, const Ps5PadData* d) {
+    Ps5PadData s = *d;
+    s.timestamp = monotonic_us_now();
+    return scePadVirtualDeviceInsertData(handle, &s);
+}
+
+static void* vpad_insert_loop(void*) {
+    while (true) {
+        pthread_mutex_lock(&g_vpad_mu);
+        if (g_vpad_open && g_vpad_handle >= 0) {
+            g_vpad_last_rc = pad_insert_stamped(g_vpad_handle, &g_vpad_state);
+        }
+        pthread_mutex_unlock(&g_vpad_mu);
+        usleep(8000); // 125Hz report rate
+    }
+    return nullptr;
+}
+
+static uint64_t parse_klog_device_added(const char* line) {
+    if (!strstr(line, "DEVICE_ADDED")) return 0;
+    const char* st = strstr(line, "subType");
+    if (!st) st = strstr(line, "deviceType");
+    if (st) {
+        st += strcspn(st, ":=");
+        if (strtoul(st + (*st != '\0'), nullptr, 0) != 22) return 0;
+    }
+    const char* id = strstr(line, "DeviceId");
+    if (!id) id = strstr(line, "deviceId");
+    if (!id) return 0;
+    id += strcspn(id, ":=");
+    return strtoull(id + (*id != '\0'), nullptr, 16);
+}
+
+static int open_klog_stream() {
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s >= 0) {
+        struct sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a.sin_port = htons(3232);
+        if (connect(s, reinterpret_cast<struct sockaddr*>(&a), sizeof(a)) == 0) return s;
+        close(s);
+    }
+    return open("/dev/klog", O_RDONLY | O_NONBLOCK);
+}
+
+static ssize_t read_klog_chunk(int fd, char* buf, size_t sz, int wait_ms) {
+    struct pollfd pfd{fd, POLLIN, 0};
+    if (poll(&pfd, 1, wait_ms) <= 0) return 0;
+    ssize_t n = read(fd, buf, sz);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
+    return n <= 0 ? -1 : n;
+}
+
+bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
+    if (g_vpad_open && g_vpad_handle >= 0) {
+        detail_out = "already_open handle=" + std::to_string(g_vpad_handle);
+        return true;
+    }
+
+    // Elevate credentials for libScePad / libSceMbus
+    pid_t mypid = getpid();
+    static const uint8_t kPrivCaps[16] = {
+        0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff
+    };
+    kernel_set_ucred_authid(mypid, 0x4800000000010003ULL);
+    kernel_set_ucred_caps(mypid, kPrivCaps);
+
+    if (!g_vpad_libs_loaded) {
+        void* mbus = dlopen("/system/common/lib/libSceMbus.sprx", RTLD_NOW | RTLD_GLOBAL);
+        if (!mbus) mbus = dlopen("libSceMbus.sprx", RTLD_NOW | RTLD_GLOBAL);
+        if (mbus) {
+            g_mbus_bind = reinterpret_cast<int32_t (*)(uint64_t, int32_t)>(dlsym(mbus, "sceMbusBindDeviceWithUserId"));
+        }
+        sceUserServiceInitialize(nullptr);
+        int32_t init_rc = scePadInit();
+        int32_t priv_rc = scePadSetProcessPrivilege(1);
+        g_vpad_last_rc = init_rc;
+        if (init_rc != 0) {
+            g_vpad_mode = "ipc_fallback";
+            detail_out = "scePadInit failed rc=" + hex_u64(static_cast<uint32_t>(init_rc));
+            return false;
+        }
+        (void)priv_rc;
+        g_vpad_libs_loaded = true;
+    }
+
+    int uid = SafetyGuard::instance().config().default_user_id;
+    if (uid <= 1) {
+        if (sceUserServiceGetForegroundUser(&uid) != 0) uid = -1;
+    }
+
+    // Use LogHub's shared klog cursor first (avoids competing with LogHub on klogsrv:3232!)
+    uint64_t klog_before = LogHub::instance().latest_id();
+    int kfd = -1;
+    if (!LogHub::instance().klog_active()) {
+        kfd = open_klog_stream();
+        if (kfd >= 0) {
+            char drain[1024];
+            while (read_klog_chunk(kfd, drain, sizeof(drain), 150) > 0) {}
+        }
+    }
+
+    Ps5AddDeviceParam param{};
+    param.size = static_cast<int32_t>(sizeof(param));
+    param.user_id = 1; // unassigned -> bind to foreground user via MBus
+    int32_t added = scePadVirtualDeviceAddDevice(&param, 3);
+    g_vpad_last_rc = added;
+
+    uint64_t dev_id = 0;
+    uint64_t deadline = monotonic_ms() + 2500;
+    while (dev_id == 0 && monotonic_ms() < deadline) {
+        // Check LogHub ring buffer first
+        auto kentries = LogHub::instance().query(klog_before, "klog", "DEVICE_ADDED", 16);
+        for (const auto& e : kentries) {
+            dev_id = parse_klog_device_added(e.message.c_str());
+            if (dev_id != 0) break;
+        }
+        if (dev_id != 0) break;
+        if (kfd >= 0) {
+            char line[1024];
+            size_t used = 0;
+            char chunk[512];
+            ssize_t n = read_klog_chunk(kfd, chunk, sizeof(chunk), 100);
+            for (ssize_t i = 0; i < n && dev_id == 0; ++i) {
+                if (chunk[i] != '\n' && used + 1 < sizeof(line)) { line[used++] = chunk[i]; continue; }
+                line[used] = '\0'; used = 0;
+                dev_id = parse_klog_device_added(line);
+            }
+        } else {
+            usleep(50000);
+        }
+    }
+    if (kfd >= 0) close(kfd);
+
+    if (dev_id != 0 && uid > 1 && g_mbus_bind) {
+        g_mbus_bind(dev_id, uid);
+    }
+
+    // Probe candidate insert handles (added, param.unknown, device_id low/high)
+    int32_t cands[10];
+    int ncand = 0;
+    if (added > 0) cands[ncand++] = added;
+    for (int i = 0; i < 6; ++i) if (param.unknown[i] > 0) cands[ncand++] = param.unknown[i];
+    if (dev_id != 0) {
+        cands[ncand++] = static_cast<int32_t>(dev_id & 0xFFFFFFFFULL);
+        if (dev_id >> 32) cands[ncand++] = static_cast<int32_t>(dev_id >> 32);
+    }
+
+    Ps5PadData neutral;
+    pad_set_neutral(&neutral);
+    int32_t handle = -1;
+    for (int i = 0; i < ncand; ++i) {
+        int32_t r = pad_insert_stamped(cands[i], &neutral);
+        if (r == 0) { handle = cands[i]; break; }
+    }
+
+    if (handle < 0) {
+        g_vpad_mode = "ipc_fallback";
+        detail_out = "add=" + hex_u64(static_cast<uint32_t>(added)) + " dev=" + hex_u64(dev_id) + " (no insert handle)";
+        LogHub::instance().push("daemon", "WARN", "Virtual DualSense: " + detail_out);
+        return false;
+    }
+
+    pthread_mutex_lock(&g_vpad_mu);
+    pad_set_neutral(&g_vpad_state);
+    g_vpad_handle = handle;
+    g_vpad_device_id = dev_id;
+    g_vpad_user_id = uid;
+    g_vpad_open = true;
+    g_vpad_mode = "os_virtual_pad";
+    if (!g_vpad_thread_started) {
+        g_vpad_thread_started = true;
+        pthread_create(&g_vpad_tid, nullptr, vpad_insert_loop, nullptr);
+        pthread_detach(g_vpad_tid);
+    }
+    pthread_mutex_unlock(&g_vpad_mu);
+
+    detail_out = "os_virtual_pad handle=" + hex_u64(static_cast<uint32_t>(handle)) +
+                 " dev=" + hex_u64(dev_id) + " user=" + hex_u64(static_cast<uint32_t>(uid));
+    LogHub::instance().push("daemon", "INFO", "Virtual DualSense ACTIVE: " + detail_out);
+    return true;
+}
+
+void ConsoleIO::close_virtual_pad() {
+    pthread_mutex_lock(&g_vpad_mu);
+    bool was = g_vpad_open;
+    int32_t h = g_vpad_handle;
+    g_vpad_open = false;
+    g_vpad_handle = -1;
+    g_vpad_mode = "closed";
+    pthread_mutex_unlock(&g_vpad_mu);
+    if (was && h >= 0) {
+        Ps5PadData neutral;
+        pad_set_neutral(&neutral);
+        pad_insert_stamped(h, &neutral);
+        scePadVirtualDeviceDeleteDevice(h);
+    }
+}
+
+std::string ConsoleIO::vpad_status_json() const {
+    return "{\"mode\":" + json_str(g_vpad_mode) +
+           ",\"handle\":" + std::to_string(g_vpad_handle) +
+           ",\"device_id\":" + json_str(hex_u64(g_vpad_device_id)) +
+           ",\"user_id\":" + json_str(hex_u64(static_cast<uint32_t>(g_vpad_user_id))) +
+           ",\"last_rc\":" + json_str(hex_u64(static_cast<uint32_t>(g_vpad_last_rc))) + "}";
+}
+
 bool ConsoleIO::inject_pad(const PadState& st, int32_t user_id, std::string& err) {
     {
         MutexGuard g(&mu_);
@@ -447,7 +729,29 @@ bool ConsoleIO::inject_pad(const PadState& st, int32_t user_id, std::string& err
             recorded_macro_.push_back(ev);
         }
     }
-    // Persist virtual pad state to shared IPC file for hooked SPRX pad injector
+
+    if (!g_vpad_open && g_vpad_mode == "uninitialized") {
+        std::string det;
+        init_virtual_pad(det);
+    }
+    if (g_vpad_open && g_vpad_handle >= 0) {
+        pthread_mutex_lock(&g_vpad_mu);
+        pad_set_neutral(&g_vpad_state);
+        g_vpad_state.buttons = st.buttons;
+        g_vpad_state.lx = st.lx; g_vpad_state.ly = st.ly;
+        g_vpad_state.rx = st.rx; g_vpad_state.ry = st.ry;
+        g_vpad_state.l2 = ((st.buttons & 0x100u) && st.l2 == 0) ? 255 : st.l2;
+        g_vpad_state.r2 = ((st.buttons & 0x200u) && st.r2 == 0) ? 255 : st.r2;
+        pthread_mutex_unlock(&g_vpad_mu);
+
+        if (st.buttons != 0 && st.hold_ms > 0) {
+            usleep(static_cast<useconds_t>(std::min<uint32_t>(st.hold_ms, 3000) * 1000));
+            pthread_mutex_lock(&g_vpad_mu);
+            pad_set_neutral(&g_vpad_state);
+            pthread_mutex_unlock(&g_vpad_mu);
+        }
+    }
+
     char buf[128];
     snprintf(buf, sizeof(buf), "%d %u %u %u %u %u %u %u %u\n",
              user_id, st.buttons, st.lx, st.ly, st.rx, st.ry, st.l2, st.r2, st.hold_ms);
@@ -530,42 +834,40 @@ bool ConsoleIO::find_latest_capture_file(std::string& path_out, time_t* mtime_ou
 }
 
 bool ConsoleIO::trigger_live_screenshot(std::string& detail_out) {
-    // Dynamically load libSceScreenShot.sprx and invoke sceScreenShotCapture (zero user interaction)
-    static int ss_handle = -1;
-    static int (*p_capture)(void) = nullptr;
-    static int (*p_capture_ex)(int) = nullptr;
+    // Hold Create button (0x00000001) on our OS Virtual DualSense for 1200ms (PS5 FW 13.60 proven!)
+    if (!g_vpad_open) {
+        std::string vdet;
+        init_virtual_pad(vdet);
+    }
+    if (g_vpad_open && g_vpad_handle >= 0) {
+        PadState ps{};
+        ps.buttons = 0x00000001u; // Create button
+        ps.hold_ms = 1200;
+        std::string perr;
+        inject_pad(ps, g_vpad_user_id, perr);
+        detail_out = "triggered via virtual Create button (1200ms)";
+        return true;
+    }
+    detail_out = "virtual pad unavailable for Create screenshot";
+    return false;
+}
 
-    if (ss_handle < 0) {
-        int res = 0;
-        ss_handle = sceKernelLoadStartModule("/system/common/lib/libSceScreenShot.sprx", 0, nullptr, 0, nullptr, &res);
-        if (ss_handle > 0) {
-            void* fn = nullptr;
-            if (sceKernelDlsym(ss_handle, "sceScreenShotCapture", &fn) == 0 && fn) {
-                p_capture = reinterpret_cast<int (*)()>(fn);
+static void delete_gallery_capture_cleanly(const std::string& path) {
+    if (!g_content_delete_by_path) {
+        void* cd = dlopen("/system/common/lib/libSceContentDelete.sprx", RTLD_NOW);
+        if (cd) {
+            auto init_fn = reinterpret_cast<int32_t (*)(void*)>(dlsym(cd, "sceContentDeleteInitialize"));
+            if (init_fn) {
+                uint64_t param[8]{};
+                param[1] = 0x4000;
+                init_fn(param);
             }
-            void* fn2 = nullptr;
-            if (sceKernelDlsym(ss_handle, "sceScreenShotEnable", &fn2) == 0 && fn2) {
-                reinterpret_cast<int (*)()>(fn2)();
-            }
-            void* fn3 = nullptr;
-            if (sceKernelDlsym(ss_handle, "sceScreenShotCaptureEx", &fn3) == 0 && fn3) {
-                p_capture_ex = reinterpret_cast<int (*)(int)>(fn3);
-            }
+            g_content_delete_by_path = reinterpret_cast<int32_t (*)(const char*)>(dlsym(cd, "sceContentDeleteByPath"));
         }
     }
-
-    if (p_capture) {
-        int rc = p_capture();
-        detail_out = "sceScreenShotCapture rc=" + std::to_string(rc);
-        return rc == 0;
+    if (g_content_delete_by_path) {
+        g_content_delete_by_path(path.c_str());
     }
-    if (p_capture_ex) {
-        int rc = p_capture_ex(0);
-        detail_out = "sceScreenShotCaptureEx rc=" + std::to_string(rc);
-        return rc == 0;
-    }
-    detail_out = "libSceScreenShot.sprx unavailable (falling back to latest av_contents capture)";
-    return false;
 }
 
 bool ConsoleIO::capture_screen(bool hash_only, int crop_x, int crop_y, int crop_w, int crop_h,
@@ -578,18 +880,17 @@ bool ConsoleIO::capture_screen(bool hash_only, int crop_x, int crop_y, int crop_
         std::string trig_detail;
         bool triggered = trigger_live_screenshot(trig_detail);
         if (triggered) {
-            // Wait up to 2500ms for new file to appear & stabilize on disk
-            uint64_t deadline = monotonic_ms() + 2500;
+            // Wait up to 6000ms for new capture file to appear & stabilize on disk
+            uint64_t deadline = monotonic_ms() + 6000;
             while (monotonic_ms() < deadline) {
                 std::string cur_path;
                 time_t cur_mtime = 0;
                 if (find_latest_capture_file(cur_path, &cur_mtime) &&
                     (cur_path != prev_path || cur_mtime > prev_mtime)) {
-                    // Brief stability wait so writer finishes flushing
-                    usleep(80000);
+                    usleep(120000);
                     break;
                 }
-                usleep(50000);
+                usleep(80000);
             }
         }
     }
@@ -642,6 +943,10 @@ bool ConsoleIO::capture_screen(bool hash_only, int crop_x, int crop_y, int crop_
     }
     if (!hash_only) {
         out.bytes = std::move(data);
+    }
+    // If we triggered a fresh capture, cleanly delete it from the PS5 gallery so it leaves zero clutter!
+    if (trigger_new && path != prev_path) {
+        delete_gallery_capture_cleanly(path);
     }
     return true;
 }

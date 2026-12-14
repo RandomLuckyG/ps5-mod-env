@@ -74,12 +74,15 @@ public:
     void on_fatal_klog_line(const std::string& trigger_line);
     bool crash_dir_ready() const;
 
-    // Virtual DualSense controller
+    // Virtual DualSense controller (OS-level libScePad virtual device + IPC fallback)
+    bool init_virtual_pad(std::string& detail_out);
+    void close_virtual_pad();
     bool inject_pad(const PadState& st, int32_t user_id, std::string& err);
     bool start_pad_record();
     std::vector<PadMacroEvent> stop_pad_record();
     bool replay_pad_macro(const std::vector<PadMacroEvent>& events, int32_t user_id, std::string& err);
     PadState current_pad_state() const;
+    std::string vpad_status_json() const;
 
     // Framebuffer / screenshot capture (supports zero-interaction programmatic trigger)
     bool trigger_live_screenshot(std::string& detail_out);

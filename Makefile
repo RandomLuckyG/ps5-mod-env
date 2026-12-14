@@ -26,7 +26,7 @@ OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SRCS))
 CXXFLAGS := -std=c++17 -Os -ffunction-sections -fdata-sections \
             -fno-exceptions -fno-rtti -Wall -Wextra -Wno-unused-parameter \
             -Isrc -DPS5_MOD_ENV_VERSION=\"1.1.0\"
-LDFLAGS  := -Wl,--gc-sections -lpthread
+LDFLAGS  := -Wl,--gc-sections -lpthread -lScePad -lSceUserService -ldl
 
 .PHONY: all clean deploy info
 
