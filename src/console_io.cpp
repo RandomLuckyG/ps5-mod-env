@@ -9,6 +9,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -28,6 +29,7 @@ int32_t scePadVirtualDeviceInsertData(int32_t handle, const void* data);
 int32_t scePadVirtualDeviceDeleteDevice(int32_t handle);
 int     sceUserServiceInitialize(void* param);
 int     sceUserServiceGetForegroundUser(int* user_id);
+int     sceUserServiceGetInitialUser(int* user_id);
 }
 
 struct ps5_lnc_launch_param {
@@ -491,6 +493,7 @@ static int32_t g_vpad_last_rc = 0;
 static std::string g_vpad_mode = "uninitialized";
 static Ps5PadData g_vpad_state{};
 static int32_t (*g_mbus_bind)(uint64_t, int32_t) = nullptr;
+static int32_t (*g_mbus_disconnect)(uint64_t) = nullptr;
 static int32_t (*g_content_delete_by_path)(const char*) = nullptr;
 
 static uint64_t monotonic_us_now() {
@@ -581,6 +584,7 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
         if (!mbus) mbus = dlopen("libSceMbus.sprx", RTLD_NOW | RTLD_GLOBAL);
         if (mbus) {
             g_mbus_bind = reinterpret_cast<int32_t (*)(uint64_t, int32_t)>(dlsym(mbus, "sceMbusBindDeviceWithUserId"));
+            g_mbus_disconnect = reinterpret_cast<int32_t (*)(uint64_t)>(dlsym(mbus, "sceMbusDisconnectDevice"));
         }
         sceUserServiceInitialize(nullptr);
         int32_t init_rc = scePadInit();
@@ -597,7 +601,9 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
 
     int uid = SafetyGuard::instance().config().default_user_id;
     if (uid <= 1) {
-        if (sceUserServiceGetForegroundUser(&uid) != 0) uid = -1;
+        if (sceUserServiceGetForegroundUser(&uid) != 0 || uid <= 1) {
+            if (sceUserServiceGetInitialUser(&uid) != 0) uid = -1;
+        }
     }
 
     // Use LogHub's shared klog cursor first (avoids competing with LogHub on klogsrv:3232!)
@@ -647,14 +653,16 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
         g_mbus_bind(dev_id, uid);
     }
 
-    // Probe candidate insert handles (added, param.unknown, device_id low/high)
-    int32_t cands[10];
+    // Probe candidate insert handles (added, param.unknown, device_id low/high, and small fallback indices)
+    int32_t cands[42];
     int ncand = 0;
     if (added > 0) cands[ncand++] = added;
     for (int i = 0; i < 6; ++i) if (param.unknown[i] > 0) cands[ncand++] = param.unknown[i];
     if (dev_id != 0) {
         cands[ncand++] = static_cast<int32_t>(dev_id & 0xFFFFFFFFULL);
         if (dev_id >> 32) cands[ncand++] = static_cast<int32_t>(dev_id >> 32);
+    } else {
+        for (int32_t k = 1; k <= 32 && ncand < 42; ++k) cands[ncand++] = k;
     }
 
     Ps5PadData neutral;
@@ -706,6 +714,133 @@ void ConsoleIO::close_virtual_pad() {
         pad_insert_stamped(h, &neutral);
         scePadVirtualDeviceDeleteDevice(h);
     }
+}
+
+bool ConsoleIO::bind_virtual_pad(uint64_t device_id, int32_t user_id, std::string& detail_out) {
+    if (!g_vpad_libs_loaded) {
+        std::string tmp;
+        init_virtual_pad(tmp);
+    }
+    if (user_id <= 1) {
+        if (sceUserServiceGetForegroundUser(&user_id) != 0 || user_id <= 1) {
+            sceUserServiceGetInitialUser(&user_id);
+        }
+    }
+    if (!g_mbus_bind || device_id == 0) {
+        detail_out = "mbus_bind unavailable or device_id=0";
+        return false;
+    }
+    int32_t rc = g_mbus_bind(device_id, user_id);
+    g_vpad_device_id = device_id;
+    g_vpad_user_id = user_id;
+    int32_t h = static_cast<int32_t>(device_id & 0xFFFFFFFFULL);
+    Ps5PadData neutral;
+    pad_set_neutral(&neutral);
+    if (pad_insert_stamped(h, &neutral) == 0) {
+        pthread_mutex_lock(&g_vpad_mu);
+        pad_set_neutral(&g_vpad_state);
+        g_vpad_handle = h;
+        g_vpad_open = true;
+        g_vpad_mode = "os_virtual_pad";
+        if (!g_vpad_thread_started) {
+            g_vpad_thread_started = true;
+            pthread_create(&g_vpad_tid, nullptr, vpad_insert_loop, nullptr);
+            pthread_detach(g_vpad_tid);
+        }
+        pthread_mutex_unlock(&g_vpad_mu);
+    }
+    detail_out = "bind_rc=" + hex_u64(static_cast<uint32_t>(rc)) + " handle=" + hex_u64(static_cast<uint32_t>(h));
+    return rc == 0;
+}
+
+bool ConsoleIO::evict_pad_device(uint64_t device_id, std::string& detail_out) {
+    if (!g_mbus_disconnect || device_id == 0) {
+        detail_out = "mbus_disconnect unavailable or device_id=0";
+        return false;
+    }
+    int32_t rc = g_mbus_disconnect(device_id);
+    detail_out = "disconnect_rc=" + hex_u64(static_cast<uint32_t>(rc));
+    return rc == 0;
+}
+
+bool ConsoleIO::send_local_payload(const std::string& payload_path, uint16_t port,
+                                   uint16_t& used_port_out, std::string& err) {
+    std::string canon, reason;
+    if (!SafetyGuard::instance().is_read_path_allowed(payload_path, canon, reason)) {
+        err = reason;
+        return false;
+    }
+    int ffd = open(canon.c_str(), O_RDONLY);
+    if (ffd < 0) { err = "Payload file not found: " + canon; return false; }
+    struct stat st{};
+    if (fstat(ffd, &st) != 0 || st.st_size <= 0 || st.st_size > 32 * 1024 * 1024) {
+        close(ffd);
+        err = "Invalid payload size";
+        return false;
+    }
+    std::vector<uint8_t> data(static_cast<size_t>(st.st_size));
+    size_t total = 0;
+    while (total < data.size()) {
+        ssize_t n = read(ffd, data.data() + total, data.size() - total);
+        if (n <= 0) break;
+        total += static_cast<size_t>(n);
+    }
+    close(ffd);
+    data.resize(total);
+
+    std::vector<uint16_t> ports;
+    if (port > 0) ports.push_back(port);
+    else ports = {9021, 9020, 9022, 9023};
+
+    for (uint16_t p : ports) {
+        int s = socket(AF_INET, SOCK_STREAM, 0);
+        if (s < 0) continue;
+        struct timeval tv{3, 0};
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        struct sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(p);
+        if (connect(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
+            size_t sent = 0;
+            bool ok = true;
+            while (sent < data.size()) {
+                ssize_t w = send(s, data.data() + sent, data.size() - sent, 0);
+                if (w <= 0) { ok = false; break; }
+                sent += static_cast<size_t>(w);
+            }
+            close(s);
+            if (ok) {
+                used_port_out = p;
+                LogHub::instance().push("daemon", "INFO", "Sent payload " + canon + " (" +
+                                        std::to_string(data.size()) + "B) to 127.0.0.1:" + std::to_string(p));
+                return true;
+            }
+        } else {
+            close(s);
+        }
+    }
+    err = "No payload loader listening on target port(s)";
+    return false;
+}
+
+std::string ConsoleIO::get_storage_json() const {
+    const char* mounts[] = {"/data", "/user", "/mnt/usb0"};
+    std::string arr = "[";
+    bool first = true;
+    for (const char* m : mounts) {
+        struct statvfs sv{};
+        if (statvfs(m, &sv) != 0) continue;
+        uint64_t total_mb = (static_cast<uint64_t>(sv.f_blocks) * sv.f_frsize) / (1024ULL * 1024ULL);
+        uint64_t free_mb  = (static_cast<uint64_t>(sv.f_bavail) * sv.f_frsize) / (1024ULL * 1024ULL);
+        if (!first) arr += ",";
+        first = false;
+        arr += "{\"mount\":" + json_str(m) +
+               ",\"total_mb\":" + std::to_string(total_mb) +
+               ",\"free_mb\":" + std::to_string(free_mb) + "}";
+    }
+    arr += "]";
+    return "{\"storage\":" + arr + "}";
 }
 
 std::string ConsoleIO::vpad_status_json() const {

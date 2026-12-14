@@ -1523,6 +1523,51 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         resp.body = ok ? ok_resp("{\"installed\":true}") : err_resp("E_PKG_INSTALL", err);
         return resp;
     }
+    if (req.method == "POST" && req.path == "/payload/send") {
+        uint16_t used_port = 0;
+        std::string err;
+        bool ok = ConsoleIO::instance().send_local_payload(
+            jbody.str("path", ""), static_cast<uint16_t>(jbody.i64("port", 0)), used_port, err);
+        resp.body = ok ? ok_resp("{\"sent\":true,\"port\":" + std::to_string(used_port) + "}")
+                       : err_resp("E_PAYLOAD_SEND", err);
+        return resp;
+    }
+    if (req.method == "GET" && req.path == "/console/storage") {
+        resp.body = ok_resp(ConsoleIO::instance().get_storage_json());
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/pad/open") {
+        std::string det;
+        bool ok = ConsoleIO::instance().init_virtual_pad(det);
+        resp.body = ok_resp("{\"opened\":" + std::string(ok ? "true" : "false") +
+                            ",\"detail\":" + json_str(det) +
+                            ",\"vpad\":" + ConsoleIO::instance().vpad_status_json() + "}");
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/pad/close") {
+        ConsoleIO::instance().close_virtual_pad();
+        resp.body = ok_resp("{\"closed\":true}");
+        return resp;
+    }
+    if (req.method == "GET" && req.path == "/pad/status") {
+        resp.body = ok_resp(ConsoleIO::instance().vpad_status_json());
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/pad/bind") {
+        std::string det;
+        bool ok = ConsoleIO::instance().bind_virtual_pad(
+            jbody.u64("device_id", 0), static_cast<int32_t>(jbody.i64("user_id", -1)), det);
+        resp.body = ok ? ok_resp("{\"bound\":true,\"detail\":" + json_str(det) + "}")
+                       : err_resp("E_VPAD_BIND", det);
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/pad/evict") {
+        std::string det;
+        bool ok = ConsoleIO::instance().evict_pad_device(jbody.u64("device_id", 0), det);
+        resp.body = ok ? ok_resp("{\"evicted\":true,\"detail\":" + json_str(det) + "}")
+                       : err_resp("E_VPAD_EVICT", det);
+        return resp;
+    }
     if (req.method == "GET" && req.path == "/console/crash") {
         auto c = ConsoleIO::instance().last_crash();
         resp.body = ok_resp("{\"has_crash\":" + std::string(c.has_crash ? "true" : "false") +

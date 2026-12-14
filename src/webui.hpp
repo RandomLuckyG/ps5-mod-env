@@ -30,7 +30,7 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
 </style>
 </head>
 <body>
-<h1>PS5 Mod Env <span class="badge" id="ver">v1.1.0 All-In-One</span></h1>
+<h1>PS5 Mod Env <span class="badge" id="ver">v1.2.0 All-In-One</span></h1>
 <div class="row">
   <button onclick="refreshAll()">Refresh</button>
   <button class="sec" onclick="runSelfTest()">Self-Test</button>
@@ -110,6 +110,7 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
       <button class="sec" onclick="api('/debug/threads').then(r=>$('watchOut').textContent=JSON.stringify(r.data,null,2))">Threads</button>
       <button class="sec" onclick="api('/debug/backtrace').then(r=>$('watchOut').textContent=JSON.stringify(r.data,null,2))">Backtrace</button>
       <button class="sec" onclick="api('/proc/files').then(r=>$('watchOut').textContent=JSON.stringify(r.data,null,2))">Open Files</button>
+      <button class="sec" onclick="api('/console/storage').then(r=>$('watchOut').textContent=JSON.stringify(r.data,null,2))">Storage</button>
     </div>
   </div>
   <div class="card">
