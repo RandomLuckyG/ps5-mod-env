@@ -126,6 +126,7 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
       <button class="sec" onclick="padBtn(1024)">L1</button>
       <button class="sec" onclick="padBtn(2048)">R1</button>
       <button class="sec" onclick="padBtn(8)">Options</button>
+      <button class="danger" onclick="padBtn(65536)">PS Button</button>
     </div>
   </div>
   <div class="card">

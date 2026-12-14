@@ -1573,7 +1573,7 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
             resp.body = ok_resp("{" + extra + "}");
             return resp;
         }
-        resp.body = ok_resp("{\"injected\":true}");
+        resp.body = ok_resp("{\"injected\":true,\"vpad\":" + ConsoleIO::instance().vpad_status_json() + "}");
         return resp;
     }
 

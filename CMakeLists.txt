@@ -38,7 +38,7 @@ target_compile_options(ps5_mod_env.elf PRIVATE
     -Wno-unused-parameter
 )
 target_link_options(ps5_mod_env.elf PRIVATE -Wl,--gc-sections)
-target_link_libraries(ps5_mod_env.elf PRIVATE pthread)
+target_link_libraries(ps5_mod_env.elf PRIVATE pthread ScePad SceUserService dl)
 
 set_target_properties(ps5_mod_env.elf PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/dist"
