@@ -40,7 +40,7 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
 <div class="grid">
   <div class="card">
     <h2>Active Game & Telemetry</h2>
-    <div class="kv" id="snap"><b>Status</b><span>Enter API Key & Connect</span></div>
+    <div class="kv" id="snap"><b>Status</b><span>Connecting...</span></div>
   </div>
   <div class="card">
     <h2>Drag & Drop SPRX / Patch Upload</h2>
@@ -205,15 +205,7 @@ async function freezeNow(){
   const hex=prompt('Hex bytes to freeze (e.g. e7030000 for 999):','e7030000');
   if(!hex)return;
   const r=await api('/mem/freeze','POST',{addr:$('wAddr').value.trim(),is_rva:$('wRva').checked,hex});
-  if(r.ok)async function loadApps(){
-  const r=await api('/apps/list');
-  if(!r.ok)return;
-  $('appSel').innerHTML=(r.data.apps||[]).map(a=>`<option value="${a.title_id}">${a.name} (${a.title_id})</option>`).join('');
-}
-function launchSel(){const tid=$('appSel').value;if(tid)api('/console/launch','POST',{title_id:tid});}
-function padBtn(mask){api('/pad/inject','POST',{buttons:mask,hold_ms:120});}
-loadApps();
-refreshAll();
+  if(r.ok)refreshAll();
 }
 let autoShotTimer=null;
 function toggleAutoShot(){
@@ -231,15 +223,7 @@ async function doScan(mode){
 }
 async function injectSprx(){
   const r=await api('/sprx/inject','POST',{path:$('sprxPath').value.trim()});
-  if(r.ok)async function loadApps(){
-  const r=await api('/apps/list');
-  if(!r.ok)return;
-  $('appSel').innerHTML=(r.data.apps||[]).map(a=>`<option value="${a.title_id}">${a.name} (${a.title_id})</option>`).join('');
-}
-function launchSel(){const tid=$('appSel').value;if(tid)api('/console/launch','POST',{title_id:tid});}
-function padBtn(mask){api('/pad/inject','POST',{buttons:mask,hold_ms:120});}
-loadApps();
-refreshAll();
+  if(r.ok)refreshAll();
 }
 const drop=$('drop'),fin=$('fileIn');
 drop.onclick=()=>fin.click();
