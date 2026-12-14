@@ -18,13 +18,14 @@ SRCS := \
 	src/vfs_save.cpp \
 	src/console_io.cpp \
 	src/selftest.cpp \
+	src/ftp_server.cpp \
 	src/net_server.cpp
 
 OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SRCS))
 
 CXXFLAGS := -std=c++17 -Os -ffunction-sections -fdata-sections \
             -fno-exceptions -fno-rtti -Wall -Wextra -Wno-unused-parameter \
-            -Isrc -DPS5_MOD_ENV_VERSION=\"1.0.0\"
+            -Isrc -DPS5_MOD_ENV_VERSION=\"1.1.0\"
 LDFLAGS  := -Wl,--gc-sections -lpthread
 
 .PHONY: all clean deploy info

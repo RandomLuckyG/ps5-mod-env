@@ -935,6 +935,16 @@ MCP_TOOLS = [
     {"name": "ps5_assemble_patch", "description": "Generate verified x86-64 patch bytes for presets: nop, ret_true, ret_false, ret_int, ret_float, jmp_short_always, jmp_never.", "inputSchema": {"type": "object", "properties": {"preset": {"type": "string"}, "value": {"type": "number"}, "length": {"type": "integer"}}, "required": ["preset"]}},
     {"name": "ps5_export_ct", "description": "Export a TitleID profile to a Cheat Engine .CT XML table.", "inputSchema": {"type": "object", "properties": {"title_id": {"type": "string"}}, "required": ["title_id"]}},
     {"name": "ps5_import_ct", "description": "Import a Cheat Engine .CT XML table into a TitleID profile.", "inputSchema": {"type": "object", "properties": {"title_id": {"type": "string"}, "ct_xml": {"type": "string"}}, "required": ["title_id", "ct_xml"]}},
+    {"name": "ps5_apps_list", "description": "List all installed PS5/PS4 games & apps (TitleID, name, version) on the console.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "ps5_console_control", "description": "Full console control: action = launch | kill | suspend | resume | restart | reboot | shutdown | toast.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "title_id": {"type": "string"}, "pid": {"type": "integer"}, "msg": {"type": "string"}}, "required": ["action"]}},
+    {"name": "ps5_pkg_install", "description": "Install a .pkg file from /data/ or /mnt/usb0/ (or an extracted TitleDir).", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "title_id": {"type": "string"}, "base_dir": {"type": "string"}}}},
+    {"name": "ps5_debug_threads", "description": "List all threads (LWPID, RIP, RVA, RSP, RBP) in the active game.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}}}},
+    {"name": "ps5_debug_backtrace", "description": "Unwind live call-stack backtrace (RVAs) of a game thread.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "lwpid": {"type": "integer"}}}},
+    {"name": "ps5_debug_breakpoint", "description": "Set a crash-safe 1-shot INT3 software breakpoint at addr/RVA and capture GPR+XMM regs.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "is_rva": {"type": "boolean"}, "timeout_ms": {"type": "integer"}}, "required": ["addr"]}},
+    {"name": "ps5_proc_files", "description": "List open file descriptors (archives, saves, sockets) in the target process.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}}}},
+    {"name": "ps5_pad_send", "description": "Send Virtual DualSense button press / combo (optionally with delay + read/screenshot).", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "capture": {"type": "boolean"}}}},
+    {"name": "ps5_pad_and_see", "description": "AI Vision-Action loop in 1 call: press Virtual DualSense button(s), wait delay_ms, and immediately grab a live screenshot to PC so the AI can decide the next button.", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "out_path": {"type": "string"}, "max_dim": {"type": "integer"}}, "required": ["buttons"]}},
+    {"name": "ps5_scan_pointer_chain", "description": "Recursive multi-level pointer scanner (depth 1-4) tracing a dynamic heap address back to static eboot.bin+RVA.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "max_depth": {"type": "integer"}, "max_offset": {"type": "integer"}}, "required": ["addr"]}},
     {"name": "ps5_selftest", "description": "Run internal /selftest/run suite on PS5 daemon.", "inputSchema": {"type": "object", "properties": {}}},
 ]
 
@@ -1045,6 +1055,61 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
         return {"ok": True, "ct_xml": export_cheat_table(args["title_id"])}
     if name == "ps5_import_ct":
         return import_cheat_table(args["ct_xml"], args["title_id"])
+    if name == "ps5_apps_list":
+        return client.request_json("GET", "/apps/list")
+    if name == "ps5_console_control":
+        act = args.get("action", "toast")
+        return client.request_json("POST", f"/console/{act}", body=args)
+    if name == "ps5_pkg_install":
+        if args.get("title_id"):
+            return client.request_json("POST", "/pkg/install_dir", body=args)
+        return client.request_json("POST", "/pkg/install", body=args)
+    if name == "ps5_debug_threads":
+        return client.request_json("GET", "/debug/threads", params={"pid": args.get("pid")})
+    if name == "ps5_debug_backtrace":
+        return client.request_json("GET", "/debug/backtrace", params={"pid": args.get("pid"), "lwpid": args.get("lwpid")})
+    if name == "ps5_debug_breakpoint":
+        return client.request_json("POST", "/debug/bp", body=args)
+    if name == "ps5_proc_files":
+        return client.request_json("GET", "/proc/files", params={"pid": args.get("pid")})
+    if name == "ps5_pad_send":
+        ep = "/pad/combo" if (args.get("delay_ms") or args.get("capture")) else "/pad/inject"
+        return client.request_json("POST", ep, body=args)
+    if name == "ps5_pad_and_see":
+        import time as _time
+        client.request_json("POST", "/pad/inject", body={
+            "buttons": int(args["buttons"]), "hold_ms": int(args.get("hold_ms", 120))
+        })
+        delay = int(args.get("delay_ms", 350))
+        if delay > 0:
+            _time.sleep(delay / 1000.0)
+        out_p = Path(args.get("out_path", str(CACHE_DIR / "ai_vision_step.jpg")))
+        return client.grab_screenshot(out_p, trigger=True, max_dim=int(args.get("max_dim", 1280)))
+    if name == "ps5_scan_pointer_chain":
+        max_depth = min(4, max(1, int(args.get("max_depth", 3))))
+        max_off = int(args.get("max_offset", 0x1000))
+        frontier = [(args["addr"], [])]
+        chains = []
+        visited = set()
+        for _depth in range(max_depth):
+            next_frontier = []
+            for target_a, offsets in frontier[:8]:
+                if target_a in visited:
+                    continue
+                visited.add(target_a)
+                r = client.request_json("POST", "/scan/pointers", body={
+                    "pid": args.get("pid"), "addr": target_a, "max_offset": max_off, "max_results": 12
+                })
+                for p in r.get("data", {}).get("pointers", []):
+                    chain_offs = [p["offset"]] + offsets
+                    if p.get("static"):
+                        chains.append({"base_rva": p["rva"], "offsets": chain_offs})
+                    else:
+                        next_frontier.append((p["ptr_addr"], chain_offs))
+            frontier = next_frontier
+            if not frontier or len(chains) >= 16:
+                break
+        return {"ok": True, "static_chains": chains, "count": len(chains)}
     if name == "ps5_selftest":
         return client.request_json("POST", "/selftest/run", body={})
     return {"ok": False, "code": "E_UNKNOWN_TOOL", "hint": f"Unknown tool: {name}"}

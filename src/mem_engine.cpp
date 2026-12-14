@@ -1421,4 +1421,211 @@ bool MemEngine::scan_pointers_json(pid_t pid, uint64_t target_addr, uint64_t max
     return true;
 }
 
+bool MemEngine::debug_threads_json(pid_t pid, std::string& out_json, std::string& err_code, std::string& err_hint) {
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) { err_code = "E_PROC_NOT_FOUND"; err_hint = "PID not found"; return false; }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) return false;
+
+    MutexGuard g(&wp_mu_);
+    if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+        err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+
+    int num = ps5_ptrace(PT_GETNUMLWPS, pid, nullptr, 0);
+    std::vector<lwpid_t> lwps(num > 0 ? static_cast<size_t>(num) : 0);
+    if (num > 0) ps5_ptrace(PT_GETLWPLIST, pid, reinterpret_cast<caddr_t>(lwps.data()), num);
+
+    uint64_t base = get_image_base(pid);
+    std::string arr = "[";
+    for (size_t i = 0; i < lwps.size(); ++i) {
+        struct reg regs{};
+        ps5_ptrace(PT_GETREGS, lwps[i], reinterpret_cast<caddr_t>(&regs), 0);
+        uint64_t rip = static_cast<uint64_t>(regs.r_rip);
+        uint64_t rva = (base && rip >= base) ? (rip - base) : 0;
+        if (i) arr += ",";
+        arr += "{\"lwpid\":" + std::to_string(lwps[i]) +
+               ",\"rip\":" + json_str(hex_u64(rip)) +
+               ",\"rva\":" + json_str(hex_u64(rva)) +
+               ",\"rsp\":" + json_str(hex_u64(static_cast<uint64_t>(regs.r_rsp))) +
+               ",\"rbp\":" + json_str(hex_u64(static_cast<uint64_t>(regs.r_rbp))) + "}";
+    }
+    arr += "]";
+    ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+    out_json = "{\"pid\":" + std::to_string(pid) + ",\"count\":" + std::to_string(lwps.size()) + ",\"threads\":" + arr + "}";
+    return true;
+}
+
+bool MemEngine::debug_backtrace_json(pid_t pid, int32_t lwpid, size_t max_frames,
+                                     std::string& out_json, std::string& err_code, std::string& err_hint) {
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) { err_code = "E_PROC_NOT_FOUND"; err_hint = "PID not found"; return false; }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) return false;
+    if (max_frames == 0 || max_frames > 32) max_frames = 16;
+
+    MutexGuard g(&wp_mu_);
+    if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+        err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+
+    pid_t target_tid = (lwpid > 0) ? static_cast<pid_t>(lwpid) : pid;
+    struct reg regs{};
+    bool ok = (ps5_ptrace(PT_GETREGS, target_tid, reinterpret_cast<caddr_t>(&regs), 0) == 0);
+
+    uint64_t base = 0, img_sz = 0;
+    base = get_image_base(pid, &img_sz);
+    auto vmas = get_vm_map(pid);
+    auto is_exec_addr = [&](uint64_t a) -> bool {
+        for (const auto& v : vmas) {
+            if (a >= v.start && a < v.end && (v.prot & KVME_PROT_EXEC)) return true;
+        }
+        return false;
+    };
+
+    std::vector<uint64_t> frames;
+    if (ok) {
+        frames.push_back(static_cast<uint64_t>(regs.r_rip));
+        // Walk RBP frame-pointer chain
+        uint64_t rbp = static_cast<uint64_t>(regs.r_rbp);
+        for (size_t i = 0; i < max_frames && rbp > 0x10000ULL && (rbp & 7ULL) == 0; ++i) {
+            uint64_t pair[2]{};
+            std::string rerr;
+            if (!read_mem(pid, rbp, pair, sizeof(pair), rerr)) break;
+            if (pair[1] == 0 || !is_exec_addr(pair[1])) break;
+            frames.push_back(pair[1]);
+            if (pair[0] <= rbp) break;
+            rbp = pair[0];
+        }
+        // Fallback: scan top 256 bytes of stack for executable return pointers if frame pointers omitted
+        if (frames.size() == 1) {
+            uint64_t stack_words[32]{};
+            std::string rerr;
+            if (read_mem(pid, static_cast<uint64_t>(regs.r_rsp), stack_words, sizeof(stack_words), rerr)) {
+                for (size_t i = 0; i < 32 && frames.size() < max_frames; ++i) {
+                    if (is_exec_addr(stack_words[i])) frames.push_back(stack_words[i]);
+                }
+            }
+        }
+    }
+
+    ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+    if (!ok) { err_code = "E_PTRACE_REGS"; err_hint = "PT_GETREGS failed"; return false; }
+
+    std::string arr = "[";
+    for (size_t i = 0; i < frames.size(); ++i) {
+        if (i) arr += ",";
+        uint64_t a = frames[i];
+        uint64_t rva = (base && a >= base && a < base + img_sz) ? (a - base) : 0;
+        arr += "{\"frame\":" + std::to_string(i) + ",\"addr\":" + json_str(hex_u64(a)) +
+               ",\"rva\":" + json_str(hex_u64(rva)) + "}";
+    }
+    arr += "]";
+    out_json = "{\"pid\":" + std::to_string(pid) + ",\"frames\":" + arr + "}";
+    return true;
+}
+
+bool MemEngine::debug_sw_breakpoint(pid_t pid, uint64_t addr, bool is_rva, uint32_t timeout_ms,
+                                    std::string& out_json, std::string& err_code, std::string& err_hint) {
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) { err_code = "E_PROC_NOT_FOUND"; err_hint = "PID not found"; return false; }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) return false;
+
+    uint64_t base = get_image_base(pid);
+    uint64_t va = is_rva ? (base + addr) : addr;
+
+    MutexGuard g(&wp_mu_);
+    if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+        err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+
+    uint8_t orig_byte = 0, int3 = 0xCC;
+    std::string rerr, werr;
+    if (!read_mem(pid, va, &orig_byte, 1, rerr) || !write_mem_raw(pid, va, &int3, 1, werr)) {
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        err_code = "E_BP_WRITE"; err_hint = "Failed to write INT3 breakpoint"; return false;
+    }
+
+    ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
+    uint64_t deadline = monotonic_ms() + (timeout_ms ? timeout_ms : 4000);
+    bool hit = false;
+    std::string hit_regs = "null";
+
+    while (monotonic_ms() < deadline) {
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid && WIFSTOPPED(status)) {
+            int sig = WSTOPSIG(status);
+            if (sig == SIGTRAP) {
+                struct ptrace_lwpinfo lwp{};
+                ps5_ptrace(PT_LWPINFO, pid, reinterpret_cast<caddr_t>(&lwp), sizeof(lwp));
+                struct reg regs{};
+                struct fpreg fpregs{};
+                if (ps5_ptrace(PT_GETREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&regs), 0) == 0) {
+                    // Rewind RIP back by 1 byte onto the restored instruction!
+                    if (static_cast<uint64_t>(regs.r_rip) == va + 1) {
+                        regs.r_rip = static_cast<int64_t>(va);
+                        ps5_ptrace(PT_SETREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&regs), 0);
+                    }
+                    bool fp_ok = (ps5_ptrace(PT_GETFPREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&fpregs), 0) == 0);
+                    hit_regs = format_regs_json(regs, fp_ok ? &fpregs : nullptr, base);
+                    hit = true;
+                }
+                break;
+            }
+            ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), sig);
+        } else {
+            usleep(5000);
+        }
+    }
+
+    if (!hit) {
+        kill(pid, SIGSTOP);
+        waitpid(pid, &status, 0);
+    }
+    // Always restore original byte before detaching!
+    write_mem_raw(pid, va, &orig_byte, 1, werr);
+    ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+
+    out_json = "{\"hit\":" + std::string(hit ? "true" : "false") +
+               ",\"addr\":" + json_str(hex_u64(va)) +
+               ",\"restored\":true,\"regs\":" + hit_regs + "}";
+    return true;
+}
+
+std::string MemEngine::list_open_files_json(pid_t pid) const {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_FILEDESC, pid};
+    size_t sz = 0;
+    if (sysctl(mib, 4, nullptr, &sz, nullptr, 0) != 0 || sz == 0) return "[]";
+    std::vector<uint8_t> buf(sz + 4096);
+    size_t actual = buf.size();
+    if (sysctl(mib, 4, buf.data(), &actual, nullptr, 0) != 0) return "[]";
+
+    std::string arr = "[";
+    bool first = true;
+    size_t off = 0, count = 0;
+    while (off + sizeof(int) <= actual && count < 128) {
+        auto* kf = reinterpret_cast<const struct kinfo_file*>(buf.data() + off);
+        if (kf->kf_structsize <= 0) break;
+        if (static_cast<size_t>(kf->kf_structsize) > offsetof(struct kinfo_file, kf_path)) {
+            size_t maxp = static_cast<size_t>(kf->kf_structsize) - offsetof(struct kinfo_file, kf_path);
+            size_t plen = strnlen(kf->kf_path, maxp);
+            if (plen > 0) {
+                if (!first) arr += ",";
+                first = false;
+                ++count;
+                arr += "{\"fd\":" + std::to_string(kf->kf_fd) +
+                       ",\"type\":" + std::to_string(kf->kf_type) +
+                       ",\"path\":" + json_str(std::string(kf->kf_path, plen)) + "}";
+            }
+        }
+        off += static_cast<size_t>(kf->kf_structsize);
+    }
+    arr += "]";
+    return arr;
+}
+
 } // namespace ps5mod

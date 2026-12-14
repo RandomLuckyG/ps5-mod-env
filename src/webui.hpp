@@ -30,7 +30,7 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
 </style>
 </head>
 <body>
-<h1>PS5 Mod Env <span class="badge" id="ver">v1.0.0</span></h1>
+<h1>PS5 Mod Env <span class="badge" id="ver">v1.1.0 All-In-One</span></h1>
 <div class="row">
   <button onclick="refreshAll()">Refresh</button>
   <button class="sec" onclick="runSelfTest()">Self-Test</button>
@@ -94,6 +94,39 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
       <button class="sec" onclick="freezeNow()">Freeze</button>
     </div>
     <pre id="watchOut">Idle</pre>
+  </div>
+  <div class="card">
+    <h2>Console Control, Apps & PKG Installer</h2>
+    <div class="row">
+      <select id="appSel" style="flex:1"></select>
+      <button onclick="launchSel()">Launch</button>
+      <button class="danger" onclick="api('/console/kill','POST',{}).then(refreshAll)">Close Game</button>
+    </div>
+    <div class="row">
+      <input id="pkgPath" placeholder="/data/pkg/game.pkg or /mnt/usb0/app.pkg" style="flex:1"/>
+      <button class="sec" onclick="api('/pkg/install','POST',{path:$('pkgPath').value.trim()})">Install PKG</button>
+    </div>
+    <div class="row">
+      <button class="sec" onclick="api('/debug/threads').then(r=>$('watchOut').textContent=JSON.stringify(r.data,null,2))">Threads</button>
+      <button class="sec" onclick="api('/debug/backtrace').then(r=>$('watchOut').textContent=JSON.stringify(r.data,null,2))">Backtrace</button>
+      <button class="sec" onclick="api('/proc/files').then(r=>$('watchOut').textContent=JSON.stringify(r.data,null,2))">Open Files</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Virtual DualSense Controller</h2>
+    <div class="row">
+      <button class="sec" onclick="padBtn(16)">Up</button>
+      <button class="sec" onclick="padBtn(64)">Down</button>
+      <button class="sec" onclick="padBtn(128)">Left</button>
+      <button class="sec" onclick="padBtn(32)">Right</button>
+      <button onclick="padBtn(16384)">Cross</button>
+      <button class="sec" onclick="padBtn(8192)">Circle</button>
+      <button class="sec" onclick="padBtn(32768)">Square</button>
+      <button class="sec" onclick="padBtn(4096)">Triangle</button>
+      <button class="sec" onclick="padBtn(1024)">L1</button>
+      <button class="sec" onclick="padBtn(2048)">R1</button>
+      <button class="sec" onclick="padBtn(8)">Options</button>
+    </div>
   </div>
   <div class="card">
     <h2>Live Logs (klog / shrsv / daemon / sprx)</h2>
@@ -172,7 +205,15 @@ async function freezeNow(){
   const hex=prompt('Hex bytes to freeze (e.g. e7030000 for 999):','e7030000');
   if(!hex)return;
   const r=await api('/mem/freeze','POST',{addr:$('wAddr').value.trim(),is_rva:$('wRva').checked,hex});
-  if(r.ok)refreshAll();
+  if(r.ok)async function loadApps(){
+  const r=await api('/apps/list');
+  if(!r.ok)return;
+  $('appSel').innerHTML=(r.data.apps||[]).map(a=>`<option value="${a.title_id}">${a.name} (${a.title_id})</option>`).join('');
+}
+function launchSel(){const tid=$('appSel').value;if(tid)api('/console/launch','POST',{title_id:tid});}
+function padBtn(mask){api('/pad/inject','POST',{buttons:mask,hold_ms:120});}
+loadApps();
+refreshAll();
 }
 let autoShotTimer=null;
 function toggleAutoShot(){
@@ -190,7 +231,15 @@ async function doScan(mode){
 }
 async function injectSprx(){
   const r=await api('/sprx/inject','POST',{path:$('sprxPath').value.trim()});
-  if(r.ok)refreshAll();
+  if(r.ok)async function loadApps(){
+  const r=await api('/apps/list');
+  if(!r.ok)return;
+  $('appSel').innerHTML=(r.data.apps||[]).map(a=>`<option value="${a.title_id}">${a.name} (${a.title_id})</option>`).join('');
+}
+function launchSel(){const tid=$('appSel').value;if(tid)api('/console/launch','POST',{title_id:tid});}
+function padBtn(mask){api('/pad/inject','POST',{buttons:mask,hold_ms:120});}
+loadApps();
+refreshAll();
 }
 const drop=$('drop'),fin=$('fileIn');
 drop.onclick=()=>fin.click();
@@ -204,6 +253,14 @@ async function uploadFile(f){
   const r=await api('/fs?path='+encodeURIComponent(dest),'PUT',buf,true);
   if(r.ok){$('sprxPath').value=dest;$('status').textContent='Uploaded '+dest;}
 }
+async function loadApps(){
+  const r=await api('/apps/list');
+  if(!r.ok)return;
+  $('appSel').innerHTML=(r.data.apps||[]).map(a=>`<option value="${a.title_id}">${a.name} (${a.title_id})</option>`).join('');
+}
+function launchSel(){const tid=$('appSel').value;if(tid)api('/console/launch','POST',{title_id:tid});}
+function padBtn(mask){api('/pad/inject','POST',{buttons:mask,hold_ms:120});}
+loadApps();
 refreshAll();
 </script>
 </body>

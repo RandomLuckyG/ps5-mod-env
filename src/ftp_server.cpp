@@ -1,0 +1,400 @@
+#include "ftp_server.hpp"
+#include "safety.hpp"
+#include "log_hub.hpp"
+
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <errno.h>
+
+namespace ps5mod {
+
+struct FtpClientArg {
+    FtpServer* srv;
+    int fd;
+};
+
+FtpServer& FtpServer::instance() {
+    static FtpServer inst;
+    return inst;
+}
+
+bool FtpServer::acquire_slot() {
+    MutexGuard g(&slot_mu_);
+    if (active_clients_.load() >= kMaxClients) return false;
+    active_clients_.fetch_add(1);
+    return true;
+}
+
+void FtpServer::release_slot() {
+    MutexGuard g(&slot_mu_);
+    active_clients_.fetch_sub(1);
+}
+
+int FtpServer::bind_port(uint16_t preferred, uint16_t& bound_out) {
+    uint16_t candidates[] = {preferred, 2121, 2122, 2123, 2124, 2125};
+    for (uint16_t p : candidates) {
+        int s = socket(AF_INET, SOCK_STREAM, 0);
+        if (s < 0) return -1;
+        int yes = 1;
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+        struct sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        addr.sin_port = htons(p);
+        if (bind(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0 &&
+            listen(s, 8) == 0) {
+            bound_out = p;
+            return s;
+        }
+        close(s);
+    }
+    return -1;
+}
+
+bool FtpServer::start(uint16_t preferred_port) {
+    if (running_.exchange(true)) return true;
+    listen_fd_ = bind_port(preferred_port, port_);
+    if (listen_fd_ < 0) {
+        running_.store(false);
+        return false;
+    }
+    pthread_create(&accept_tid_, nullptr, accept_thread_fn, this);
+    LogHub::instance().push("daemon", "INFO", "Built-in FTP server listening on :" + std::to_string(port_));
+    return true;
+}
+
+void FtpServer::stop() {
+    if (!running_.exchange(false)) return;
+    if (listen_fd_ >= 0) {
+        shutdown(listen_fd_, SHUT_RDWR);
+        close(listen_fd_);
+        listen_fd_ = -1;
+    }
+    pthread_join(accept_tid_, nullptr);
+}
+
+void* FtpServer::accept_thread_fn(void* arg) {
+    static_cast<FtpServer*>(arg)->accept_loop();
+    return nullptr;
+}
+
+void* FtpServer::client_thread_fn(void* arg) {
+    auto* ca = static_cast<FtpClientArg*>(arg);
+    FtpServer* srv = ca->srv;
+    int fd = ca->fd;
+    delete ca;
+    srv->handle_client(fd);
+    close(fd);
+    srv->release_slot();
+    return nullptr;
+}
+
+void FtpServer::accept_loop() {
+    while (running_.load()) {
+        struct sockaddr_in cli{};
+        socklen_t clilen = sizeof(cli);
+        int cfd = accept(listen_fd_, reinterpret_cast<struct sockaddr*>(&cli), &clilen);
+        if (cfd < 0) {
+            if (!running_.load()) break;
+            usleep(10000);
+            continue;
+        }
+        if (!acquire_slot()) {
+            const char* busy = "421 Too many connections\r\n";
+            send(cfd, busy, strlen(busy), 0);
+            close(cfd);
+            continue;
+        }
+        pthread_t tid;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        auto* ca = new FtpClientArg{this, cfd};
+        if (pthread_create(&tid, &attr, client_thread_fn, ca) != 0) {
+            delete ca;
+            close(cfd);
+            release_slot();
+        }
+        pthread_attr_destroy(&attr);
+    }
+}
+
+static bool ftp_send(int fd, const std::string& msg) {
+    size_t sent = 0;
+    while (sent < msg.size()) {
+        ssize_t n = send(fd, msg.data() + sent, msg.size() - sent, 0);
+        if (n <= 0) return false;
+        sent += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+static std::string resolve_ftp_path(const std::string& cwd, const std::string& arg) {
+    if (arg.empty()) return cwd;
+    std::string combined = (arg[0] == '/') ? arg : (cwd == "/" ? ("/" + arg) : (cwd + "/" + arg));
+    std::string canon;
+    if (!SafetyGuard::instance().canonicalize_path(combined, canon)) return "/";
+    return canon;
+}
+
+void FtpServer::handle_client(int ctrl_fd) {
+    struct timeval tv{30, 0};
+    setsockopt(ctrl_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(ctrl_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    ftp_send(ctrl_fd, "220 ps5_mod_env FTP Server ready (keyless LAN, write-whitelisted to /data & /mnt/usb0)\r\n");
+
+    std::string cwd = "/";
+    std::string rnfr_path;
+    off_t rest_offset = 0;
+    int pasv_listen_fd = -1;
+
+    auto close_pasv = [&]() {
+        if (pasv_listen_fd >= 0) { close(pasv_listen_fd); pasv_listen_fd = -1; }
+    };
+
+    auto accept_data = [&]() -> int {
+        if (pasv_listen_fd < 0) return -1;
+        struct timeval dtv{10, 0};
+        setsockopt(pasv_listen_fd, SOL_SOCKET, SO_RCVTIMEO, &dtv, sizeof(dtv));
+        struct sockaddr_in cli{};
+        socklen_t clilen = sizeof(cli);
+        int dfd = accept(pasv_listen_fd, reinterpret_cast<struct sockaddr*>(&cli), &clilen);
+        close_pasv();
+        if (dfd >= 0) {
+            setsockopt(dfd, SOL_SOCKET, SO_RCVTIMEO, &dtv, sizeof(dtv));
+            setsockopt(dfd, SOL_SOCKET, SO_SNDTIMEO, &dtv, sizeof(dtv));
+        }
+        return dfd;
+    };
+
+    auto read_cmd = [&](std::string& line) -> bool {
+        line.clear();
+        char c;
+        while (line.size() < 1024) {
+            ssize_t n = recv(ctrl_fd, &c, 1, 0);
+            if (n <= 0) return false;
+            if (c == '\n') return true;
+            if (c != '\r') line.push_back(c);
+        }
+        return false;
+    };
+
+    std::string line;
+    while (read_cmd(line)) {
+        size_t sp = line.find(' ');
+        std::string cmd = (sp == std::string::npos) ? line : line.substr(0, sp);
+        std::string arg = (sp == std::string::npos) ? "" : line.substr(sp + 1);
+        for (char& ch : cmd) ch = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
+
+        if (cmd == "USER") {
+            ftp_send(ctrl_fd, "230 Logged in (keyless LAN)\r\n");
+        } else if (cmd == "PASS") {
+            ftp_send(ctrl_fd, "230 Logged in\r\n");
+        } else if (cmd == "SYST") {
+            ftp_send(ctrl_fd, "215 UNIX Type: L8\r\n");
+        } else if (cmd == "FEAT") {
+            ftp_send(ctrl_fd, "211-Features:\r\n SIZE\r\n REST STREAM\r\n PASV\r\n UTF8\r\n211 End\r\n");
+        } else if (cmd == "OPTS" || cmd == "NOOP") {
+            ftp_send(ctrl_fd, "200 OK\r\n");
+        } else if (cmd == "TYPE") {
+            ftp_send(ctrl_fd, "200 Type set\r\n");
+        } else if (cmd == "PWD" || cmd == "XPWD") {
+            ftp_send(ctrl_fd, "257 \"" + cwd + "\" is current directory\r\n");
+        } else if (cmd == "CWD" || cmd == "XCWD") {
+            std::string next = resolve_ftp_path(cwd, arg);
+            struct stat st{};
+            if (stat(next.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+                cwd = next;
+                ftp_send(ctrl_fd, "250 Directory changed to " + cwd + "\r\n");
+            } else {
+                ftp_send(ctrl_fd, "550 Directory not found\r\n");
+            }
+        } else if (cmd == "CDUP") {
+            if (cwd != "/") {
+                size_t sl = cwd.find_last_of('/');
+                cwd = (sl == 0 || sl == std::string::npos) ? "/" : cwd.substr(0, sl);
+            }
+            ftp_send(ctrl_fd, "250 Directory changed to " + cwd + "\r\n");
+        } else if (cmd == "REST") {
+            rest_offset = static_cast<off_t>(strtoull(arg.c_str(), nullptr, 10));
+            ftp_send(ctrl_fd, "350 Restart position accepted\r\n");
+        } else if (cmd == "SIZE") {
+            std::string p = resolve_ftp_path(cwd, arg);
+            struct stat st{};
+            if (stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
+                ftp_send(ctrl_fd, "213 " + std::to_string(st.st_size) + "\r\n");
+            } else {
+                ftp_send(ctrl_fd, "550 File not found\r\n");
+            }
+        } else if (cmd == "PASV") {
+            close_pasv();
+            pasv_listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+            if (pasv_listen_fd < 0) { ftp_send(ctrl_fd, "425 Cannot open passive socket\r\n"); continue; }
+            struct sockaddr_in daddr{};
+            daddr.sin_family = AF_INET;
+            daddr.sin_addr.s_addr = htonl(INADDR_ANY);
+            daddr.sin_port = 0;
+            if (bind(pasv_listen_fd, reinterpret_cast<struct sockaddr*>(&daddr), sizeof(daddr)) != 0 ||
+                listen(pasv_listen_fd, 1) != 0) {
+                close_pasv();
+                ftp_send(ctrl_fd, "425 Passive bind failed\r\n");
+                continue;
+            }
+            socklen_t dlen = sizeof(daddr);
+            getsockname(pasv_listen_fd, reinterpret_cast<struct sockaddr*>(&daddr), &dlen);
+            uint16_t dport = ntohs(daddr.sin_port);
+
+            struct sockaddr_in laddr{};
+            socklen_t llen = sizeof(laddr);
+            getsockname(ctrl_fd, reinterpret_cast<struct sockaddr*>(&laddr), &llen);
+            uint32_t ip = ntohl(laddr.sin_addr.s_addr);
+            char resp[128];
+            snprintf(resp, sizeof(resp), "227 Entering Passive Mode (%u,%u,%u,%u,%u,%u)\r\n",
+                     (ip >> 24) & 0xFF, (ip >> 16) & 0xFF, (ip >> 8) & 0xFF, ip & 0xFF,
+                     (dport >> 8) & 0xFF, dport & 0xFF);
+            ftp_send(ctrl_fd, resp);
+        } else if (cmd == "LIST" || cmd == "NLST") {
+            std::string dir_arg = arg;
+            if (!dir_arg.empty() && dir_arg[0] == '-') dir_arg.clear();
+            std::string target = resolve_ftp_path(cwd, dir_arg);
+            int dfd = accept_data();
+            if (dfd < 0) { ftp_send(ctrl_fd, "425 Use PASV first\r\n"); continue; }
+            DIR* d = opendir(target.c_str());
+            if (!d) {
+                close(dfd);
+                ftp_send(ctrl_fd, "550 Cannot open directory\r\n");
+                continue;
+            }
+            ftp_send(ctrl_fd, "150 Opening data connection for directory list\r\n");
+            struct dirent* ent;
+            while ((ent = readdir(d)) != nullptr) {
+                std::string n = ent->d_name;
+                if (n == "." || n == "..") continue;
+                if (cmd == "NLST") {
+                    ftp_send(dfd, n + "\r\n");
+                } else {
+                    std::string full = (target == "/" ? "" : target) + "/" + n;
+                    struct stat st{};
+                    stat(full.c_str(), &st);
+                    char row[512];
+                    snprintf(row, sizeof(row), "%crwxr-xr-x 1 root wheel %12llu Jan 01 00:00 %s\r\n",
+                             S_ISDIR(st.st_mode) ? 'd' : '-',
+                             static_cast<unsigned long long>(st.st_size), n.c_str());
+                    ftp_send(dfd, row);
+                }
+            }
+            closedir(d);
+            close(dfd);
+            ftp_send(ctrl_fd, "226 Transfer complete\r\n");
+        } else if (cmd == "RETR") {
+            std::string p = resolve_ftp_path(cwd, arg);
+            int dfd = accept_data();
+            if (dfd < 0) { ftp_send(ctrl_fd, "425 Use PASV first\r\n"); continue; }
+            int ffd = open(p.c_str(), O_RDONLY);
+            if (ffd < 0) {
+                close(dfd);
+                ftp_send(ctrl_fd, "550 Cannot open file\r\n");
+                continue;
+            }
+            if (rest_offset > 0) { lseek(ffd, rest_offset, SEEK_SET); rest_offset = 0; }
+            ftp_send(ctrl_fd, "150 Opening binary data connection\r\n");
+            char buf[32768];
+            ssize_t n;
+            while ((n = read(ffd, buf, sizeof(buf))) > 0) {
+                ssize_t off = 0;
+                while (off < n) {
+                    ssize_t w = send(dfd, buf + off, static_cast<size_t>(n - off), 0);
+                    if (w <= 0) break;
+                    off += w;
+                }
+            }
+            close(ffd);
+            close(dfd);
+            ftp_send(ctrl_fd, "226 Transfer complete\r\n");
+        } else if (cmd == "STOR") {
+            std::string raw_p = resolve_ftp_path(cwd, arg);
+            std::string canon, reason;
+            if (!SafetyGuard::instance().is_write_path_allowed(raw_p, canon, reason)) {
+                close_pasv();
+                ftp_send(ctrl_fd, "550 E_PATH_FORBIDDEN: " + reason + "\r\n");
+                continue;
+            }
+            int dfd = accept_data();
+            if (dfd < 0) { ftp_send(ctrl_fd, "425 Use PASV first\r\n"); continue; }
+            int ffd = open(canon.c_str(), O_WRONLY | O_CREAT | (rest_offset > 0 ? 0 : O_TRUNC), 0644);
+            if (ffd < 0) {
+                close(dfd);
+                ftp_send(ctrl_fd, "550 Cannot open file for write\r\n");
+                continue;
+            }
+            if (rest_offset > 0) { lseek(ffd, rest_offset, SEEK_SET); rest_offset = 0; }
+            ftp_send(ctrl_fd, "150 Ok to send data\r\n");
+            char buf[32768];
+            ssize_t n;
+            while ((n = recv(dfd, buf, sizeof(buf), 0)) > 0) {
+                write(ffd, buf, static_cast<size_t>(n));
+            }
+            close(ffd);
+            close(dfd);
+            ftp_send(ctrl_fd, "226 Transfer complete\r\n");
+        } else if (cmd == "DELE") {
+            std::string canon, reason;
+            if (!SafetyGuard::instance().is_write_path_allowed(resolve_ftp_path(cwd, arg), canon, reason)) {
+                ftp_send(ctrl_fd, "550 E_PATH_FORBIDDEN: " + reason + "\r\n");
+            } else if (unlink(canon.c_str()) == 0) {
+                ftp_send(ctrl_fd, "250 File deleted\r\n");
+            } else {
+                ftp_send(ctrl_fd, "550 Delete failed\r\n");
+            }
+        } else if (cmd == "MKD" || cmd == "XMKD") {
+            std::string canon, reason;
+            if (!SafetyGuard::instance().is_write_path_allowed(resolve_ftp_path(cwd, arg), canon, reason)) {
+                ftp_send(ctrl_fd, "550 E_PATH_FORBIDDEN: " + reason + "\r\n");
+            } else if (mkdir(canon.c_str(), 0755) == 0) {
+                ftp_send(ctrl_fd, "257 \"" + canon + "\" created\r\n");
+            } else {
+                ftp_send(ctrl_fd, "550 MKD failed\r\n");
+            }
+        } else if (cmd == "RMD" || cmd == "XRMD") {
+            std::string canon, reason;
+            if (!SafetyGuard::instance().is_write_path_allowed(resolve_ftp_path(cwd, arg), canon, reason)) {
+                ftp_send(ctrl_fd, "550 E_PATH_FORBIDDEN: " + reason + "\r\n");
+            } else if (rmdir(canon.c_str()) == 0) {
+                ftp_send(ctrl_fd, "250 Directory removed\r\n");
+            } else {
+                ftp_send(ctrl_fd, "550 RMD failed\r\n");
+            }
+        } else if (cmd == "RNFR") {
+            std::string canon, reason;
+            if (!SafetyGuard::instance().is_write_path_allowed(resolve_ftp_path(cwd, arg), canon, reason)) {
+                ftp_send(ctrl_fd, "550 E_PATH_FORBIDDEN: " + reason + "\r\n");
+            } else {
+                rnfr_path = canon;
+                ftp_send(ctrl_fd, "350 Ready for RNTO\r\n");
+            }
+        } else if (cmd == "RNTO") {
+            std::string canon, reason;
+            if (rnfr_path.empty() || !SafetyGuard::instance().is_write_path_allowed(resolve_ftp_path(cwd, arg), canon, reason)) {
+                ftp_send(ctrl_fd, "550 E_PATH_FORBIDDEN\r\n");
+            } else if (rename(rnfr_path.c_str(), canon.c_str()) == 0) {
+                rnfr_path.clear();
+                ftp_send(ctrl_fd, "250 Rename successful\r\n");
+            } else {
+                ftp_send(ctrl_fd, "550 Rename failed\r\n");
+            }
+        } else if (cmd == "QUIT") {
+            ftp_send(ctrl_fd, "221 Goodbye\r\n");
+            break;
+        } else {
+            ftp_send(ctrl_fd, "502 Command not implemented\r\n");
+        }
+    }
+    close_pasv();
+}
+
+} // namespace ps5mod

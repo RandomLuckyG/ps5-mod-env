@@ -20,6 +20,28 @@ int  sceKernelLoadStartModule(const char* path, size_t args, const void* argp, u
 int  sceKernelDlsym(int handle, const char* symbol, void** addrp);
 }
 
+struct ps5_lnc_launch_param {
+    uint32_t size;
+    int32_t  user_id;
+    uint32_t app_opt;
+    uint64_t crash_report;
+    uint64_t check_flag;
+};
+
+static int load_sys_mod(const char* path) {
+    int res = 0;
+    return sceKernelLoadStartModule(path, 0, nullptr, 0, nullptr, &res);
+}
+
+template <typename Fn>
+static Fn resolve_mod_fn(int& handle_cache, const char* mod_path, const char* sym) {
+    if (handle_cache <= 0) handle_cache = load_sys_mod(mod_path);
+    if (handle_cache <= 0) return nullptr;
+    void* fn = nullptr;
+    if (sceKernelDlsym(handle_cache, sym, &fn) != 0 || !fn) return nullptr;
+    return reinterpret_cast<Fn>(fn);
+}
+
 namespace ps5mod {
 
 ConsoleIO& ConsoleIO::instance() {
@@ -196,7 +218,13 @@ CrashReport ConsoleIO::last_crash() const {
     return last_crash_;
 }
 
+static int g_sys_svc_h = -1;
+static int g_app_inst_h = -1;
+static const char* kSysSvcSprx  = "/system/common/lib/libSceSystemService.sprx";
+static const char* kAppInstSprx = "/system/common/lib/libSceAppInstUtil.sprx";
+
 bool ConsoleIO::kill_game(pid_t pid, std::string& err) {
+    uint32_t app_id = 0;
     if (pid <= 0) {
         ProcInfo g;
         if (!MemEngine::instance().get_active_game(g)) {
@@ -204,6 +232,19 @@ bool ConsoleIO::kill_game(pid_t pid, std::string& err) {
             return false;
         }
         pid = g.pid;
+        app_id = g.app_id;
+    } else {
+        ProcInfo pi;
+        if (MemEngine::instance().get_process_info(pid, pi)) app_id = pi.app_id;
+    }
+    if (app_id != 0) {
+        auto p_init = resolve_mod_fn<int (*)()>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilInitialize");
+        auto p_kill = resolve_mod_fn<int (*)(uint32_t)>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilKillApp");
+        if (p_init) p_init();
+        if (p_kill && p_kill(app_id) == 0) {
+            LogHub::instance().push("daemon", "WARN", "Killed app_id=" + std::to_string(app_id) + " via sceLncUtilKillApp");
+            return true;
+        }
     }
     if (kill(pid, SIGKILL) != 0) {
         err = "Failed to kill PID " + std::to_string(pid);
@@ -218,9 +259,51 @@ bool ConsoleIO::launch_game(const std::string& title_id, std::string& err) {
         err = "title_id required";
         return false;
     }
-    // Write launch request trigger and notify shell
-    LogHub::instance().push("daemon", "INFO", "Launch requested for " + title_id);
-    notify_toast("ps5_mod_env: Launching " + title_id);
+    auto p_init = resolve_mod_fn<int (*)()>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilInitialize");
+    auto p_launch = resolve_mod_fn<int (*)(const char*, const char*[], ps5_lnc_launch_param*)>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilLaunchApp");
+    if (!p_launch) {
+        err = "libSceSystemService.sprx / sceLncUtilLaunchApp unavailable";
+        return false;
+    }
+    if (p_init) p_init();
+    ps5_lnc_launch_param param{};
+    param.size = sizeof(param);
+    param.user_id = SafetyGuard::instance().config().default_user_id;
+    int rc = p_launch(title_id.c_str(), nullptr, &param);
+    if (rc < 0) {
+        err = "sceLncUtilLaunchApp failed rc=" + hex_u64(static_cast<uint32_t>(rc));
+        return false;
+    }
+    LogHub::instance().push("daemon", "INFO", "Launched " + title_id + " (app_id=" + std::to_string(rc) + ")");
+    notify_toast("ps5_mod_env: Launched " + title_id);
+    return true;
+}
+
+bool ConsoleIO::suspend_game(pid_t pid, std::string& err) {
+    ProcInfo pi;
+    bool ok = (pid > 0) ? MemEngine::instance().get_process_info(pid, pi)
+                        : MemEngine::instance().get_active_game(pi);
+    if (!ok || pi.app_id == 0) { err = "No active app_id to suspend"; return false; }
+    auto p_init = resolve_mod_fn<int (*)()>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilInitialize");
+    auto p_susp = resolve_mod_fn<int (*)(uint32_t, uint32_t)>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilSuspendApp");
+    if (!p_susp) { err = "sceLncUtilSuspendApp unavailable"; return false; }
+    if (p_init) p_init();
+    int rc = p_susp(pi.app_id, 0);
+    if (rc != 0) { err = "sceLncUtilSuspendApp failed rc=" + hex_u64(static_cast<uint32_t>(rc)); return false; }
+    return true;
+}
+
+bool ConsoleIO::resume_game(pid_t pid, std::string& err) {
+    ProcInfo pi;
+    bool ok = (pid > 0) ? MemEngine::instance().get_process_info(pid, pi)
+                        : MemEngine::instance().get_active_game(pi);
+    if (!ok || pi.app_id == 0) { err = "No active app_id to resume"; return false; }
+    auto p_init = resolve_mod_fn<int (*)()>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilInitialize");
+    auto p_res = resolve_mod_fn<int (*)(uint32_t, uint32_t)>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilResumeApp");
+    if (!p_res) { err = "sceLncUtilResumeApp unavailable"; return false; }
+    if (p_init) p_init();
+    int rc = p_res(pi.app_id, 0);
+    if (rc != 0) { err = "sceLncUtilResumeApp failed rc=" + hex_u64(static_cast<uint32_t>(rc)); return false; }
     return true;
 }
 
@@ -232,7 +315,7 @@ bool ConsoleIO::restart_game(std::string& err) {
     }
     std::string tid = g.title_id;
     if (!kill_game(g.pid, err)) return false;
-    usleep(500000);
+    usleep(800000);
     return launch_game(tid, err);
 }
 
@@ -244,6 +327,110 @@ bool ConsoleIO::reboot_console(std::string& err) {
         err = "reboot() syscall failed";
         return false;
     }
+    return true;
+}
+
+bool ConsoleIO::shutdown_console(std::string& err) {
+    LogHub::instance().push("daemon", "WARN", "Console shutdown requested via API");
+    notify_toast("ps5_mod_env: Powering off console...");
+    usleep(300000);
+    if (reboot(RB_POWEROFF) != 0) {
+        err = "reboot(RB_POWEROFF) syscall failed";
+        return false;
+    }
+    return true;
+}
+
+std::string ConsoleIO::list_installed_apps_json() const {
+    DIR* d = opendir("/user/appmeta");
+    if (!d) return "[]";
+    std::string arr = "[";
+    bool first = true;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != nullptr) {
+        std::string tid = ent->d_name;
+        if (tid == "." || tid == "..") continue;
+        if (tid.compare(0, 4, "PPSA") != 0 && tid.compare(0, 4, "CUSA") != 0 && tid.compare(0, 4, "FAKE") != 0) {
+            continue;
+        }
+        std::string title_name = tid;
+        std::string ver;
+        std::string ppath = "/user/appmeta/" + tid + "/param.json";
+        int fd = open(ppath.c_str(), O_RDONLY);
+        if (fd >= 0) {
+            std::string content;
+            char buf[2048];
+            ssize_t n;
+            while ((n = read(fd, buf, sizeof(buf))) > 0 && content.size() < 65536) {
+                content.append(buf, static_cast<size_t>(n));
+            }
+            close(fd);
+            JsonVal root;
+            if (parse_json(content, root) && root.type == JsonVal::Object) {
+                ver = root.str("contentVersion", root.str("masterVersion", ""));
+                if (const JsonVal* lp = root.get("localizedParameters"); lp && lp->type == JsonVal::Object) {
+                    if (const JsonVal* en = lp->get("en-US"); en && en->type == JsonVal::Object) {
+                        std::string tn = en->str("titleName", "");
+                        if (!tn.empty()) title_name = tn;
+                    }
+                }
+            }
+        }
+        if (!first) arr += ",";
+        first = false;
+        arr += "{\"title_id\":" + json_str(tid) +
+               ",\"name\":" + json_str(title_name) +
+               ",\"ver\":" + json_str(ver) + "}";
+    }
+    closedir(d);
+    arr += "]";
+    return arr;
+}
+
+bool ConsoleIO::install_pkg(const std::string& pkg_path, std::string& err) {
+    std::string canon, reason;
+    if (!SafetyGuard::instance().is_read_path_allowed(pkg_path, canon, reason)) {
+        err = reason;
+        return false;
+    }
+    struct stat st{};
+    if (stat(canon.c_str(), &st) != 0) {
+        err = "PKG file not found: " + canon;
+        return false;
+    }
+    auto p_init = resolve_mod_fn<int (*)()>(g_app_inst_h, kAppInstSprx, "sceAppInstUtilInitialize");
+    auto p_pkg  = resolve_mod_fn<int (*)(const char*, void*)>(g_app_inst_h, kAppInstSprx, "sceAppInstUtilAppInstallPkg");
+    if (!p_pkg) { err = "libSceAppInstUtil.sprx / sceAppInstUtilAppInstallPkg unavailable"; return false; }
+    if (p_init) {
+        int init_rc = p_init();
+        if (init_rc != 0 && init_rc != static_cast<int>(0x80940001)) {
+            err = "sceAppInstUtilInitialize failed rc=" + hex_u64(static_cast<uint32_t>(init_rc));
+            return false;
+        }
+    }
+    int rc = p_pkg(canon.c_str(), nullptr);
+    if (rc != 0) {
+        err = "sceAppInstUtilAppInstallPkg failed rc=" + hex_u64(static_cast<uint32_t>(rc));
+        return false;
+    }
+    LogHub::instance().push("daemon", "INFO", "Installed PKG: " + canon);
+    notify_toast("ps5_mod_env: PKG install started");
+    return true;
+}
+
+bool ConsoleIO::install_title_dir(const std::string& title_id, const std::string& base_dir, std::string& err) {
+    if (title_id.empty()) { err = "title_id required"; return false; }
+    std::string dir = base_dir.empty() ? "/user/app/" : base_dir;
+    auto p_init = resolve_mod_fn<int (*)()>(g_app_inst_h, kAppInstSprx, "sceAppInstUtilInitialize");
+    auto p_dir  = resolve_mod_fn<int (*)(const char*, const char*, void*)>(g_app_inst_h, kAppInstSprx, "sceAppInstUtilAppInstallTitleDir");
+    if (!p_dir) { err = "libSceAppInstUtil.sprx / sceAppInstUtilAppInstallTitleDir unavailable"; return false; }
+    if (p_init) p_init();
+    int rc = p_dir(title_id.c_str(), dir.c_str(), nullptr);
+    if (rc != 0) {
+        err = "sceAppInstUtilAppInstallTitleDir failed rc=" + hex_u64(static_cast<uint32_t>(rc));
+        return false;
+    }
+    LogHub::instance().push("daemon", "INFO", "Installed TitleDir: " + title_id + " from " + dir);
     return true;
 }
 
