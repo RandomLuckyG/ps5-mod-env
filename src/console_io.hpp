@@ -1,0 +1,122 @@
+#pragma once
+
+#include "common.hpp"
+#include <sys/types.h>
+
+namespace ps5mod {
+
+struct PadState {
+    uint32_t buttons = 0;
+    uint8_t lx = 128, ly = 128, rx = 128, ry = 128;
+    uint8_t l2 = 0, r2 = 0;
+    uint32_t hold_ms = 100;
+};
+
+struct PadMacroEvent {
+    uint64_t delay_ms = 0;
+    PadState state;
+};
+
+struct TelemetrySnapshot {
+    int soc_temp_c = 0;
+    int cpu_temp_c = 0;
+    uint64_t cpu_freq_mhz = 0;
+    double est_fps = 0.0;
+    double frame_time_ms = 0.0;
+    uint64_t game_rss_bytes = 0;
+    uint64_t game_vsize_bytes = 0;
+    uint32_t fw_version = 0;
+};
+
+struct CaptureResult {
+    std::string format; // "jxr", "raw", "ppm"
+    std::string path;
+    uint64_t frame_hash = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    std::vector<uint8_t> bytes;
+};
+
+struct CrashReport {
+    bool has_crash = false;
+    uint64_t ts_ms = 0;
+    pid_t pid = -1;
+    std::string proc_name;
+    std::string title_id;
+    uint64_t fault_rip = 0;
+    uint64_t fault_rva = 0;
+    std::string registers;
+    std::string klog_excerpt;
+    std::string report_path;
+};
+
+class ConsoleIO {
+public:
+    static ConsoleIO& instance();
+
+    void start();
+    void stop();
+
+    // Console & game lifecycle
+    bool kill_game(pid_t pid, std::string& err);
+    bool launch_game(const std::string& title_id, std::string& err);
+    bool restart_game(std::string& err);
+    bool reboot_console(std::string& err);
+
+    // Crash/hang & Panic Watchdog
+    CrashReport last_crash() const;
+    void on_fatal_klog_line(const std::string& trigger_line);
+    bool crash_dir_ready() const;
+
+    // Virtual DualSense controller
+    bool inject_pad(const PadState& st, int32_t user_id, std::string& err);
+    bool start_pad_record();
+    std::vector<PadMacroEvent> stop_pad_record();
+    bool replay_pad_macro(const std::vector<PadMacroEvent>& events, int32_t user_id, std::string& err);
+    PadState current_pad_state() const;
+
+    // Framebuffer / screenshot capture (supports zero-interaction programmatic trigger)
+    bool trigger_live_screenshot(std::string& detail_out);
+    bool capture_screen(bool hash_only, int crop_x, int crop_y, int crop_w, int crop_h,
+                        CaptureResult& out, std::string& err, bool trigger_new = false);
+    uint64_t last_frame_hash() const;
+
+    // Telemetry & persistent text overlay
+    TelemetrySnapshot get_telemetry() const;
+    bool set_overlay(bool enabled, const std::string& text, int x, int y);
+    std::string get_overlay_json() const;
+
+    // Service port detector (klogsrv 3232, ps5debug 744, ftpsrv 1337/2121, ps-patch-system 23900)
+    std::string detect_services_json() const;
+
+private:
+    ConsoleIO() = default;
+    static void* watchdog_thread_fn(void* arg);
+    void watchdog_loop();
+    static bool find_latest_capture_file(std::string& path_out, time_t* mtime_out = nullptr);
+
+    mutable pthread_mutex_t mu_ = PTHREAD_MUTEX_INITIALIZER;
+    std::atomic<bool> running_{false};
+    pthread_t watchdog_tid_{};
+
+    pid_t watched_pid_ = -1;
+    std::string watched_proc_;
+    std::string watched_title_;
+    uint64_t watched_base_ = 0;
+    uint64_t last_klog_id_ = 0;
+    uint64_t last_panic_flush_ms_ = 0;
+    CrashReport last_crash_;
+
+    PadState pad_state_;
+    bool recording_ = false;
+    uint64_t record_last_ms_ = 0;
+    std::vector<PadMacroEvent> recorded_macro_;
+
+    uint64_t last_frame_hash_ = 0;
+    bool overlay_enabled_ = false;
+    std::string overlay_text_;
+    int overlay_x_ = 32;
+    int overlay_y_ = 32;
+};
+
+} // namespace ps5mod

@@ -1,0 +1,9 @@
+build/
+dist/
+host/cache/
+host/profiles/
+**/__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db

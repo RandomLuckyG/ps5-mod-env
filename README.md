@@ -1,0 +1,156 @@
+# PS5 Mod Env — AI-Native PS5 Modding, Debugging & RE Studio
+
+A lean, crash-proof PlayStation 5 homebrew modding & reverse-engineering environment built for **both human modders and autonomous AI coding agents** (via MCP / REST / CLI / WebUI).
+
+- **PS5 Daemon (`dist/ps5_mod_env.elf`):** Standalone stripped C++17 ELF built with `ps5-payload-sdk` (`-Os`, ~700 KB), loaded via `elfldr` (`:9021`) alongside `kstuff`. Runs in **keyless trusted-LAN mode** on HTTP `:9500` (REST API + embedded WebUI) and raw TCP binary stream `:9501`.
+- **Host CLI & MCP Server (`host/ps5_ai_bridge.py`):** Zero-required-dependency Python 3 bridge that offloads heavy reverse engineering (x86-64 disassembly, ASCII/UTF-16 string & `LEA [rip+disp32]` XREF search, Ghidra/IDA symbol maps, `XML`/`JSON`/`.shn`/`.mc4`/Cheat Engine `.CT` conversion, x86-64 patch assembly presets, `.jxr` HDR → JPEG/PNG conversion, Sony NID preflight auditing, `game_offsets.hpp` & freestanding SPRX scaffolding) to the PC.
+- **Zero-Interaction PS5 → PC Screenshot Bridge:** Triggers and streams live PS5 screenshots over TCP `:9501` in ~100 ms without pressing any controller button.
+
+---
+
+## Quick Start (30 Seconds)
+
+### 1. Deploy to PS5
+Send `dist/ps5_mod_env.elf` (from Releases or built locally) to `elfldr` on port `9021`:
+```bash
+PS5_HOST=192.168.1.251 PS5_PORT=9021 make deploy
+# or using Python:
+python -c "import socket; s=socket.create_connection(('192.168.1.251',9021)); s.sendall(open('dist/ps5_mod_env.elf','rb').read())"
+```
+- **Embedded WebUI:** Open `http://<PS5_IP>:9500/` in any browser (live telemetry, value/AOB scanner, memory watch/freeze/dissect, drag-and-drop SPRX upload, live logs, 1-click auto-refreshing screenshot).
+- **Zero-Interaction Screenshot to PC:**
+  ```bash
+  python host/ps5_ai_bridge.py --host 192.168.1.251 grab-screen --out screen.jpg
+  # Continuous hands-free stream every 1.0s:
+  python host/ps5_ai_bridge.py --host 192.168.1.251 grab-screen --out screen.jpg --max-dim 1280 --watch 1.0
+  ```
+
+### 2. Connect an AI Agent via MCP
+Add this to your MCP client config (Claude Desktop, Cursor, Antigravity, etc.):
+```json
+{
+  "mcpServers": {
+    "ps5-mod-env": {
+      "command": "python",
+      "args": ["host/ps5_ai_bridge.py", "--mcp", "--host", "192.168.1.251"]
+    }
+  }
+}
+```
+Once connected, the user only has to give a high-level goal (e.g., *"Find the player stamina address and make an XML patch"* or *"Find the function that starts the car and add a button combo"*). The AI can execute the full workflow autonomously using the playbooks below.
+
+---
+
+## Architecture & Ports
+
+| Service / Component | Port / Path | Purpose |
+|---|---|---|
+| HTTP/1.1 REST API + Embedded WebUI | TCP `:9500` | Low-token JSON control plane (`{"ok", "code", "data", "hint"}`), `/fs`, scanner, watchpoints, hooks, patcher, debugger, WebUI (`GET /`). Auto-shifts port if busy. |
+| Raw TCP Binary Stream | TCP `:9501` | Zero-overhead streaming for `DUMP_EBOOT`, `READ_MEM`, `CAPTURE`, and `CAPTURE_LIVE`. |
+| Local SPRX / `shrsv` Log Ingest | UDP `127.0.0.1:9502` | Receives live debug logs from injected `.sprx` mods into `LogHub`. |
+| `elfldr` Payload Loader | TCP `:9021` | Target port for deploying `dist/ps5_mod_env.elf`. |
+| Panic & Fault Crash Reports | `/data/ps5_mod_env/crashes/` | `fsync()`-flushed JSON crash reports (PID, TitleID, fault RVA, registers, last 50 `klog` lines). |
+| Automatic Save Backups | `/data/ps5_mod_env/backups/<TitleID>/` | Automatic snapshot before the first memory write, patch, or SPRX injection per session. |
+| VFS Mod Overrides | `/data/mods/<TitleID>/` | Runtime file-open redirects for modded game assets. |
+
+---
+
+## AI-First Modding Playbooks (Low-Token Workflows)
+
+> **Rule of Thumb for AI Agents:**
+> 1. Always start with **`ps5_snapshot`** (1 call) — never poll multiple endpoints.
+> 2. Use **`ps5_delta(since_id, frame_hash)`** and **`ps5_wait_until`** instead of polling loops.
+> 3. Offload disassembly, string/XREF search, and format conversion to the **Host** (`host/ps5_ai_bridge.py`).
+
+### Playbook A: Find a Dynamic Game Value & Build a Permanent Patch / Cheat
+1. `ps5_snapshot` → confirm active `TitleID`, `PID`, `ImageBase`.
+2. Ask user to perform an action (or send Virtual DualSense input via `/pad/combo`) while narrowing with `POST /scan/value` (`exact` → `changed` / `increased` / `decreased`).
+3. Call **`ps5_investigate(addr, watch_ms=3000)`** → arms a crash-safe `DR0` hardware watchpoint, captures `RIP`/`RVA`, `RAX–R11`, **`XMM0–XMM7` floats**, and 16 instruction bytes, then disassembles locally on the host in **1 tool call**.
+4. Use **`ps5_assemble_patch`** (`nop`, `ret_true`, `ret_false`, `ret_int`, `ret_float`) to generate verified x86-64 bytes.
+5. Test safely with **`ps5_patch_probe`** (`orig_hex` guard + `probe_ms=5000` auto-revert window).
+6. Verify visually with **`ps5_grab_screenshot`** (or `/perf`), then persist to the Title ID profile via **`ps5_profile_update`** and export to `XML` (`xml_prospero`), `.shn`, `.mc4`, or Cheat Engine `.CT` (`ps5_export_ct`).
+
+### Playbook B: Reverse-Engineer a Struct (Player / Vehicle / Camera)
+1. Call **`ps5_dissect_struct(addr, size=512, diff_prev=false)`** → returns only non-zero fields auto-classified as `vtable`, `eboot_ptr`, `heap_ptr`, `f32`, and `i32`.
+2. Perform 1 action in-game (move, take damage, enter vehicle).
+3. Call **`ps5_dissect_struct(addr, size=512, diff_prev=true)`** → returns **only the exact offsets that changed** (old vs new `i32` & `f32`).
+4. Call **`ps5_scan_pointers(addr)`** on the PS5 to locate static `eboot.bin` or heap pointers pointing to the struct without transferring gigabytes over LAN.
+
+### Playbook C: Find & Call / Hook an Internal Game Function
+1. Dump `eboot.bin` once via TCP `:9501`: `python host/ps5_ai_bridge.py --host <IP> dump-eboot`.
+2. Search locally: `scan-strings` → `ps5_scan_xrefs_local` (`LEA [rip+disp32]` / `CALL` / `JMP`) → `ps5_disasm_local`.
+3. Optionally import Ghidra/IDA names via **`ps5_import_symbols`** so all future watchpoints & disassemblies resolve to `FuncName+0xOffset`.
+4. Test simple functions live via `POST /exec/call` (System V AMD64 ABI) or override return values instantly with **`ps5_hook_install(mode="ret_int"|"ret_float")`**.
+5. For full custom logic (button combos, custom HUD, debounced triggers):
+   - **`ps5_gen_header`** → exports `game_offsets.hpp`.
+   - **`ps5_scaffold_sprx`** → generates a freestanding C++17 SPRX project (private 16 KB RX trampoline + file-backed RO `mmap` + zero libc imports).
+   - Compile with `ps5-payload-sdk`, audit with **`ps5_verify_sprx`**, and live-inject via **`ps5_inject_sprx`**.
+
+### Decision Matrix: XML Patch vs. SPRX Plugin
+- **Use XML Patch (`/data/user/patches/xml_prospero/<TitleID>.xml`)** for 2–20 byte edits: 60/120 FPS unlocks, disabling Motion Blur/Vignette, FOV constants, unlocking hidden debug menus, simple `NOP` cheats.
+- **Use SPRX Plugin (`/data/mods/<TitleID>/<mod>.sprx`)** for new features: custom controller button combos with debounce, HUD/menus, multi-step engine calls on the Game Thread, or custom VFS assets — zero shared `eboot.bin` code-cave collisions.
+
+---
+
+## Complete API & Tool Reference
+
+### MCP Tools (`host/ps5_ai_bridge.py --mcp`)
+| Category | Tools |
+|---|---|
+| **AI Control Plane** | `ps5_capabilities`, `ps5_snapshot`, `ps5_delta`, `ps5_wait_until`, `ps5_selftest` |
+| **Memory & Structs** | `ps5_mem_read`, `ps5_mem_write`, `ps5_dissect_struct`, `ps5_scan_aob`, `ps5_scan_pointers`, `ps5_resolve_pointer` |
+| **Debugging & Watchpoints** | `ps5_investigate`, `ps5_watchpoint`, `ps5_debug_control` (`pause`/`resume`/`regs`/`step`), `ps5_proc_modules`, `ps5_dlsym` |
+| **Hooks & Patching** | `ps5_hook_install`, `ps5_hook_remove`, `ps5_patch_probe`, `ps5_assemble_patch`, `ps5_convert_patch` |
+| **SPRX & Profiles** | `ps5_verify_sprx`, `ps5_inject_sprx`, `ps5_scaffold_sprx`, `ps5_profile_update`, `ps5_gen_header`, `ps5_import_symbols`, `ps5_export_ct`, `ps5_import_ct` |
+| **Host RE & Vision** | `ps5_disasm_local`, `ps5_scan_xrefs_local`, `ps5_grab_screenshot`, `ps5_convert_screenshot` |
+
+### HTTP REST Endpoints (`http://<PS5_IP>:9500`)
+- **UI & Health:** `GET /`, `GET /health`, `POST /selftest/run`
+- **AI Control Plane:** `GET /ai/capabilities`, `GET /ai/snapshot`, `GET /ai/delta`, `POST /wait/until`
+- **Filesystem (Write-Whitelisted):** `GET /fs?path=...`, `PUT /fs?path=...`, `DELETE /fs?path=...`, `POST /fs?path=...&dest=...`
+- **Logs & Panic Watch:** `GET /logs?since_id=&source=&filter=&tail=`, `POST /logs/ingest`, `GET /console/crash`
+- **Processes & Modules:** `GET /proc/list`, `GET /proc/active`, `GET /proc/vmmap`, `GET /proc/modules`, `POST /proc/dlsym`
+- **Memory & Scanning:** `POST /mem/read`, `POST /mem/write`, `POST /mem/batch`, `POST /mem/read_struct`, `POST /mem/window`, `POST /mem/dissect`, `GET/POST/DELETE /mem/freeze`, `POST /mem/freeze/clear`, `GET /mem/dump_eboot`, `POST /scan/aob`, `POST /scan/value`, `POST /scan/pointers`, `POST /scan/reset`
+- **Watchpoints, Hooks, Remote Exec & Debugger:** `POST /watchpoint/set`, `POST /watchpoint/clear`, `POST /exec/alloc_cave`, `POST /exec/call`, `GET /exec/log`, `POST /hook/install`, `POST /hook/remove`, `GET /hook/list`, `POST /debug/pause`, `POST /debug/resume`, `GET /debug/regs`, `POST /debug/step`
+- **SPRX & Patcher:** `POST /sprx/inject`, `GET /sprx/list`, `POST /patch/apply`, `POST /patch/probe`, `POST /patch/rollback`, `POST /patch/rollback_all`, `POST /patch/clear_cache`, `GET /patch/list`, `POST /patch/load_xml`
+- **VFS, Saves & Console IO:** `POST /vfs/add`, `DELETE /vfs/remove`, `GET /vfs/list`, `POST /save/backup`, `POST /save/restore`, `GET /save/list`, `POST /console/kill`, `POST /console/launch`, `POST /console/restart`, `POST /console/reboot`, `POST /pad/inject`, `POST /pad/combo`, `POST /pad/record/start`, `POST /pad/record/stop`, `POST /pad/replay`, `GET /capture`, `GET /capture/live`, `GET /perf`, `GET/POST /overlay`
+
+### Raw TCP Binary Stream (`<PS5_IP>:9501`)
+Send a newline-terminated command, receive an 8-byte little-endian `uint64` length followed by raw bytes:
+- `DUMP_EBOOT [pid]\n` — XOM-safe full `eboot.bin` VMA dump
+- `READ_MEM <pid> <hex_addr> <len>\n` — High-speed bulk memory read
+- `CAPTURE_LIVE\n` / `CAPTURE\n` — Zero-interaction live screenshot bytes
+
+---
+
+## Built-In Hardware & Anti-Brick Guardrails
+
+1. **PS5 XOM Protection:** All reads use kernel `mdbg_copyout` with automatic `PROT_READ | PROT_EXEC` fallback — never crashes on execute-only `.text`.
+2. **PS5 Flexible RAM Protection:** In-game anonymous trampoline allocations are capped at 16–64 KB; SPRX templates map large assets via file-backed read-only `mmap`.
+3. **Zero Shared Code-Cave Collisions:** Every remote code cave and inline hook allocates a **private 16 KB RX `mmap` trampoline page**, keeping 100% compatibility with `ps5-mvfg` and `VI-Patch`.
+4. **Sony NID Preflight Auditor:** `ps5_ai_bridge.py` parses `.dynsym`/`.dynstr` and blocks upload/injection if any unresolved libc/C++ symbol (`memcpy`, `memset`, `__stack_chk_fail`, etc.) exists instead of 11-char Sony `libkernel` NIDs.
+5. **Filesystem Write Whitelist:** Writes/deletes/renames are strictly allowed **only inside `/data/` and `/mnt/usb0/`**. `/system`, `/preinst`, `/dev`, and path traversal are hard-blocked (`E_PATH_FORBIDDEN`).
+6. **Game-Process Lock:** Memory writes, hooks, watchpoints, debugger pause/step, and SPRX injection are locked to `PPSA*` / `CUSA*` game processes (`E_SYS_PROC_LOCKED` on `SceShellCore`, `SceShellUI`, `SceSysCore` unless `unsafe_mode: true` in `/data/ps5_mod_env/config.json`).
+7. **Panic & Fault Watchdog (`panic-watch`):** Real-time `/dev/klog` hook detects kernel panics, fatal traps, `SIGSEGV`, and `SceShellCore` faults, immediately `fsync()`s a crash report (with fault RVA, registers, and last 50 `klog` lines) to `/data/ps5_mod_env/crashes/`, shows a toast with the fault RVA, and disables `auto_load_patches`/`auto_load_plugins` in `config.json`.
+8. **Hardware Watchpoint Cleanup:** RAII guard pauses target threads, clears `DR0–DR7`, and detaches cleanly on hit, timeout, or error.
+
+---
+
+## Building from Source (MSYS2 + `ps5-payload-sdk`)
+
+```bash
+export PATH=/ucrt64/bin:/usr/bin:/bin
+export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
+make clean && make -j4
+```
+Output: `dist/ps5_mod_env.elf` (stripped).
+
+## Running Automated Tests
+
+```bash
+# Offline mock-daemon contract + host RE/NID/MCP test suite
+python host/tests/test_api_contract.py
+
+# Non-destructive live verification against a PS5
+python host/tests/test_api_contract.py --live --host 192.168.1.251 --port 9500 --bin-port 9501
+```
