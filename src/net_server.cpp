@@ -331,6 +331,7 @@ void NetServer::handle_http_client(int fd) {
     std::string out_hdr = "HTTP/1.1 " + std::to_string(resp.status) + " " + status_text + "\r\n"
                           "Content-Type: " + resp.content_type + "\r\n"
                           "Content-Length: " + std::to_string(resp.body.size()) + "\r\n"
+                          "Cache-Control: no-store, no-cache, must-revalidate\r\n"
                           "Access-Control-Allow-Origin: *\r\n"
                           "Connection: close\r\n\r\n";
     send_all(fd, out_hdr.data(), out_hdr.size());

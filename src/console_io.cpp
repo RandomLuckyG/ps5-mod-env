@@ -865,10 +865,7 @@ bool ConsoleIO::inject_pad(const PadState& st, int32_t user_id, std::string& err
         }
     }
 
-    if (!g_vpad_open && g_vpad_mode == "uninitialized") {
-        std::string det;
-        init_virtual_pad(det);
-    }
+    // Use OS-level Virtual DualSense ONLY if already opened & bound (never surprise-pop user picker)
     if (g_vpad_open && g_vpad_handle >= 0) {
         pthread_mutex_lock(&g_vpad_mu);
         pad_set_neutral(&g_vpad_state);
@@ -969,11 +966,7 @@ bool ConsoleIO::find_latest_capture_file(std::string& path_out, time_t* mtime_ou
 }
 
 bool ConsoleIO::trigger_live_screenshot(std::string& detail_out) {
-    // Hold Create button (0x00000001) on our OS Virtual DualSense for 1200ms (PS5 FW 13.60 proven!)
-    if (!g_vpad_open) {
-        std::string vdet;
-        init_virtual_pad(vdet);
-    }
+    // Only hold Create button if OS Virtual DualSense is already open & bound (no surprise popups)
     if (g_vpad_open && g_vpad_handle >= 0) {
         PadState ps{};
         ps.buttons = 0x00000001u; // Create button
@@ -983,7 +976,7 @@ bool ConsoleIO::trigger_live_screenshot(std::string& detail_out) {
         detail_out = "triggered via virtual Create button (1200ms)";
         return true;
     }
-    detail_out = "virtual pad unavailable for Create screenshot";
+    detail_out = "returning latest capture (connect virtual pad first for live Create trigger)";
     return false;
 }
 
