@@ -1,0 +1,1366 @@
+#include "mem_engine.hpp"
+#include "safety.hpp"
+#include "log_hub.hpp"
+
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#include <sys/user.h>
+#include <sys/proc.h>
+#include <sys/mman.h>
+#include <sys/ptrace.h>
+#include <sys/wait.h>
+#include <machine/reg.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <elf.h>
+#include <math.h>
+
+#include <ps5/kernel.h>
+#include <ps5/mdbg.h>
+
+extern "C" {
+struct ps5_app_info {
+    uint32_t app_id;
+    uint64_t unknown1;
+    uint32_t app_type;
+    char     title_id[10];
+    char     unknown2[0x3c];
+};
+int sceKernelGetAppInfo(pid_t pid, ps5_app_info* info);
+}
+
+namespace ps5mod {
+
+static const char* proc_state_name(int st) {
+    switch (st) {
+        case 1: return "START";
+        case 2: return "RUN";
+        case 3: return "SLEEP";
+        case 4: return "STOP";
+        case 5: return "ZOMB";
+        case 6: return "WAIT";
+        case 7: return "LOCK";
+        default: return "UNKNOWN";
+    }
+}
+
+MemEngine& MemEngine::instance() {
+    static MemEngine inst;
+    return inst;
+}
+
+void MemEngine::start() {
+    if (running_.exchange(true)) return;
+    pthread_create(&freeze_tid_, nullptr, freeze_thread_fn, this);
+}
+
+void MemEngine::stop() {
+    if (!running_.exchange(false)) return;
+    pthread_join(freeze_tid_, nullptr);
+}
+
+void* MemEngine::freeze_thread_fn(void* arg) {
+    static_cast<MemEngine*>(arg)->freeze_loop();
+    return nullptr;
+}
+
+void MemEngine::freeze_loop() {
+    while (running_.load()) {
+        std::vector<FreezeEntry> snap;
+        {
+            MutexGuard g(&freeze_mu_);
+            snap = freezes_;
+        }
+        for (const auto& f : snap) {
+            if (!f.active || f.bytes.empty()) continue;
+            if (!is_process_alive(f.pid)) continue;
+            std::string err;
+            write_mem_raw(f.pid, f.addr, f.bytes.data(), f.bytes.size(), err);
+        }
+        usleep(20000); // 20ms freeze tick
+    }
+}
+
+std::string MemEngine::read_app_version(const std::string& title_id) const {
+    if (title_id.empty()) return "";
+    std::string path = "/user/appmeta/" + title_id + "/param.json";
+    int fd = open(path.c_str(), O_RDONLY);
+    if (fd < 0) return "";
+    std::string content;
+    char buf[1024];
+    ssize_t n;
+    while ((n = read(fd, buf, sizeof(buf))) > 0 && content.size() < 65536) {
+        content.append(buf, static_cast<size_t>(n));
+    }
+    close(fd);
+    JsonVal root;
+    if (parse_json(content, root) && root.type == JsonVal::Object) {
+        std::string ver = root.str("contentVersion", "");
+        if (!ver.empty()) return ver;
+        ver = root.str("masterVersion", "");
+        if (!ver.empty()) return ver;
+    }
+    return "";
+}
+
+std::vector<ProcInfo> MemEngine::list_processes() const {
+    std::vector<ProcInfo> out;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, nullptr, &sz, nullptr, 0) != 0 || sz == 0) return out;
+    std::vector<uint8_t> buf(sz + 4096);
+    size_t actual = buf.size();
+    if (sysctl(mib, 4, buf.data(), &actual, nullptr, 0) != 0) return out;
+
+    size_t off = 0;
+    while (off + sizeof(int) <= actual) {
+        auto* ki = reinterpret_cast<const struct kinfo_proc*>(buf.data() + off);
+        if (ki->ki_structsize <= 0) break;
+        ProcInfo pi;
+        pi.pid = ki->ki_pid;
+        pi.ppid = ki->ki_ppid;
+        pi.comm = ki->ki_comm;
+        pi.state = proc_state_name(ki->ki_stat);
+        pi.rss_bytes = static_cast<uint64_t>(ki->ki_rssize) * PAGE_SIZE;
+        pi.vsize_bytes = static_cast<uint64_t>(ki->ki_size);
+
+        ps5_app_info ai{};
+        if (sceKernelGetAppInfo(pi.pid, &ai) == 0) {
+            pi.app_id = ai.app_id;
+            char tid[11];
+            memcpy(tid, ai.title_id, 10);
+            tid[10] = '\0';
+            pi.title_id = tid;
+        }
+        out.push_back(std::move(pi));
+        off += static_cast<size_t>(ki->ki_structsize);
+    }
+    return out;
+}
+
+bool MemEngine::get_process_info(pid_t pid, ProcInfo& out) const {
+    auto procs = list_processes();
+    for (auto& p : procs) {
+        if (p.pid == pid) {
+            p.image_base = get_image_base(p.pid, &p.image_size);
+            if (!p.title_id.empty()) {
+                p.app_ver = read_app_version(p.title_id);
+            }
+            out = std::move(p);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool MemEngine::get_active_game(ProcInfo& out) const {
+    auto procs = list_processes();
+    // Prefer running PPSA* / CUSA* with largest RSS (main game eboot.bin)
+    const ProcInfo* best = nullptr;
+    for (const auto& p : procs) {
+        if (!SafetyGuard::instance().is_game_process(p.title_id)) continue;
+        if (!best || p.rss_bytes > best->rss_bytes) {
+            best = &p;
+        }
+    }
+    if (!best) return false;
+    out = *best;
+    out.image_base = get_image_base(out.pid, &out.image_size);
+    out.app_ver = read_app_version(out.title_id);
+    return true;
+}
+
+bool MemEngine::is_process_alive(pid_t pid) const {
+    if (pid <= 0) return false;
+    return kill(pid, 0) == 0 || errno == EPERM;
+}
+
+std::vector<VmaEntry> MemEngine::get_vm_map(pid_t pid) const {
+    std::vector<VmaEntry> out;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, pid};
+    size_t sz = 0;
+    if (sysctl(mib, 4, nullptr, &sz, nullptr, 0) != 0 || sz == 0) return out;
+    std::vector<uint8_t> buf(sz + 8192);
+    size_t actual = buf.size();
+    if (sysctl(mib, 4, buf.data(), &actual, nullptr, 0) != 0) return out;
+
+    size_t off = 0;
+    while (off + sizeof(int) <= actual) {
+        auto* kve = reinterpret_cast<const struct kinfo_vmentry*>(buf.data() + off);
+        if (kve->kve_structsize <= 0) break;
+        VmaEntry v;
+        v.start = kve->kve_start;
+        v.end = kve->kve_end;
+        v.offset = kve->kve_offset;
+        v.prot = kve->kve_protection;
+        v.flags = kve->kve_flags;
+        v.type = kve->kve_type;
+        if (static_cast<size_t>(kve->kve_structsize) > offsetof(struct kinfo_vmentry, kve_path)) {
+            size_t max_name = static_cast<size_t>(kve->kve_structsize) - offsetof(struct kinfo_vmentry, kve_path);
+            size_t nlen = strnlen(kve->kve_path, max_name);
+            v.name.assign(kve->kve_path, nlen);
+        }
+        out.push_back(std::move(v));
+        off += static_cast<size_t>(kve->kve_structsize);
+    }
+    return out;
+}
+
+std::string MemEngine::list_modules_json(pid_t pid) const {
+    auto vmas = get_vm_map(pid);
+    struct ModSpan { std::string name; uint64_t start; uint64_t end; int prot; };
+    std::vector<ModSpan> mods;
+    std::unordered_map<std::string, size_t> idx;
+
+    for (const auto& v : vmas) {
+        if (v.name.empty()) continue;
+        // Keep named executables / libraries (.bin, .sprx, .so, .elf, executable)
+        if (v.name.find(".sprx") == std::string::npos &&
+            v.name.find(".bin") == std::string::npos &&
+            v.name.find(".so") == std::string::npos &&
+            v.name.find(".elf") == std::string::npos &&
+            v.name != "executable") {
+            continue;
+        }
+        auto it = idx.find(v.name);
+        if (it == idx.end()) {
+            idx[v.name] = mods.size();
+            mods.push_back({v.name, v.start, v.end, v.prot});
+        } else {
+            ModSpan& m = mods[it->second];
+            if (v.start < m.start) m.start = v.start;
+            if (v.end > m.end) m.end = v.end;
+            m.prot |= v.prot;
+        }
+    }
+
+    std::string arr = "[";
+    for (size_t i = 0; i < mods.size(); ++i) {
+        if (i) arr += ",";
+        arr += "{\"name\":" + json_str(mods[i].name) +
+               ",\"base\":" + json_str(hex_u64(mods[i].start)) +
+               ",\"size\":" + std::to_string(mods[i].end - mods[i].start) +
+               ",\"prot\":" + std::to_string(mods[i].prot) + "}";
+    }
+    arr += "]";
+    return arr;
+}
+
+bool MemEngine::resolve_module_symbol(pid_t pid, const std::string& mod_name, const std::string& sym,
+                                      bool is_nid, uint64_t& addr_out, std::string& err) const {
+    uint32_t handle = 0;
+    if (kernel_dynlib_handle(pid, mod_name.c_str(), &handle) != 0) {
+        err = "Module not loaded in PID " + std::to_string(pid) + ": " + mod_name;
+        return false;
+    }
+    intptr_t res = is_nid ? kernel_dynlib_resolve(pid, handle, sym.c_str())
+                          : kernel_dynlib_dlsym(pid, handle, sym.c_str());
+    if (res <= 0 && !is_nid) {
+        res = kernel_dynlib_resolve(pid, handle, sym.c_str());
+    }
+    if (res <= 0) {
+        err = "Symbol/NID not found in " + mod_name + ": " + sym;
+        return false;
+    }
+    addr_out = static_cast<uint64_t>(res);
+    return true;
+}
+
+std::string MemEngine::dissect_struct_json(pid_t pid, uint64_t addr, size_t size, bool diff_prev,
+                                           bool& ok_out, std::string& err_out) {
+    if (size == 0) size = 256;
+    if (size > 4096) size = 4096;
+    std::vector<uint8_t> buf(size);
+    if (!read_mem(pid, addr, buf.data(), size, err_out)) {
+        ok_out = false;
+        return "{}";
+    }
+
+    uint64_t img_base = 0, img_size = 0;
+    img_base = get_image_base(pid, &img_size);
+    auto vmas = get_vm_map(pid);
+
+    auto classify_ptr = [&](uint64_t p) -> const char* {
+        if (p < 0x100000ULL || (p & 3ULL) != 0) return nullptr;
+        if (img_base && p >= img_base && p < img_base + img_size) return "eboot_ptr";
+        for (const auto& v : vmas) {
+            if (p >= v.start && p < v.end) {
+                return (v.prot & KVME_PROT_EXEC) ? "code_ptr" : "heap_ptr";
+            }
+        }
+        return nullptr;
+    };
+
+    std::vector<uint8_t> prev;
+    bool has_prev = false;
+    {
+        MutexGuard g(&dissect_mu_);
+        if (diff_prev && last_dissect_addr_ == addr && last_dissect_bytes_.size() == size) {
+            prev = last_dissect_bytes_;
+            has_prev = true;
+        }
+        last_dissect_addr_ = addr;
+        last_dissect_bytes_ = buf;
+    }
+
+    std::string arr = "[";
+    bool first = true;
+    size_t emitted = 0;
+
+    if (has_prev) {
+        // Ultra-compact diff mode: emit ONLY changed 4-byte slots
+        for (size_t off = 0; off + 4 <= size && emitted < 64; off += 4) {
+            if (memcmp(buf.data() + off, prev.data() + off, 4) == 0) continue;
+            int32_t old_i, new_i;
+            float old_f, new_f;
+            memcpy(&old_i, prev.data() + off, 4);
+            memcpy(&new_i, buf.data() + off, 4);
+            memcpy(&old_f, prev.data() + off, 4);
+            memcpy(&new_f, buf.data() + off, 4);
+            if (!first) arr += ",";
+            first = false;
+            ++emitted;
+            arr += "{\"off\":" + json_str(hex_u64(off)) +
+                   ",\"old_i32\":" + std::to_string(old_i) +
+                   ",\"new_i32\":" + std::to_string(new_i);
+            if (isfinite(old_f) && isfinite(new_f) && fabs(new_f) < 1e7f) {
+                char fb[64];
+                snprintf(fb, sizeof(fb), ",\"old_f32\":%.4f,\"new_f32\":%.4f", old_f, new_f);
+                arr += fb;
+            }
+            arr += "}";
+        }
+    } else {
+        // Compact auto-classified non-zero fields
+        size_t off = 0;
+        while (off + 4 <= size && emitted < 80) {
+            if (off + 8 <= size && (off % 8 == 0)) {
+                uint64_t q = 0;
+                memcpy(&q, buf.data() + off, 8);
+                const char* pkind = classify_ptr(q);
+                if (pkind) {
+                    if (!first) arr += ",";
+                    first = false;
+                    ++emitted;
+                    arr += "{\"off\":" + json_str(hex_u64(off)) +
+                           ",\"type\":" + json_str(off == 0 && strcmp(pkind, "eboot_ptr") == 0 ? "vtable" : pkind) +
+                           ",\"val\":" + json_str(hex_u64(q));
+                    if (img_base && q >= img_base && q < img_base + img_size) {
+                        arr += ",\"rva\":" + json_str(hex_u64(q - img_base));
+                    }
+                    arr += "}";
+                    off += 8;
+                    continue;
+                }
+            }
+            uint32_t u = 0;
+            memcpy(&u, buf.data() + off, 4);
+            if (u != 0) {
+                int32_t iv = static_cast<int32_t>(u);
+                float fv = 0.0f;
+                memcpy(&fv, &u, 4);
+                bool plausible_float = isfinite(fv) && ((fabs(fv) >= 0.001f && fabs(fv) <= 1000000.0f));
+                if (!first) arr += ",";
+                first = false;
+                ++emitted;
+                arr += "{\"off\":" + json_str(hex_u64(off)) +
+                       ",\"i32\":" + std::to_string(iv);
+                if (plausible_float) {
+                    char fb[32];
+                    snprintf(fb, sizeof(fb), ",\"f32\":%.4f", fv);
+                    arr += fb;
+                }
+                arr += "}";
+            }
+            off += 4;
+        }
+    }
+    arr += "]";
+    ok_out = true;
+    return "{\"addr\":" + json_str(hex_u64(addr)) +
+           ",\"size\":" + std::to_string(size) +
+           ",\"diff_mode\":" + std::string(has_prev ? "true" : "false") +
+           ",\"field_count\":" + std::to_string(emitted) +
+           ",\"fields\":" + arr + "}";
+}
+
+uint64_t MemEngine::get_image_base(pid_t pid, uint64_t* size_out) const {
+    uint32_t handle = 0;
+    if (kernel_dynlib_handle(pid, "eboot.bin", &handle) == 0) {
+        intptr_t base = kernel_dynlib_mapbase_addr(pid, handle);
+        if (base > 0) {
+            if (size_out) {
+                auto vmas = get_vm_map(pid);
+                uint64_t max_end = static_cast<uint64_t>(base);
+                for (const auto& v : vmas) {
+                    if (v.start >= static_cast<uint64_t>(base) &&
+                        (v.name.find("eboot.bin") != std::string::npos || v.start == max_end)) {
+                        if (v.end > max_end) max_end = v.end;
+                    }
+                }
+                *size_out = max_end - static_cast<uint64_t>(base);
+            }
+            return static_cast<uint64_t>(base);
+        }
+    }
+
+    // Fallback: first executable eboot.bin VMA
+    auto vmas = get_vm_map(pid);
+    for (const auto& v : vmas) {
+        if ((v.prot & KVME_PROT_EXEC) &&
+            (v.name.find("eboot.bin") != std::string::npos || v.name == "executable")) {
+            if (size_out) *size_out = v.end - v.start;
+            return v.start;
+        }
+    }
+    for (const auto& v : vmas) {
+        if (v.prot & KVME_PROT_EXEC) {
+            if (size_out) *size_out = v.end - v.start;
+            return v.start;
+        }
+    }
+    if (size_out) *size_out = 0;
+    return 0;
+}
+
+uint64_t MemEngine::resolve_addr(pid_t pid, uint64_t addr, bool is_rva) const {
+    if (!is_rva) return addr;
+    return get_image_base(pid) + addr;
+}
+
+bool MemEngine::read_mem(pid_t pid, uint64_t addr, void* out, size_t len, std::string& err) const {
+    if (len == 0) return true;
+    if (!is_process_alive(pid)) {
+        err = "Target process is not alive";
+        return false;
+    }
+
+    // Primary: kernel mdbg_copyout (handles XOM pages safely without triggering SIGSEGV)
+    if (mdbg_copyout(pid, static_cast<intptr_t>(addr), out, len) == 0) {
+        return true;
+    }
+
+    // XOM fallback: ensure PROT_READ | PROT_EXEC on execute-only pages, then retry mdbg_copyout
+    int orig_prot = kernel_get_vmem_protection(pid, static_cast<intptr_t>(addr), len);
+    if (orig_prot >= 0 && (orig_prot & PROT_EXEC) && !(orig_prot & PROT_READ)) {
+        uint64_t page_start = addr & ~0x3FFFULL;
+        size_t page_len = ((addr + len - page_start + 0x3FFFULL) & ~0x3FFFULL);
+        kernel_mprotect(pid, static_cast<intptr_t>(page_start), page_len, orig_prot | PROT_READ);
+        if (mdbg_copyout(pid, static_cast<intptr_t>(addr), out, len) == 0) {
+            return true;
+        }
+    }
+
+    // Secondary fallback: kernel_proc_copyout
+    if (kernel_proc_copyout(pid, static_cast<intptr_t>(addr), out, len) == 0) {
+        return true;
+    }
+
+    err = "XOM-safe memory read failed at " + hex_u64(addr) + " len=" + std::to_string(len);
+    return false;
+}
+
+bool MemEngine::write_mem_raw(pid_t pid, uint64_t addr, const void* data, size_t len, std::string& err) {
+    if (len == 0) return true;
+    if (!is_process_alive(pid)) {
+        err = "Target process is not alive";
+        return false;
+    }
+
+    // Try mdbg_copyin first (kernel bypasses user write protection)
+    if (mdbg_copyin(pid, data, static_cast<intptr_t>(addr), len) == 0) {
+        return true;
+    }
+
+    // Temporarily add PROT_WRITE on code/RO pages, write, then restore protection
+    int orig_prot = kernel_get_vmem_protection(pid, static_cast<intptr_t>(addr), len);
+    uint64_t page_start = addr & ~0x3FFFULL;
+    size_t page_len = ((addr + len - page_start + 0x3FFFULL) & ~0x3FFFULL);
+    bool changed_prot = false;
+    if (orig_prot >= 0 && !(orig_prot & PROT_WRITE)) {
+        if (kernel_mprotect(pid, static_cast<intptr_t>(page_start), page_len,
+                            orig_prot | PROT_READ | PROT_WRITE) == 0) {
+            changed_prot = true;
+        }
+    }
+
+    bool ok = (mdbg_copyin(pid, data, static_cast<intptr_t>(addr), len) == 0) ||
+              (kernel_proc_copyin(pid, data, static_cast<intptr_t>(addr), len) == 0);
+
+    if (changed_prot) {
+        kernel_mprotect(pid, static_cast<intptr_t>(page_start), page_len, orig_prot | PROT_READ);
+    }
+
+    if (!ok) {
+        err = "Memory write failed at " + hex_u64(addr) + " len=" + std::to_string(len);
+    }
+    return ok;
+}
+
+bool MemEngine::write_mem(pid_t pid, uint64_t addr, const void* data, size_t len,
+                          std::string& err_code, std::string& err_hint) {
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) {
+        err_code = "E_PROC_NOT_FOUND";
+        err_hint = "PID " + std::to_string(pid) + " not found";
+        return false;
+    }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) {
+        return false;
+    }
+    std::string bpath;
+    SafetyGuard::instance().ensure_first_write_backup(pi.title_id, bpath);
+
+    std::string werr;
+    if (!write_mem_raw(pid, addr, data, len, werr)) {
+        err_code = "E_MEM_WRITE";
+        err_hint = werr;
+        return false;
+    }
+    return true;
+}
+
+bool MemEngine::dump_eboot(pid_t pid, std::vector<uint8_t>& out, uint64_t& base_out, std::string& err) const {
+    out.clear();
+    uint64_t img_size = 0;
+    base_out = get_image_base(pid, &img_size);
+    if (base_out == 0) {
+        err = "Could not resolve eboot.bin ImageBase";
+        return false;
+    }
+
+    auto vmas = get_vm_map(pid);
+    std::vector<VmaEntry> segs;
+    for (const auto& v : vmas) {
+        if (v.start >= base_out && v.end > v.start) {
+            bool is_eboot = (v.name.find("eboot.bin") != std::string::npos) ||
+                            (v.start == base_out) ||
+                            (!segs.empty() && v.start == segs.back().end && (v.end - base_out) <= 256ULL * 1024 * 1024);
+            if (is_eboot) segs.push_back(v);
+        }
+    }
+    if (segs.empty()) {
+        err = "No eboot.bin VMAs found";
+        return false;
+    }
+
+    uint64_t total_span = segs.back().end - base_out;
+    // Cap at 128 MiB for REST buffer safety (TCP binary stream handles arbitrarily large dumps)
+    if (total_span > 128ULL * 1024 * 1024) {
+        total_span = 128ULL * 1024 * 1024;
+    }
+    out.assign(static_cast<size_t>(total_span), 0);
+
+    const size_t kChunk = 65536;
+    for (const auto& s : segs) {
+        if (s.start >= base_out + total_span) break;
+        uint64_t seg_end = std::min(s.end, base_out + total_span);
+        for (uint64_t cur = s.start; cur < seg_end; cur += kChunk) {
+            size_t to_read = static_cast<size_t>(std::min<uint64_t>(kChunk, seg_end - cur));
+            std::string rerr;
+            read_mem(pid, cur, out.data() + (cur - base_out), to_read, rerr);
+        }
+    }
+    return true;
+}
+
+uint64_t MemEngine::add_freeze(pid_t pid, uint64_t addr, const std::vector<uint8_t>& bytes,
+                               std::string& err_code, std::string& err_hint) {
+    if (!write_mem(pid, addr, bytes.data(), bytes.size(), err_code, err_hint)) {
+        return 0;
+    }
+    MutexGuard g(&freeze_mu_);
+    FreezeEntry fe;
+    fe.id = next_freeze_id_++;
+    fe.pid = pid;
+    fe.addr = addr;
+    fe.bytes = bytes;
+    fe.active = true;
+    freezes_.push_back(std::move(fe));
+    return freezes_.back().id;
+}
+
+bool MemEngine::remove_freeze(uint64_t id) {
+    MutexGuard g(&freeze_mu_);
+    for (auto it = freezes_.begin(); it != freezes_.end(); ++it) {
+        if (it->id == id) {
+            freezes_.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
+void MemEngine::clear_freezes(pid_t pid) {
+    MutexGuard g(&freeze_mu_);
+    if (pid < 0) {
+        freezes_.clear();
+        return;
+    }
+    freezes_.erase(std::remove_if(freezes_.begin(), freezes_.end(),
+                   [pid](const FreezeEntry& f) { return f.pid == pid; }),
+                   freezes_.end());
+}
+
+std::vector<FreezeEntry> MemEngine::list_freezes() const {
+    MutexGuard g(&freeze_mu_);
+    return freezes_;
+}
+
+bool MemEngine::is_scannable_vma(const VmaEntry& v, bool skip_gpu) {
+    if (v.end <= v.start) return false;
+    if (!(v.prot & (KVME_PROT_READ | KVME_PROT_EXEC))) return false;
+    if (skip_gpu) {
+        if (v.type == KVME_TYPE_DEVICE || v.type == KVME_TYPE_PHYS ||
+            v.type == KVME_TYPE_SG || v.type == KVME_TYPE_MGTDEVICE) {
+            return false;
+        }
+        if (v.name.find("gpu") != std::string::npos ||
+            v.name.find("dmem") != std::string::npos ||
+            v.name.find("garlic") != std::string::npos ||
+            v.name.find("onion") != std::string::npos) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool MemEngine::scan_exact(pid_t pid, const std::vector<uint8_t>& pattern, const std::vector<uint8_t>& mask,
+                           size_t max_results, bool skip_gpu_vma, std::vector<ScanResult>& out, std::string& err) {
+    out.clear();
+    if (pattern.empty() || pattern.size() != mask.size()) {
+        err = "Invalid pattern/mask";
+        return false;
+    }
+    uint64_t base = get_image_base(pid);
+    auto vmas = get_vm_map(pid);
+    const size_t kChunk = 256 * 1024;
+    std::vector<uint8_t> buf(kChunk + pattern.size());
+
+    for (const auto& v : vmas) {
+        if (!is_scannable_vma(v, skip_gpu_vma)) continue;
+        for (uint64_t cur = v.start; cur < v.end && out.size() < max_results; cur += kChunk) {
+            size_t to_read = static_cast<size_t>(std::min<uint64_t>(kChunk + pattern.size() - 1, v.end - cur));
+            if (to_read < pattern.size()) break;
+            std::string rerr;
+            if (!read_mem(pid, cur, buf.data(), to_read, rerr)) continue;
+            size_t limit = to_read - pattern.size() + 1;
+            for (size_t i = 0; i < limit && out.size() < max_results; ++i) {
+                bool match = true;
+                for (size_t j = 0; j < pattern.size(); ++j) {
+                    if (mask[j] && buf[i + j] != pattern[j]) {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match) {
+                    ScanResult sr;
+                    sr.addr = cur + i;
+                    sr.rva = (base && sr.addr >= base) ? (sr.addr - base) : 0;
+                    sr.value.assign(buf.begin() + static_cast<ptrdiff_t>(i),
+                                    buf.begin() + static_cast<ptrdiff_t>(i + pattern.size()));
+                    out.push_back(std::move(sr));
+                }
+            }
+        }
+    }
+    return true;
+}
+
+static size_t vtype_size(const std::string& vt) {
+    if (vt == "u8" || vt == "i8") return 1;
+    if (vt == "u16" || vt == "i16") return 2;
+    if (vt == "u32" || vt == "i32" || vt == "f32") return 4;
+    if (vt == "u64" || vt == "i64" || vt == "f64") return 8;
+    return 4;
+}
+
+static double decode_scalar(const uint8_t* p, const std::string& vt) {
+    if (vt == "u8")  return *p;
+    if (vt == "i8")  return *reinterpret_cast<const int8_t*>(p);
+    if (vt == "u16") { uint16_t v; memcpy(&v, p, 2); return v; }
+    if (vt == "i16") { int16_t v;  memcpy(&v, p, 2); return v; }
+    if (vt == "u32") { uint32_t v; memcpy(&v, p, 4); return static_cast<double>(v); }
+    if (vt == "i32") { int32_t v;  memcpy(&v, p, 4); return static_cast<double>(v); }
+    if (vt == "f32") { float v;    memcpy(&v, p, 4); return static_cast<double>(v); }
+    if (vt == "u64") { uint64_t v; memcpy(&v, p, 8); return static_cast<double>(v); }
+    if (vt == "i64") { int64_t v;  memcpy(&v, p, 8); return static_cast<double>(v); }
+    if (vt == "f64") { double v;   memcpy(&v, p, 8); return v; }
+    return 0.0;
+}
+
+bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string& vtype,
+                           const std::string& val_a, const std::string& val_b,
+                           size_t max_results, std::vector<ScanResult>& out, std::string& err) {
+    out.clear();
+    size_t sz = vtype_size(vtype);
+    double target_a = strtod(val_a.c_str(), nullptr);
+    double target_b = strtod(val_b.c_str(), nullptr);
+    uint64_t base = get_image_base(pid);
+
+    MutexGuard g(&scan_mu_);
+    bool is_refinement = (mode == "changed" || mode == "unchanged" || mode == "increased" ||
+                          mode == "decreased" || mode == "diff" ||
+                          (!scan_cache_.empty() && scan_pid_ == pid && scan_vtype_ == vtype && mode != "new_exact" && mode != "unknown"));
+
+    if (is_refinement && !scan_cache_.empty() && scan_pid_ == pid) {
+        std::vector<ScanResult> next_cache;
+        next_cache.reserve(std::min(scan_cache_.size(), max_results));
+        std::vector<uint8_t> cur_bytes(sz);
+        for (const auto& prev : scan_cache_) {
+            std::string rerr;
+            if (!read_mem(pid, prev.addr, cur_bytes.data(), sz, rerr)) continue;
+            double old_v = decode_scalar(prev.value.data(), vtype);
+            double new_v = decode_scalar(cur_bytes.data(), vtype);
+            bool keep = false;
+            if (mode == "changed" || mode == "diff") keep = (cur_bytes != prev.value);
+            else if (mode == "unchanged") keep = (cur_bytes == prev.value);
+            else if (mode == "increased") keep = (new_v > old_v);
+            else if (mode == "decreased") keep = (new_v < old_v);
+            else if (mode == "range")     keep = (new_v >= target_a && new_v <= target_b);
+            else /* exact */              keep = (new_v == target_a);
+            if (keep) {
+                ScanResult sr = prev;
+                sr.value = cur_bytes;
+                next_cache.push_back(std::move(sr));
+                if (next_cache.size() >= max_results) break;
+            }
+        }
+        scan_cache_ = std::move(next_cache);
+        out = scan_cache_;
+        return true;
+    }
+
+    // Initial full-process RW VMA scan (skipping slow/GPU VMAs)
+    scan_pid_ = pid;
+    scan_vtype_ = vtype;
+    scan_cache_.clear();
+    auto vmas = get_vm_map(pid);
+    const size_t kChunk = 256 * 1024;
+    std::vector<uint8_t> buf(kChunk);
+
+    for (const auto& v : vmas) {
+        if (!is_scannable_vma(v, true)) continue;
+        if (!(v.prot & KVME_PROT_WRITE)) continue; // value scans target RW data/heap
+        for (uint64_t cur = v.start; cur < v.end && scan_cache_.size() < max_results; cur += kChunk) {
+            size_t to_read = static_cast<size_t>(std::min<uint64_t>(kChunk, v.end - cur));
+            std::string rerr;
+            if (!read_mem(pid, cur, buf.data(), to_read, rerr)) continue;
+            for (size_t i = 0; i + sz <= to_read && scan_cache_.size() < max_results; i += sz) {
+                double val = decode_scalar(buf.data() + i, vtype);
+                bool keep = false;
+                if (mode == "unknown") keep = true;
+                else if (mode == "range") keep = (val >= target_a && val <= target_b);
+                else keep = (val == target_a);
+                if (keep) {
+                    ScanResult sr;
+                    sr.addr = cur + i;
+                    sr.rva = (base && sr.addr >= base) ? (sr.addr - base) : 0;
+                    sr.value.assign(buf.begin() + static_cast<ptrdiff_t>(i),
+                                    buf.begin() + static_cast<ptrdiff_t>(i + sz));
+                    scan_cache_.push_back(std::move(sr));
+                }
+            }
+        }
+    }
+    out = scan_cache_;
+    return true;
+}
+
+void MemEngine::scan_reset() {
+    MutexGuard g(&scan_mu_);
+    scan_pid_ = -1;
+    scan_cache_.clear();
+}
+
+size_t MemEngine::scan_cached_count() const {
+    MutexGuard g(&scan_mu_);
+    return scan_cache_.size();
+}
+
+bool MemEngine::clear_all_watchpoints(pid_t pid) {
+    if (!is_process_alive(pid)) return false;
+    int num_lwps = ptrace(PT_GETNUMLWPS, pid, nullptr, 0);
+    if (num_lwps <= 0) return false;
+    std::vector<lwpid_t> lwps(static_cast<size_t>(num_lwps));
+    if (ptrace(PT_GETLWPLIST, pid, reinterpret_cast<caddr_t>(lwps.data()), num_lwps) < 0) {
+        return false;
+    }
+    struct dbreg dbr{};
+    memset(&dbr, 0, sizeof(dbr));
+    for (lwpid_t tid : lwps) {
+        ptrace(PT_SETDBREGS, tid, reinterpret_cast<caddr_t>(&dbr), 0);
+    }
+    return true;
+}
+
+bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const std::string& access_type,
+                               uint32_t timeout_ms, std::vector<WatchpointHit>& hits,
+                               std::string& err_code, std::string& err_hint) {
+    hits.clear();
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) {
+        err_code = "E_PROC_NOT_FOUND";
+        err_hint = "PID not found";
+        return false;
+    }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) {
+        return false;
+    }
+
+    // Encode x86-64 DR7 R/W and LEN bits for DR0
+    uint64_t rw_bits = 1; // 01b = write only
+    if (access_type == "exec") rw_bits = 0;
+    else if (access_type == "rw" || access_type == "readwrite") rw_bits = 3;
+
+    uint64_t len_bits = 3; // 4 bytes
+    if (size_bytes == 1) len_bits = 0;
+    else if (size_bytes == 2) len_bits = 1;
+    else if (size_bytes == 8) len_bits = 2;
+
+    MutexGuard g(&wp_mu_);
+    if (ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+        err_code = "E_PTRACE_ATTACH";
+        err_hint = std::string("PT_ATTACH failed: ") + strerror(errno);
+        return false;
+    }
+
+    int status = 0;
+    waitpid(pid, &status, 0);
+
+    // Mandatory crash-safe RAII cleanup: ALWAYS clear DR0-DR7 & detach cleanly on exit/timeout/error
+    struct DrCleanup {
+        pid_t p;
+        MemEngine* eng;
+        ~DrCleanup() {
+            eng->clear_all_watchpoints(p);
+            ptrace(PT_DETACH, p, reinterpret_cast<caddr_t>(1), 0);
+        }
+    } cleanup{pid, this};
+
+    int num_lwps = ptrace(PT_GETNUMLWPS, pid, nullptr, 0);
+    if (num_lwps <= 0) {
+        err_code = "E_PTRACE_LWP";
+        err_hint = "Failed to enumerate target threads";
+        return false;
+    }
+    std::vector<lwpid_t> lwps(static_cast<size_t>(num_lwps));
+    ptrace(PT_GETLWPLIST, pid, reinterpret_cast<caddr_t>(lwps.data()), num_lwps);
+
+    struct dbreg dbr{};
+    memset(&dbr, 0, sizeof(dbr));
+    dbr.dr[0] = addr;
+    dbr.dr[6] = 0;
+    dbr.dr[7] = (1ULL << 0) | (rw_bits << 16) | (len_bits << 18); // L0=1, RW0, LEN0
+
+    for (lwpid_t tid : lwps) {
+        ptrace(PT_SETDBREGS, tid, reinterpret_cast<caddr_t>(&dbr), 0);
+    }
+
+    ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
+
+    uint64_t deadline = monotonic_ms() + (timeout_ms ? timeout_ms : 5000);
+    uint64_t base = get_image_base(pid);
+
+    while (monotonic_ms() < deadline && hits.size() < 16) {
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid) {
+            if (WIFSTOPPED(status)) {
+                int sig = WSTOPSIG(status);
+                if (sig == SIGTRAP) {
+                    struct ptrace_lwpinfo lwp{};
+                    ptrace(PT_LWPINFO, pid, reinterpret_cast<caddr_t>(&lwp), sizeof(lwp));
+                    struct reg regs{};
+                    if (ptrace(PT_GETREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&regs), 0) == 0) {
+                        WatchpointHit h;
+                        h.ts_ms = unix_ms();
+                        h.pid = pid;
+                        h.lwpid = lwp.pl_lwpid;
+                        h.rip = static_cast<uint64_t>(regs.r_rip);
+                        h.rva = (base && h.rip >= base) ? (h.rip - base) : 0;
+                        h.watched_addr = addr;
+                        h.slot = 0;
+                        h.rax = static_cast<uint64_t>(regs.r_rax);
+                        h.rbx = static_cast<uint64_t>(regs.r_rbx);
+                        h.rcx = static_cast<uint64_t>(regs.r_rcx);
+                        h.rdx = static_cast<uint64_t>(regs.r_rdx);
+                        h.rsi = static_cast<uint64_t>(regs.r_rsi);
+                        h.rdi = static_cast<uint64_t>(regs.r_rdi);
+                        h.rbp = static_cast<uint64_t>(regs.r_rbp);
+                        h.rsp = static_cast<uint64_t>(regs.r_rsp);
+                        h.r8  = static_cast<uint64_t>(regs.r_r8);
+                        h.r9  = static_cast<uint64_t>(regs.r_r9);
+                        h.r10 = static_cast<uint64_t>(regs.r_r10);
+                        h.r11 = static_cast<uint64_t>(regs.r_r11);
+                        // Capture XMM0-XMM7 float/double registers (critical for game HP/XYZ/FOV/camera)
+                        struct fpreg fpregs{};
+                        if (ptrace(PT_GETFPREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&fpregs), 0) == 0) {
+                            for (int xi = 0; xi < 8; ++xi) {
+                                memcpy(&h.xmm_f32[xi], fpregs.fpr_xacc[xi], sizeof(float));
+                                memcpy(&h.xmm_f64[xi], fpregs.fpr_xacc[xi], sizeof(double));
+                            }
+                        }
+                        // Capture 16 instruction bytes at RIP for 0-roundtrip host disassembly
+                        uint8_t insn_buf[16]{};
+                        std::string ierr;
+                        if (read_mem(pid, h.rip, insn_buf, sizeof(insn_buf), ierr)) {
+                            h.insn_hex = hex_encode(insn_buf, sizeof(insn_buf));
+                        }
+                        hits.push_back(h);
+                    }
+                    // Clear DR6 status & resume with RF=1 to avoid re-trigger loop on same instruction
+                    struct dbreg cur_dr{};
+                    if (ptrace(PT_GETDBREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&cur_dr), 0) == 0) {
+                        cur_dr.dr[6] = 0;
+                        ptrace(PT_SETDBREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&cur_dr), 0);
+                    }
+                    ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
+                } else {
+                    // Pass through non-SIGTRAP signal
+                    ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), sig);
+                }
+            } else {
+                break;
+            }
+        } else {
+            usleep(5000);
+        }
+    }
+
+    // Pause before DR cleanup so PT_SETDBREGS succeeds reliably on all threads
+    kill(pid, SIGSTOP);
+    waitpid(pid, &status, 0);
+    return true;
+}
+
+// Remote System V AMD64 ABI call via ptrace register hijack + INT3 return trap
+bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
+                            uint64_t& ret_out, std::string& err_code, std::string& err_hint) {
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) {
+        err_code = "E_PROC_NOT_FOUND";
+        err_hint = "PID not found";
+        return false;
+    }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) {
+        return false;
+    }
+
+    MutexGuard g(&wp_mu_);
+    if (ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+        err_code = "E_PTRACE_ATTACH";
+        err_hint = std::string("PT_ATTACH failed: ") + strerror(errno);
+        return false;
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+
+    struct reg orig_regs{};
+    if (ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&orig_regs), 0) != 0) {
+        ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        err_code = "E_PTRACE_REGS";
+        err_hint = "PT_GETREGS failed";
+        return false;
+    }
+
+    // Place a 2-byte INT3 trap gadget on the target stack (or use existing RIP return address)
+    // Align RSP to 16 bytes - 8 (System V AMD64 ABI call entry requirement)
+    uint64_t fake_rsp = (static_cast<uint64_t>(orig_regs.r_rsp) - 256ULL) & ~0xFULL;
+    uint64_t ret_sentinel = 0xDEADBEEFCAFE0001ULL; // triggers SIGSEGV/SIGBUS on return cleanly
+    std::string werr;
+    if (!write_mem_raw(pid, fake_rsp - 8, &ret_sentinel, sizeof(ret_sentinel), werr)) {
+        ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        err_code = "E_MEM_WRITE";
+        err_hint = "Failed to push return sentinel on target stack: " + werr;
+        return false;
+    }
+
+    struct reg call_regs = orig_regs;
+    call_regs.r_rip = static_cast<int64_t>(fn_addr);
+    call_regs.r_rsp = static_cast<int64_t>(fake_rsp - 8);
+    call_regs.r_rdi = static_cast<int64_t>(args[0]);
+    call_regs.r_rsi = static_cast<int64_t>(args[1]);
+    call_regs.r_rdx = static_cast<int64_t>(args[2]);
+    call_regs.r_rcx = static_cast<int64_t>(args[3]);
+    call_regs.r_r8  = static_cast<int64_t>(args[4]);
+    call_regs.r_r9  = static_cast<int64_t>(args[5]);
+    call_regs.r_rax = 0;
+
+    bool ok = false;
+    if (ptrace(PT_SETREGS, pid, reinterpret_cast<caddr_t>(&call_regs), 0) == 0) {
+        ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
+        uint64_t deadline = monotonic_ms() + 5000;
+        while (monotonic_ms() < deadline) {
+            pid_t r = waitpid(pid, &status, WNOHANG);
+            if (r == pid && WIFSTOPPED(status)) {
+                struct reg end_regs{};
+                if (ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&end_regs), 0) == 0) {
+                    if (static_cast<uint64_t>(end_regs.r_rip) == ret_sentinel || WSTOPSIG(status) == SIGTRAP) {
+                        ret_out = static_cast<uint64_t>(end_regs.r_rax);
+                        ok = true;
+                        break;
+                    }
+                }
+                break;
+            }
+            usleep(2000);
+        }
+    }
+
+    // Always restore original registers before detaching
+    ptrace(PT_SETREGS, pid, reinterpret_cast<caddr_t>(&orig_regs), 0);
+    ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+
+    {
+        MutexGuard cg(&call_mu_);
+        CallLogEntry ce;
+        ce.ts_ms = unix_ms();
+        ce.pid = pid;
+        ce.fn_addr = fn_addr;
+        memcpy(ce.args, args, sizeof(ce.args));
+        ce.ret = ret_out;
+        ce.ok = ok;
+        if (call_log_.size() >= 256) call_log_.erase(call_log_.begin());
+        call_log_.push_back(ce);
+    }
+
+    if (!ok) {
+        err_code = "E_REMOTE_CALL";
+        err_hint = "Remote function call timed out or faulted before returning";
+    }
+    return ok;
+}
+
+bool MemEngine::alloc_private_trampoline(pid_t pid, size_t size_bytes, uint64_t& addr_out,
+                                         std::string& err_code, std::string& err_hint) {
+    // Hardware Rule #3: ALWAYS allocate a private 16 KB RX mmap trampoline page — NEVER carve shared eboot.bin caves
+    size_t page_sz = 16384;
+    if (size_bytes < page_sz) size_bytes = page_sz;
+    size_bytes = (size_bytes + page_sz - 1) & ~(page_sz - 1);
+    if (size_bytes > 65536) {
+        // Hardware Rule #2: keep in-game anonymous allocations tiny
+        err_code = "E_ALLOC_TOO_LARGE";
+        err_hint = "Private trampoline allocation capped at 64 KB to protect PS5 flexible RAM";
+        return false;
+    }
+
+    uint32_t lk_handle = 0;
+    if (kernel_dynlib_handle(pid, "libkernel.sprx", &lk_handle) != 0 &&
+        kernel_dynlib_handle(pid, "libkernel_sys.sprx", &lk_handle) != 0) {
+        err_code = "E_DYNLIB";
+        err_hint = "Could not locate libkernel handle in target process";
+        return false;
+    }
+    intptr_t mmap_addr = kernel_dynlib_dlsym(pid, lk_handle, "mmap");
+    if (mmap_addr <= 0) {
+        err_code = "E_DYNLIB_SYM";
+        err_hint = "Could not resolve mmap in target libkernel";
+        return false;
+    }
+
+    uint64_t args[6] = {
+        0,                                      // addr = NULL (private page)
+        static_cast<uint64_t>(size_bytes),      // len = 16 KB aligned
+        PROT_READ | PROT_WRITE | PROT_EXEC,     // prot
+        MAP_PRIVATE | MAP_ANON,                 // flags
+        static_cast<uint64_t>(-1),              // fd = -1
+        0                                       // offset = 0
+    };
+    uint64_t ret = 0;
+    if (!remote_call(pid, static_cast<uint64_t>(mmap_addr), args, ret, err_code, err_hint)) {
+        return false;
+    }
+    if (ret == 0 || ret == static_cast<uint64_t>(-1)) {
+        err_code = "E_MMAP_FAILED";
+        err_hint = "Remote mmap returned MAP_FAILED";
+        return false;
+    }
+    addr_out = ret;
+    LogHub::instance().push("daemon", "INFO", "Allocated private " + std::to_string(size_bytes) +
+                            "B RX trampoline at " + hex_u64(addr_out) + " in PID " + std::to_string(pid));
+    return true;
+}
+
+std::vector<CallLogEntry> MemEngine::get_call_log(size_t limit) const {
+    MutexGuard g(&call_mu_);
+    if (limit == 0 || call_log_.size() <= limit) return call_log_;
+    return std::vector<CallLogEntry>(call_log_.end() - static_cast<ptrdiff_t>(limit), call_log_.end());
+}
+
+// 14-byte x86-64 absolute indirect jump: FF 25 00 00 00 00 <u64 target>
+static void encode_abs_jmp14(uint8_t out[14], uint64_t target) {
+    out[0] = 0xFF; out[1] = 0x25;
+    out[2] = 0x00; out[3] = 0x00; out[4] = 0x00; out[5] = 0x00;
+    memcpy(out + 6, &target, 8);
+}
+
+bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target_addr, bool is_rva,
+                             const std::string& mode, uint64_t detour_or_val, double float_val,
+                             HookEntry& out, std::string& err_code, std::string& err_hint) {
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) {
+        err_code = "E_PROC_NOT_FOUND";
+        err_hint = "PID not found";
+        return false;
+    }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) {
+        return false;
+    }
+
+    uint64_t base = get_image_base(pid);
+    uint64_t va = is_rva ? (base + target_addr) : target_addr;
+    std::vector<uint8_t> patch;
+    uint64_t tramp = 0;
+
+    if (mode == "ret_int") {
+        // 48 B8 <imm64> C3  (mov rax, imm64; ret) = 11 bytes
+        patch.resize(11);
+        patch[0] = 0x48; patch[1] = 0xB8;
+        memcpy(patch.data() + 2, &detour_or_val, 8);
+        patch[10] = 0xC3;
+    } else if (mode == "ret_float") {
+        // B8 <f32_bits> 66 0F 6E C0 C3  (mov eax, imm32; movd xmm0, eax; ret) = 10 bytes
+        float fv = static_cast<float>(float_val);
+        uint32_t bits = 0;
+        memcpy(&bits, &fv, 4);
+        patch.resize(10);
+        patch[0] = 0xB8;
+        memcpy(patch.data() + 1, &bits, 4);
+        patch[5] = 0x66; patch[6] = 0x0F; patch[7] = 0x6E; patch[8] = 0xC0; patch[9] = 0xC3;
+    } else {
+        // Full 14-byte detour + private 16KB RX trampoline (stolen_bytes + abs_jmp back)
+        if (detour_or_val == 0) {
+            err_code = "E_INVALID_ARG";
+            err_hint = "detour address required for mode=detour";
+            return false;
+        }
+        if (!alloc_private_trampoline(pid, 16384, tramp, err_code, err_hint)) {
+            return false;
+        }
+        patch.resize(14);
+        encode_abs_jmp14(patch.data(), detour_or_val);
+    }
+
+    std::vector<uint8_t> orig(patch.size());
+    std::string rerr;
+    if (!read_mem(pid, va, orig.data(), orig.size(), rerr)) {
+        err_code = "E_MEM_READ";
+        err_hint = rerr;
+        return false;
+    }
+
+    if (tramp != 0) {
+        // Build trampoline: original 14 bytes + 14-byte jump back to va + 14
+        uint8_t tramp_code[28];
+        memcpy(tramp_code, orig.data(), 14);
+        encode_abs_jmp14(tramp_code + 14, va + 14);
+        std::string werr;
+        if (!write_mem_raw(pid, tramp, tramp_code, sizeof(tramp_code), werr)) {
+            err_code = "E_MEM_WRITE";
+            err_hint = werr;
+            return false;
+        }
+    }
+
+    if (!write_mem(pid, va, patch.data(), patch.size(), err_code, err_hint)) {
+        return false;
+    }
+
+    HookEntry he;
+    {
+        MutexGuard g(&hook_mu_);
+        he.id = next_hook_id_++;
+        he.pid = pid;
+        he.name = name.empty() ? ("hook_" + std::to_string(he.id)) : name;
+        he.mode = mode;
+        he.target_addr = va;
+        he.target_rva = (base && va >= base) ? (va - base) : 0;
+        he.detour_addr = detour_or_val;
+        he.trampoline_addr = tramp;
+        he.orig_bytes = std::move(orig);
+        he.active = true;
+        hooks_.push_back(he);
+    }
+    out = he;
+    LogHub::instance().push("daemon", "INFO", "Installed hook #" + std::to_string(he.id) +
+                            " (" + he.mode + ") at " + hex_u64(va));
+    return true;
+}
+
+bool MemEngine::remove_hook(uint64_t id, std::string& err_code, std::string& err_hint) {
+    HookEntry target;
+    bool found = false;
+    {
+        MutexGuard g(&hook_mu_);
+        for (auto& h : hooks_) {
+            if (h.id == id && h.active) {
+                target = h;
+                h.active = false;
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found) {
+        err_code = "E_NOT_FOUND";
+        err_hint = "Active hook #" + std::to_string(id) + " not found";
+        return false;
+    }
+    std::string werr;
+    if (!write_mem_raw(target.pid, target.target_addr,
+                       target.orig_bytes.data(), target.orig_bytes.size(), werr)) {
+        err_code = "E_MEM_WRITE";
+        err_hint = werr;
+        return false;
+    }
+    LogHub::instance().push("daemon", "INFO", "Removed hook #" + std::to_string(id));
+    return true;
+}
+
+std::vector<HookEntry> MemEngine::list_hooks() const {
+    MutexGuard g(&hook_mu_);
+    return hooks_;
+}
+
+bool MemEngine::debug_pause(pid_t pid, std::string& err_code, std::string& err_hint) {
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) { err_code = "E_PROC_NOT_FOUND"; err_hint = "PID not found"; return false; }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) return false;
+    if (kill(pid, SIGSTOP) != 0) { err_code = "E_SIGNAL"; err_hint = strerror(errno); return false; }
+    return true;
+}
+
+bool MemEngine::debug_resume(pid_t pid, std::string& err_code, std::string& err_hint) {
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) { err_code = "E_PROC_NOT_FOUND"; err_hint = "PID not found"; return false; }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) return false;
+    if (kill(pid, SIGCONT) != 0) { err_code = "E_SIGNAL"; err_hint = strerror(errno); return false; }
+    return true;
+}
+
+static std::string format_regs_json(const struct reg& r, const struct fpreg* fp, uint64_t base) {
+    uint64_t rip = static_cast<uint64_t>(r.r_rip);
+    uint64_t rva = (base && rip >= base) ? (rip - base) : 0;
+    std::string j = "{\"rip\":" + json_str(hex_u64(rip)) +
+                    ",\"rva\":" + json_str(hex_u64(rva)) +
+                    ",\"rax\":" + json_str(hex_u64(static_cast<uint64_t>(r.r_rax))) +
+                    ",\"rbx\":" + json_str(hex_u64(static_cast<uint64_t>(r.r_rbx))) +
+                    ",\"rcx\":" + json_str(hex_u64(static_cast<uint64_t>(r.r_rcx))) +
+                    ",\"rdx\":" + json_str(hex_u64(static_cast<uint64_t>(r.r_rdx))) +
+                    ",\"rsi\":" + json_str(hex_u64(static_cast<uint64_t>(r.r_rsi))) +
+                    ",\"rdi\":" + json_str(hex_u64(static_cast<uint64_t>(r.r_rdi))) +
+                    ",\"rbp\":" + json_str(hex_u64(static_cast<uint64_t>(r.r_rbp))) +
+                    ",\"rsp\":" + json_str(hex_u64(static_cast<uint64_t>(r.r_rsp))) +
+                    ",\"r8\":"  + json_str(hex_u64(static_cast<uint64_t>(r.r_r8))) +
+                    ",\"r9\":"  + json_str(hex_u64(static_cast<uint64_t>(r.r_r9))) +
+                    ",\"rflags\":" + json_str(hex_u64(static_cast<uint64_t>(r.r_rflags)));
+    if (fp) {
+        j += ",\"xmm_f32\":[";
+        for (int i = 0; i < 8; ++i) {
+            float fv = 0.0f;
+            memcpy(&fv, fp->fpr_xacc[i], sizeof(float));
+            if (i) j += ",";
+            char fb[24];
+            snprintf(fb, sizeof(fb), "%.4f", isfinite(fv) ? fv : 0.0f);
+            j += fb;
+        }
+        j += "]";
+    }
+    j += "}";
+    return j;
+}
+
+bool MemEngine::debug_regs_json(pid_t pid, std::string& out_json, std::string& err_code, std::string& err_hint) {
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) { err_code = "E_PROC_NOT_FOUND"; err_hint = "PID not found"; return false; }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) return false;
+
+    MutexGuard g(&wp_mu_);
+    if (ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+        err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    struct reg regs{};
+    struct fpreg fpregs{};
+    bool ok = (ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&regs), 0) == 0);
+    bool fp_ok = (ptrace(PT_GETFPREGS, pid, reinterpret_cast<caddr_t>(&fpregs), 0) == 0);
+    ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+    if (!ok) { err_code = "E_PTRACE_REGS"; err_hint = "PT_GETREGS failed"; return false; }
+    out_json = format_regs_json(regs, fp_ok ? &fpregs : nullptr, get_image_base(pid));
+    return true;
+}
+
+bool MemEngine::debug_step_json(pid_t pid, std::string& out_json, std::string& err_code, std::string& err_hint) {
+    ProcInfo pi;
+    if (!get_process_info(pid, pi)) { err_code = "E_PROC_NOT_FOUND"; err_hint = "PID not found"; return false; }
+    if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) return false;
+
+    MutexGuard g(&wp_mu_);
+    if (ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+        err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    ptrace(PT_STEP, pid, reinterpret_cast<caddr_t>(1), 0);
+    waitpid(pid, &status, 0);
+    struct reg regs{};
+    struct fpreg fpregs{};
+    bool ok = (ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&regs), 0) == 0);
+    bool fp_ok = (ptrace(PT_GETFPREGS, pid, reinterpret_cast<caddr_t>(&fpregs), 0) == 0);
+    ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+    if (!ok) { err_code = "E_PTRACE_STEP"; err_hint = "PT_STEP/GETREGS failed"; return false; }
+    out_json = format_regs_json(regs, fp_ok ? &fpregs : nullptr, get_image_base(pid));
+    return true;
+}
+
+bool MemEngine::scan_pointers_json(pid_t pid, uint64_t target_addr, uint64_t max_offset, size_t max_results,
+                                   std::string& out_json, std::string& err) {
+    if (target_addr == 0) { err = "target_addr required"; return false; }
+    if (max_offset > 0x10000) max_offset = 0x10000;
+    if (max_results == 0 || max_results > 256) max_results = 64;
+
+    uint64_t base = 0, img_sz = 0;
+    base = get_image_base(pid, &img_sz);
+    auto vmas = get_vm_map(pid);
+    const size_t kChunk = 256 * 1024;
+    std::vector<uint8_t> buf(kChunk);
+    uint64_t lo = (target_addr > max_offset) ? (target_addr - max_offset) : 0;
+
+    std::string arr = "[";
+    size_t found = 0;
+
+    for (const auto& v : vmas) {
+        if (!is_scannable_vma(v, true)) continue;
+        if (!(v.prot & KVME_PROT_WRITE)) continue;
+        bool is_static = (base && v.start >= base && v.start < base + img_sz);
+        for (uint64_t cur = v.start; cur < v.end && found < max_results; cur += kChunk) {
+            size_t to_read = static_cast<size_t>(std::min<uint64_t>(kChunk, v.end - cur));
+            std::string rerr;
+            if (!read_mem(pid, cur, buf.data(), to_read, rerr)) continue;
+            for (size_t i = 0; i + 8 <= to_read && found < max_results; i += 8) {
+                uint64_t val = 0;
+                memcpy(&val, buf.data() + i, 8);
+                if (val >= lo && val <= target_addr) {
+                    if (found) arr += ",";
+                    ++found;
+                    uint64_t ptr_addr = cur + i;
+                    uint64_t off = target_addr - val;
+                    arr += "{\"ptr_addr\":" + json_str(hex_u64(ptr_addr)) +
+                           ",\"static\":" + std::string(is_static ? "true" : "false") +
+                           ",\"rva\":" + json_str(is_static ? hex_u64(ptr_addr - base) : "0x0") +
+                           ",\"points_to\":" + json_str(hex_u64(val)) +
+                           ",\"offset\":" + json_str(hex_u64(off)) + "}";
+                }
+            }
+        }
+    }
+    arr += "]";
+    out_json = "{\"target\":" + json_str(hex_u64(target_addr)) +
+               ",\"count\":" + std::to_string(found) +
+               ",\"pointers\":" + arr + "}";
+    return true;
+}
+
+} // namespace ps5mod

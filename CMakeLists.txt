@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.16)
+
+if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{PS5_PAYLOAD_SDK})
+    set(CMAKE_TOOLCHAIN_FILE "$ENV{PS5_PAYLOAD_SDK}/toolchain/prospero.cmake" CACHE PATH "")
+endif()
+
+project(ps5_mod_env VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(SOURCES
+    src/main.cpp
+    src/safety.cpp
+    src/log_hub.cpp
+    src/mem_engine.cpp
+    src/injector.cpp
+    src/vfs_save.cpp
+    src/console_io.cpp
+    src/selftest.cpp
+    src/net_server.cpp
+)
+
+add_executable(ps5_mod_env.elf ${SOURCES})
+
+target_include_directories(ps5_mod_env.elf PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(ps5_mod_env.elf PRIVATE PS5_MOD_ENV_VERSION="${PROJECT_VERSION}")
+target_compile_options(ps5_mod_env.elf PRIVATE
+    -Os
+    -ffunction-sections
+    -fdata-sections
+    -fno-exceptions
+    -fno-rtti
+    -Wall
+    -Wextra
+    -Wno-unused-parameter
+)
+target_link_options(ps5_mod_env.elf PRIVATE -Wl,--gc-sections)
+target_link_libraries(ps5_mod_env.elf PRIVATE pthread)
+
+set_target_properties(ps5_mod_env.elf PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/dist"
+)
+
+if(CMAKE_STRIP)
+    add_custom_command(TARGET ps5_mod_env.elf POST_BUILD
+        COMMAND ${CMAKE_STRIP} --strip-all "$<TARGET_FILE:ps5_mod_env.elf>"
+        COMMENT "Stripping dist/ps5_mod_env.elf"
+    )
+endif()
