@@ -8,6 +8,7 @@
 #include <sys/proc.h>
 #include <sys/mman.h>
 #include <sys/ptrace.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <machine/reg.h>
 #include <signal.h>
@@ -20,7 +21,7 @@
 #include <ps5/mdbg.h>
 
 extern "C" {
-struct ps5_app_info {
+struct __attribute__((packed)) ps5_app_info {
     uint32_t app_id;
     uint64_t unknown1;
     uint32_t app_type;
@@ -31,6 +32,25 @@ int sceKernelGetAppInfo(pid_t pid, ps5_app_info* info);
 }
 
 namespace ps5mod {
+
+static int ps5_ptrace(int request, pid_t pid, caddr_t addr, int data) {
+    static const uint8_t kPrivCaps[16] = {
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+    };
+    pid_t mypid = getpid();
+    uint8_t old_caps[16]{};
+    uint64_t old_authid = kernel_get_ucred_authid(mypid);
+    if (!old_authid || kernel_get_ucred_caps(mypid, old_caps) != 0) {
+        return ptrace(request, pid, addr, data);
+    }
+    kernel_set_ucred_authid(mypid, 0x4800000000010003ULL);
+    kernel_set_ucred_caps(mypid, kPrivCaps);
+    int ret = static_cast<int>(__syscall(SYS_ptrace, request, pid, addr, data));
+    kernel_set_ucred_authid(mypid, old_authid);
+    kernel_set_ucred_caps(mypid, old_caps);
+    return ret;
+}
 
 static const char* proc_state_name(int st) {
     switch (st) {
@@ -805,16 +825,16 @@ size_t MemEngine::scan_cached_count() const {
 
 bool MemEngine::clear_all_watchpoints(pid_t pid) {
     if (!is_process_alive(pid)) return false;
-    int num_lwps = ptrace(PT_GETNUMLWPS, pid, nullptr, 0);
+    int num_lwps = ps5_ptrace(PT_GETNUMLWPS, pid, nullptr, 0);
     if (num_lwps <= 0) return false;
     std::vector<lwpid_t> lwps(static_cast<size_t>(num_lwps));
-    if (ptrace(PT_GETLWPLIST, pid, reinterpret_cast<caddr_t>(lwps.data()), num_lwps) < 0) {
+    if (ps5_ptrace(PT_GETLWPLIST, pid, reinterpret_cast<caddr_t>(lwps.data()), num_lwps) < 0) {
         return false;
     }
     struct dbreg dbr{};
     memset(&dbr, 0, sizeof(dbr));
     for (lwpid_t tid : lwps) {
-        ptrace(PT_SETDBREGS, tid, reinterpret_cast<caddr_t>(&dbr), 0);
+        ps5_ptrace(PT_SETDBREGS, tid, reinterpret_cast<caddr_t>(&dbr), 0);
     }
     return true;
 }
@@ -844,7 +864,7 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
     else if (size_bytes == 8) len_bits = 2;
 
     MutexGuard g(&wp_mu_);
-    if (ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+    if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
         err_code = "E_PTRACE_ATTACH";
         err_hint = std::string("PT_ATTACH failed: ") + strerror(errno);
         return false;
@@ -859,18 +879,18 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
         MemEngine* eng;
         ~DrCleanup() {
             eng->clear_all_watchpoints(p);
-            ptrace(PT_DETACH, p, reinterpret_cast<caddr_t>(1), 0);
+            ps5_ptrace(PT_DETACH, p, reinterpret_cast<caddr_t>(1), 0);
         }
     } cleanup{pid, this};
 
-    int num_lwps = ptrace(PT_GETNUMLWPS, pid, nullptr, 0);
+    int num_lwps = ps5_ptrace(PT_GETNUMLWPS, pid, nullptr, 0);
     if (num_lwps <= 0) {
         err_code = "E_PTRACE_LWP";
         err_hint = "Failed to enumerate target threads";
         return false;
     }
     std::vector<lwpid_t> lwps(static_cast<size_t>(num_lwps));
-    ptrace(PT_GETLWPLIST, pid, reinterpret_cast<caddr_t>(lwps.data()), num_lwps);
+    ps5_ptrace(PT_GETLWPLIST, pid, reinterpret_cast<caddr_t>(lwps.data()), num_lwps);
 
     struct dbreg dbr{};
     memset(&dbr, 0, sizeof(dbr));
@@ -879,10 +899,10 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
     dbr.dr[7] = (1ULL << 0) | (rw_bits << 16) | (len_bits << 18); // L0=1, RW0, LEN0
 
     for (lwpid_t tid : lwps) {
-        ptrace(PT_SETDBREGS, tid, reinterpret_cast<caddr_t>(&dbr), 0);
+        ps5_ptrace(PT_SETDBREGS, tid, reinterpret_cast<caddr_t>(&dbr), 0);
     }
 
-    ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
+    ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
 
     uint64_t deadline = monotonic_ms() + (timeout_ms ? timeout_ms : 5000);
     uint64_t base = get_image_base(pid);
@@ -894,9 +914,9 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
                 int sig = WSTOPSIG(status);
                 if (sig == SIGTRAP) {
                     struct ptrace_lwpinfo lwp{};
-                    ptrace(PT_LWPINFO, pid, reinterpret_cast<caddr_t>(&lwp), sizeof(lwp));
+                    ps5_ptrace(PT_LWPINFO, pid, reinterpret_cast<caddr_t>(&lwp), sizeof(lwp));
                     struct reg regs{};
-                    if (ptrace(PT_GETREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&regs), 0) == 0) {
+                    if (ps5_ptrace(PT_GETREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&regs), 0) == 0) {
                         WatchpointHit h;
                         h.ts_ms = unix_ms();
                         h.pid = pid;
@@ -919,7 +939,7 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
                         h.r11 = static_cast<uint64_t>(regs.r_r11);
                         // Capture XMM0-XMM7 float/double registers (critical for game HP/XYZ/FOV/camera)
                         struct fpreg fpregs{};
-                        if (ptrace(PT_GETFPREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&fpregs), 0) == 0) {
+                        if (ps5_ptrace(PT_GETFPREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&fpregs), 0) == 0) {
                             for (int xi = 0; xi < 8; ++xi) {
                                 memcpy(&h.xmm_f32[xi], fpregs.fpr_xacc[xi], sizeof(float));
                                 memcpy(&h.xmm_f64[xi], fpregs.fpr_xacc[xi], sizeof(double));
@@ -935,14 +955,14 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
                     }
                     // Clear DR6 status & resume with RF=1 to avoid re-trigger loop on same instruction
                     struct dbreg cur_dr{};
-                    if (ptrace(PT_GETDBREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&cur_dr), 0) == 0) {
+                    if (ps5_ptrace(PT_GETDBREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&cur_dr), 0) == 0) {
                         cur_dr.dr[6] = 0;
-                        ptrace(PT_SETDBREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&cur_dr), 0);
+                        ps5_ptrace(PT_SETDBREGS, lwp.pl_lwpid, reinterpret_cast<caddr_t>(&cur_dr), 0);
                     }
-                    ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
+                    ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
                 } else {
                     // Pass through non-SIGTRAP signal
-                    ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), sig);
+                    ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), sig);
                 }
             } else {
                 break;
@@ -972,7 +992,7 @@ bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
     }
 
     MutexGuard g(&wp_mu_);
-    if (ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+    if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
         err_code = "E_PTRACE_ATTACH";
         err_hint = std::string("PT_ATTACH failed: ") + strerror(errno);
         return false;
@@ -981,22 +1001,33 @@ bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
     waitpid(pid, &status, 0);
 
     struct reg orig_regs{};
-    if (ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&orig_regs), 0) != 0) {
-        ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+    if (ps5_ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&orig_regs), 0) != 0) {
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
         err_code = "E_PTRACE_REGS";
         err_hint = "PT_GETREGS failed";
         return false;
     }
 
-    // Place a 2-byte INT3 trap gadget on the target stack (or use existing RIP return address)
+    // Clean INT3 (0xCC) return trap at orig_regs.r_rip (raises SIGTRAP instead of SIGSEGV!)
+    uint64_t trap_addr = static_cast<uint64_t>(orig_regs.r_rip);
+    uint8_t saved_insn_byte = 0;
+    uint8_t int3_byte = 0xCC;
+    std::string rerr, werr;
+    if (!read_mem(pid, trap_addr, &saved_insn_byte, 1, rerr) ||
+        !write_mem_raw(pid, trap_addr, &int3_byte, 1, werr)) {
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        err_code = "E_MEM_WRITE";
+        err_hint = "Failed to place INT3 return trap at RIP";
+        return false;
+    }
+
     // Align RSP to 16 bytes - 8 (System V AMD64 ABI call entry requirement)
     uint64_t fake_rsp = (static_cast<uint64_t>(orig_regs.r_rsp) - 256ULL) & ~0xFULL;
-    uint64_t ret_sentinel = 0xDEADBEEFCAFE0001ULL; // triggers SIGSEGV/SIGBUS on return cleanly
-    std::string werr;
-    if (!write_mem_raw(pid, fake_rsp - 8, &ret_sentinel, sizeof(ret_sentinel), werr)) {
-        ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+    if (!write_mem_raw(pid, fake_rsp - 8, &trap_addr, sizeof(trap_addr), werr)) {
+        write_mem_raw(pid, trap_addr, &saved_insn_byte, 1, werr);
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
         err_code = "E_MEM_WRITE";
-        err_hint = "Failed to push return sentinel on target stack: " + werr;
+        err_hint = "Failed to push INT3 return address on target stack: " + werr;
         return false;
     }
 
@@ -1012,29 +1043,32 @@ bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
     call_regs.r_rax = 0;
 
     bool ok = false;
-    if (ptrace(PT_SETREGS, pid, reinterpret_cast<caddr_t>(&call_regs), 0) == 0) {
-        ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
+    if (ps5_ptrace(PT_SETREGS, pid, reinterpret_cast<caddr_t>(&call_regs), 0) == 0) {
+        ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
         uint64_t deadline = monotonic_ms() + 5000;
         while (monotonic_ms() < deadline) {
             pid_t r = waitpid(pid, &status, WNOHANG);
             if (r == pid && WIFSTOPPED(status)) {
-                struct reg end_regs{};
-                if (ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&end_regs), 0) == 0) {
-                    if (static_cast<uint64_t>(end_regs.r_rip) == ret_sentinel || WSTOPSIG(status) == SIGTRAP) {
+                int sig = WSTOPSIG(status);
+                if (sig == SIGTRAP) {
+                    struct reg end_regs{};
+                    if (ps5_ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&end_regs), 0) == 0) {
                         ret_out = static_cast<uint64_t>(end_regs.r_rax);
                         ok = true;
-                        break;
                     }
+                    break;
                 }
-                break;
+                // Pass through unrelated signal
+                ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), sig);
             }
             usleep(2000);
         }
     }
 
-    // Always restore original registers before detaching
-    ptrace(PT_SETREGS, pid, reinterpret_cast<caddr_t>(&orig_regs), 0);
-    ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+    // Always restore original instruction byte & registers before detaching
+    write_mem_raw(pid, trap_addr, &saved_insn_byte, 1, werr);
+    ps5_ptrace(PT_SETREGS, pid, reinterpret_cast<caddr_t>(&orig_regs), 0);
+    ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
 
     {
         MutexGuard cg(&call_mu_);
@@ -1301,16 +1335,16 @@ bool MemEngine::debug_regs_json(pid_t pid, std::string& out_json, std::string& e
     if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) return false;
 
     MutexGuard g(&wp_mu_);
-    if (ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+    if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
         err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
     }
     int status = 0;
     waitpid(pid, &status, 0);
     struct reg regs{};
     struct fpreg fpregs{};
-    bool ok = (ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&regs), 0) == 0);
-    bool fp_ok = (ptrace(PT_GETFPREGS, pid, reinterpret_cast<caddr_t>(&fpregs), 0) == 0);
-    ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+    bool ok = (ps5_ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&regs), 0) == 0);
+    bool fp_ok = (ps5_ptrace(PT_GETFPREGS, pid, reinterpret_cast<caddr_t>(&fpregs), 0) == 0);
+    ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
     if (!ok) { err_code = "E_PTRACE_REGS"; err_hint = "PT_GETREGS failed"; return false; }
     out_json = format_regs_json(regs, fp_ok ? &fpregs : nullptr, get_image_base(pid));
     return true;
@@ -1322,18 +1356,18 @@ bool MemEngine::debug_step_json(pid_t pid, std::string& out_json, std::string& e
     if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) return false;
 
     MutexGuard g(&wp_mu_);
-    if (ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+    if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
         err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
     }
     int status = 0;
     waitpid(pid, &status, 0);
-    ptrace(PT_STEP, pid, reinterpret_cast<caddr_t>(1), 0);
+    ps5_ptrace(PT_STEP, pid, reinterpret_cast<caddr_t>(1), 0);
     waitpid(pid, &status, 0);
     struct reg regs{};
     struct fpreg fpregs{};
-    bool ok = (ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&regs), 0) == 0);
-    bool fp_ok = (ptrace(PT_GETFPREGS, pid, reinterpret_cast<caddr_t>(&fpregs), 0) == 0);
-    ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+    bool ok = (ps5_ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&regs), 0) == 0);
+    bool fp_ok = (ps5_ptrace(PT_GETFPREGS, pid, reinterpret_cast<caddr_t>(&fpregs), 0) == 0);
+    ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
     if (!ok) { err_code = "E_PTRACE_STEP"; err_hint = "PT_STEP/GETREGS failed"; return false; }
     out_json = format_regs_json(regs, fp_ok ? &fpregs : nullptr, get_image_base(pid));
     return true;
