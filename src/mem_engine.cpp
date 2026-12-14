@@ -208,30 +208,53 @@ std::vector<VmaEntry> MemEngine::get_vm_map(pid_t pid) const {
 }
 
 std::string MemEngine::list_modules_json(pid_t pid) const {
-    auto vmas = get_vm_map(pid);
-    struct ModSpan { std::string name; uint64_t start; uint64_t end; int prot; };
-    std::vector<ModSpan> mods;
-    std::unordered_map<std::string, size_t> idx;
+    struct ModItem {
+        std::string name;
+        uint32_t handle;
+        uint64_t base;
+        uint64_t size;
+        int prot;
+    };
+    std::vector<ModItem> mods;
+    std::unordered_map<uint64_t, size_t> by_base;
 
+    // 1. Resolve known PS5 executable & system SPRX modules via kernel_dynlib_handle
+    static const char* kKnownMods[] = {
+        "eboot.bin", "libkernel.sprx", "libkernel_sys.sprx", "libkernel_web.sprx",
+        "libSceLibcInternal.sprx", "libScePad.sprx", "libSceVideoOut.sprx",
+        "libSceAgc.sprx", "libSceAgcDriver.sprx", "libSceGnmDriver.sprx",
+        "libSceSystemService.sprx", "libSceAudioOut.sprx", "libSceSaveData.sprx",
+        "libSceNet.sprx", "libSceHttp.sprx", "libSceScreenShot.sprx",
+        "libSceUserService.sprx", "libSceSysmodule.sprx"
+    };
+    for (const char* mname : kKnownMods) {
+        uint32_t h = 0;
+        if (kernel_dynlib_handle(pid, mname, &h) == 0) {
+            intptr_t b = kernel_dynlib_mapbase_addr(pid, h);
+            if (b > 0) {
+                uint64_t base = static_cast<uint64_t>(b);
+                if (by_base.find(base) == by_base.end()) {
+                    by_base[base] = mods.size();
+                    mods.push_back({mname, h, base, 0, KVME_PROT_EXEC});
+                }
+            }
+        }
+    }
+
+    // 2. Match sizes from VM_MAP and include any remaining executable/named module VMAs
+    auto vmas = get_vm_map(pid);
+    size_t exec_idx = 0;
     for (const auto& v : vmas) {
-        if (v.name.empty()) continue;
-        // Keep named executables / libraries (.bin, .sprx, .so, .elf, executable)
-        if (v.name.find(".sprx") == std::string::npos &&
-            v.name.find(".bin") == std::string::npos &&
-            v.name.find(".so") == std::string::npos &&
-            v.name.find(".elf") == std::string::npos &&
-            v.name != "executable") {
+        auto it = by_base.find(v.start);
+        if (it != by_base.end()) {
+            mods[it->second].size = v.end - v.start;
+            mods[it->second].prot = v.prot;
             continue;
         }
-        auto it = idx.find(v.name);
-        if (it == idx.end()) {
-            idx[v.name] = mods.size();
-            mods.push_back({v.name, v.start, v.end, v.prot});
-        } else {
-            ModSpan& m = mods[it->second];
-            if (v.start < m.start) m.start = v.start;
-            if (v.end > m.end) m.end = v.end;
-            m.prot |= v.prot;
+        if ((v.prot & KVME_PROT_EXEC) && (v.end - v.start) >= 65536 && mods.size() < 64) {
+            std::string label = !v.name.empty() ? v.name : ("exec_mod_" + std::to_string(exec_idx++));
+            by_base[v.start] = mods.size();
+            mods.push_back({label, 0, v.start, v.end - v.start, v.prot});
         }
     }
 
@@ -239,8 +262,9 @@ std::string MemEngine::list_modules_json(pid_t pid) const {
     for (size_t i = 0; i < mods.size(); ++i) {
         if (i) arr += ",";
         arr += "{\"name\":" + json_str(mods[i].name) +
-               ",\"base\":" + json_str(hex_u64(mods[i].start)) +
-               ",\"size\":" + std::to_string(mods[i].end - mods[i].start) +
+               ",\"handle\":" + std::to_string(mods[i].handle) +
+               ",\"base\":" + json_str(hex_u64(mods[i].base)) +
+               ",\"size\":" + std::to_string(mods[i].size) +
                ",\"prot\":" + std::to_string(mods[i].prot) + "}";
     }
     arr += "]";
