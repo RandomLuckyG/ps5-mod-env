@@ -116,6 +116,11 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
   <div class="card">
     <h2>Virtual DualSense Controller</h2>
     <div class="row">
+      <button onclick="api('/pad/open','POST',{}).then(r=>$('status').textContent='VPad: '+(r.data&&r.data.detail||r.code))">Connect Pad</button>
+      <button class="sec" onclick="api('/pad/close','POST',{}).then(()=>$('status').textContent='VPad closed')">Disconnect</button>
+      <button class="sec" onclick="api('/pad/status').then(r=>$('watchOut').textContent=JSON.stringify(r.data,null,2))">Status</button>
+    </div>
+    <div class="row">
       <button class="sec" onclick="padBtn(16)">Up</button>
       <button class="sec" onclick="padBtn(64)">Down</button>
       <button class="sec" onclick="padBtn(128)">Left</button>
