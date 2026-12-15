@@ -9,6 +9,7 @@
 
 #include <signal.h>
 #include <ps5/klog.h>
+#include <ps5/kernel.h>
 
 static std::atomic<bool> g_shutdown{false};
 
@@ -24,6 +25,17 @@ int main(int argc, char* argv[]) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
+
+    // Elevate daemon privileges cleanly on startup for /dev/klog, ptrace, and libScePad/MBus
+    {
+        pid_t me = getpid();
+        static const uint8_t kCaps[16] = {
+            0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff
+        };
+        kernel_set_ucred_uid(me, 0);
+        kernel_set_ucred_authid(me, 0x4800000000010003ULL);
+        kernel_set_ucred_caps(me, kCaps);
+    }
 
     klog_puts("[ps5_mod_env] Starting standalone PS5 modding daemon v" PS5_MOD_ENV_VERSION);
 

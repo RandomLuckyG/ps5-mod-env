@@ -154,61 +154,54 @@ void* LogHub::shrsv_thread_fn(void* arg) {
     return nullptr;
 }
 
-static bool probe_local_tcp(uint16_t port) {
-    int s = socket(AF_INET, SOCK_STREAM, 0);
-    if (s < 0) return false;
-    struct timeval tv{0, 150000};
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-    struct sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    bool ok = (connect(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0);
-    close(s);
-    return ok;
-}
-
 void LogHub::klog_loop() {
-    // Prefer proxying klogsrv (127.0.0.1:3232) if active to avoid competing on /dev/klog
+    // Connect directly to klogsrv (127.0.0.1:3232) without a prior probe socket
+    // so single-client klogsrv never resets our connection.
     std::string line_buf;
     char buf[1024];
 
     while (running_.load()) {
-        if (probe_local_tcp(3232)) {
-            int s = socket(AF_INET, SOCK_STREAM, 0);
-            if (s >= 0) {
-                struct timeval tv{1, 0};
-                setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-                struct sockaddr_in addr{};
-                addr.sin_family = AF_INET;
-                addr.sin_port = htons(3232);
-                addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-                if (connect(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
-                    klog_active_.store(true);
-                    while (running_.load()) {
-                        ssize_t n = recv(s, buf, sizeof(buf), 0);
-                        if (n > 0) {
-                            line_buf.append(buf, static_cast<size_t>(n));
-                            size_t nl;
-                            while ((nl = line_buf.find('\n')) != std::string::npos) {
-                                push("klog", "INFO", line_buf.substr(0, nl));
-                                line_buf.erase(0, nl + 1);
-                            }
-                        } else if (n == 0) {
-                            break;
+        int s = socket(AF_INET, SOCK_STREAM, 0);
+        if (s >= 0) {
+            struct timeval tv{1, 0};
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+            struct sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(3232);
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (connect(s, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
+                klog_active_.store(true);
+                while (running_.load()) {
+                    ssize_t n = recv(s, buf, sizeof(buf), 0);
+                    if (n > 0) {
+                        line_buf.append(buf, static_cast<size_t>(n));
+                        size_t nl;
+                        while ((nl = line_buf.find('\n')) != std::string::npos) {
+                            push("klog", "INFO", line_buf.substr(0, nl));
+                            line_buf.erase(0, nl + 1);
                         }
+                    } else if (n == 0) {
+                        break;
+                    } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                        break;
                     }
                 }
                 close(s);
                 klog_active_.store(false);
+                usleep(500000);
+                continue;
             }
-            usleep(500000);
-            continue;
+            close(s);
         }
 
         int fd = open("/dev/klog", O_RDONLY | O_NONBLOCK);
         if (fd < 0) {
+            static bool logged_err = false;
+            if (!logged_err) {
+                logged_err = true;
+                push("daemon", "WARN", std::string("open(/dev/klog) failed: ") + strerror(errno));
+            }
             klog_active_.store(false);
             usleep(1000000);
             continue;
