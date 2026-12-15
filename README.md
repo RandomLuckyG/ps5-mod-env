@@ -56,12 +56,10 @@ Once connected, the user only has to give a high-level goal (e.g., *"Find the pl
 
 ---
 
-## AI-First Modding Playbooks (Low-Token Workflows)
+## AI-First Modding Playbooks
 
-> **Rule of Thumb for AI Agents:**
-> 1. Always start with **`ps5_snapshot`** (1 call) — never poll multiple endpoints.
-> 2. Use **`ps5_delta(since_id, frame_hash)`** and **`ps5_wait_until`** instead of polling loops.
-> 3. Offload disassembly, string/XREF search, and format conversion to the **Host** (`host/ps5_ai_bridge.py`).
+> **Tip for AI Agents:**
+> Run independent tools in parallel whenever helpful (for example: `ps5_snapshot` + `ps5_apps_list` + `ps5_storage_info`, or local disassembly + XREF search alongside live scans). High-level helpers like `ps5_snapshot`, `ps5_delta`, `ps5_investigate`, and `ps5_dissect_struct` are provided for speed and convenience — feel free to use any combination of endpoints and host tools to get the user's task done quickly and thoroughly.
 
 ### Playbook A: Find a Dynamic Game Value & Build a Permanent Patch / Cheat
 1. `ps5_snapshot` → confirm active `TitleID`, `PID`, `ImageBase`.

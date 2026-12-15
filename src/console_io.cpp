@@ -606,15 +606,20 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
         }
     }
 
-    // Use LogHub's shared klog cursor first (avoids competing with LogHub on klogsrv:3232!)
+    // Preflight: ensure we have an active klog stream BEFORE calling AddDevice
+    // so we NEVER leave an unbound controller stuck on the PS5 user-picker screen.
     uint64_t klog_before = LogHub::instance().latest_id();
     int kfd = -1;
     if (!LogHub::instance().klog_active()) {
         kfd = open_klog_stream();
-        if (kfd >= 0) {
-            char drain[1024];
-            while (read_klog_chunk(kfd, drain, sizeof(drain), 150) > 0) {}
+        if (kfd < 0) {
+            g_vpad_mode = "ipc_fallback";
+            detail_out = "klog unavailable (/dev/klog busy and klogsrv:3232 closed) - skipped AddDevice to avoid user-picker hang";
+            LogHub::instance().push("daemon", "WARN", "Virtual DualSense: " + detail_out);
+            return false;
         }
+        char drain[1024];
+        while (read_klog_chunk(kfd, drain, sizeof(drain), 150) > 0) {}
     }
 
     Ps5AddDeviceParam param{};
@@ -675,7 +680,18 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
 
     if (handle < 0) {
         g_vpad_mode = "ipc_fallback";
-        detail_out = "add=" + hex_u64(static_cast<uint32_t>(added)) + " dev=" + hex_u64(dev_id) + " (no insert handle)";
+        char dbg[256];
+        snprintf(dbg, sizeof(dbg),
+                 "add=0x%08x uid=0x%08x klog_active=%d klog_n=%zu dev=0x%llx u=[%x,%x,%x,%x]",
+                 static_cast<uint32_t>(added), static_cast<uint32_t>(uid),
+                 LogHub::instance().klog_active() ? 1 : 0,
+                 LogHub::instance().query(0, "klog", "", 50).size(),
+                 static_cast<unsigned long long>(dev_id),
+                 static_cast<uint32_t>(param.unknown[0]),
+                 static_cast<uint32_t>(param.unknown[1]),
+                 static_cast<uint32_t>(param.unknown[2]),
+                 static_cast<uint32_t>(param.unknown[3]));
+        detail_out = dbg;
         LogHub::instance().push("daemon", "WARN", "Virtual DualSense: " + detail_out);
         return false;
     }
