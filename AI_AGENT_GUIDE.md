@@ -16,9 +16,12 @@ WORKFLOW & PARALLEL EXECUTION:
   - `ps5_scan_pointers` / `ps5_scan_pointer_chain`: finds static `eboot.bin+RVA` pointer chains.
   - `ps5_debug_threads`, `ps5_debug_backtrace`, `ps5_debug_breakpoint`, `ps5_debug_control`: full live game debugger.
   - `ps5_apps_list`, `ps5_console_control`, `ps5_pkg_install`, `ps5_send_payload`: full console lifecycle & multi-port payload deployment (`9021`/`9020`/`9022`/`9023`).
-  - `ps5_pad_control`, `ps5_pad_send`, `ps5_pad_and_see`, `ps5_grab_screenshot`: Virtual DualSense + live screenshot vision loop.
+  - `ps5_grab_screenshot`: pulls and converts the latest PS5 screenshot (note: ask the user to trigger a screenshot via the PS5 Share/Create menu first before calling this tool).
   - `ps5_assemble_patch`, `ps5_patch_probe`, `ps5_gen_aob`, `ps5_convert_patch`: automated patching (XML/JSON/.shn/.mc4/.CT) with `orig_hex` guard & auto-revert probe.
   - `ps5_scaffold_sprx`, `ps5_gen_header`, `ps5_verify_sprx`, `ps5_inject_sprx`: freestanding C++17 SPRX mod creation, Sony NID preflight auditing, and live injection.
+
+CURRENT LIMITATIONS (DO NOT USE):
+- Do NOT call `ps5_pad_control`, `ps5_pad_send`, or `ps5_pad_and_see` — virtual controller input is currently non-functional. Always ask the user to perform in-game controller actions manually.
 
 PS5 HARDWARE & SAFETY GUARDRAILS (ALWAYS RESPECT):
 - Never write outside `/data/` or `/mnt/usb0/`.
