@@ -21,7 +21,7 @@ std::string SelfTest::run_all_json() {
     // 1. Environment Doctor
     {
         uint32_t fw = kernel_get_fw_version();
-        checks.push_back({"env_doctor", true, "fw=" + hex_u64(fw) + " lan_keyless=true"});
+        checks.push_back({"env_doctor", true, "fw=" + hex_u64(fw) + " api_key_auth=true"});
     }
 
     // 2. Safety Guardrails (FS whitelist & System Process Lock)

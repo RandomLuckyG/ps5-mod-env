@@ -248,8 +248,9 @@ void NetServer::handle_http_client(int fd) {
     char buf[4096];
     size_t hdr_end = std::string::npos;
     size_t content_length = 0;
+    constexpr size_t kMaxBody = 32 * 1024 * 1024;
 
-    while (raw.size() < 32 * 1024 * 1024) {
+    while (raw.size() < kMaxBody + 64 * 1024) {
         ssize_t n = recv(fd, buf, sizeof(buf), 0);
         if (n <= 0) break;
         raw.append(buf, static_cast<size_t>(n));
@@ -272,6 +273,7 @@ void NetServer::handle_http_client(int fd) {
                     }
                     p = nl + 2;
                 }
+                if (content_length > kMaxBody) break;
                 if (raw.size() >= hdr_end + 4 + content_length) break;
             }
         } else if (raw.size() >= hdr_end + 4 + content_length) {
@@ -320,19 +322,29 @@ void NetServer::handle_http_client(int fd) {
         req.body = raw.substr(hdr_end + 4, avail);
     }
 
-    HttpResponse resp = dispatch(req);
+    // Never act on a truncated or oversized body (a partial PUT must not reach disk)
+    HttpResponse resp;
+    if (content_length > kMaxBody) {
+        resp.status = 413;
+        resp.body = err_resp("E_TOO_LARGE", "Request body exceeds 32 MB; use FTP :1337");
+    } else if (req.body.size() != content_length) {
+        resp.status = 400;
+        resp.body = err_resp("E_INCOMPLETE_BODY", "Body shorter than Content-Length; nothing was written");
+    } else {
+        resp = dispatch(req);
+    }
     const char* status_text = "OK";
     if (resp.status == 400) status_text = "Bad Request";
     else if (resp.status == 401) status_text = "Unauthorized";
     else if (resp.status == 403) status_text = "Forbidden";
     else if (resp.status == 404) status_text = "Not Found";
+    else if (resp.status == 413) status_text = "Payload Too Large";
     else if (resp.status == 500) status_text = "Internal Server Error";
 
     std::string out_hdr = "HTTP/1.1 " + std::to_string(resp.status) + " " + status_text + "\r\n"
                           "Content-Type: " + resp.content_type + "\r\n"
                           "Content-Length: " + std::to_string(resp.body.size()) + "\r\n"
                           "Cache-Control: no-store, no-cache, must-revalidate\r\n"
-                          "Access-Control-Allow-Origin: *\r\n"
                           "Connection: close\r\n\r\n";
     send_all(fd, out_hdr.data(), out_hdr.size());
     if (!resp.body.empty()) {
@@ -457,6 +469,24 @@ static std::string build_snapshot_data(bool include_capture, uint64_t since_id, 
            "}";
 }
 
+// Host must be an address or a LAN-only name: a public domain here means DNS rebinding.
+static bool is_local_host_header(const std::string& host) {
+    std::string h = host.substr(0, host.find(':'));
+    for (char& c : h) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    if (h.empty() || h == "localhost" || h == "ps5") return true;
+    if (h.size() > 6 && h.compare(h.size() - 6, 6, ".local") == 0) return true;
+    struct in_addr ip{};
+    return inet_pton(AF_INET, h.c_str(), &ip) == 1;
+}
+
+static std::string header_value(const HttpRequest& req, const char* name) {
+    auto it = req.headers.find(name);
+    if (it == req.headers.end()) return "";
+    std::string v = it->second;
+    while (!v.empty() && isspace(static_cast<unsigned char>(v.back()))) v.pop_back();
+    return v;
+}
+
 HttpResponse NetServer::dispatch(const HttpRequest& req) {
     HttpResponse resp;
 
@@ -464,6 +494,14 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     if (req.method == "OPTIONS") {
         resp.status = 200;
         resp.body = "";
+        return resp;
+    }
+
+    const std::string host = header_value(req, "host");
+    const std::string origin = header_value(req, "origin");
+    if (!is_local_host_header(host) || (!origin.empty() && origin != "http://" + host)) {
+        resp.status = 403;
+        resp.body = err_resp("E_ORIGIN_FORBIDDEN", "Cross-origin request rejected");
         return resp;
     }
 
@@ -482,7 +520,17 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         return resp;
     }
 
-    // Keyless trusted LAN mode (no X-API-Key required)
+    // Everything below requires the API key. ?key= is accepted only for screenshots (<img> tags).
+    std::string key = header_value(req, "x-api-key");
+    if (key.empty() && req.method == "GET" && req.path.compare(0, 8, "/capture") == 0 && req.params.count("key")) {
+        key = req.params.at("key");
+    }
+    if (!SafetyGuard::instance().check_api_key(key)) {
+        resp.status = 401;
+        resp.body = err_resp("E_UNAUTHORIZED",
+            "Send X-API-Key (shown in the startup toast, stored in /data/ps5_mod_env/config.json)");
+        return resp;
+    }
     JsonVal jbody;
     if (!req.body.empty() && req.path != "/fs") {
         parse_json(req.body, jbody);
@@ -645,8 +693,14 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
                 resp.body = err_resp("E_FS_READ", "Failed to open file");
                 return resp;
             }
+            if (st.st_size > 32 * 1024 * 1024) {
+                close(fd);
+                resp.status = 413;
+                resp.body = err_resp("E_FILE_TOO_LARGE", "File exceeds 32 MB; download it over FTP :1337");
+                return resp;
+            }
             std::string out;
-            out.resize(static_cast<size_t>(std::min<off_t>(st.st_size, 32 * 1024 * 1024)));
+            out.resize(static_cast<size_t>(st.st_size));
             size_t total = 0;
             while (total < out.size()) {
                 ssize_t n = read(fd, &out[total], out.size() - total);
@@ -678,7 +732,10 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
                 }
                 mkdir(cur.c_str(), 0755);
             }
-            int fd = open(canon.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            // Write to a temp file and rename, so a failure never leaves a partial target
+            static std::atomic<uint32_t> s_part_seq{0};
+            const std::string tmp = canon + ".part" + std::to_string(s_part_seq.fetch_add(1));
+            int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
             if (fd < 0) {
                 resp.status = 500;
                 resp.body = err_resp("E_FS_WRITE", std::string("open failed: ") + strerror(errno));
@@ -690,7 +747,14 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
                 if (w <= 0) break;
                 written += static_cast<size_t>(w);
             }
-            close(fd);
+            const bool synced = fsync(fd) == 0;
+            const bool closed = close(fd) == 0;
+            if (written != req.body.size() || !synced || !closed || rename(tmp.c_str(), canon.c_str()) != 0) {
+                unlink(tmp.c_str());
+                resp.status = 500;
+                resp.body = err_resp("E_FS_WRITE", "Write failed; the existing file was left unchanged");
+                return resp;
+            }
             resp.body = ok_resp("{\"path\":" + json_str(canon) + ",\"bytes_written\":" + std::to_string(written) + "}");
             return resp;
         }
@@ -1724,9 +1788,9 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     return resp;
 }
 
-// Raw TCP Binary Stream Protocol (port 9501) - keyless LAN mode
+// Raw TCP Binary Stream Protocol (port 9501). The first line must be "AUTH <key>".
 // Commands: DUMP_EBOOT [pid]\n | READ_MEM <pid> <hex_addr> <len>\n | CAPTURE\n | CAPTURE_LIVE\n | QUIT\n
-// (Legacy "AUTH <key>\n" is silently accepted with "OK\n" for backwards compatibility.)
+// A wrong or missing key closes the connection.
 // Response: 8-byte little-endian uint64 length prefix + raw binary payload
 void NetServer::handle_bin_client(int fd) {
     struct timeval tv{15, 0};
@@ -1746,8 +1810,13 @@ void NetServer::handle_bin_client(int fd) {
     };
 
     std::string cmd_line;
+    bool authed = false;
     while (read_line(cmd_line)) {
         if (cmd_line == "QUIT") break;
+        if (!authed) {
+            if (cmd_line.compare(0, 5, "AUTH ") != 0 || !SafetyGuard::instance().check_api_key(cmd_line.substr(5))) break;
+            authed = true;
+        }
         if (cmd_line.compare(0, 4, "AUTH") == 0) {
             const char* ok_msg = "OK\n";
             send_all(fd, ok_msg, strlen(ok_msg));

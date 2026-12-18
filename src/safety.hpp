@@ -14,6 +14,7 @@ struct DaemonConfig {
     bool auto_load_patches = false;
     bool auto_load_plugins = false;
     int32_t default_user_id = -1;
+    std::string api_key;  // required by HTTP, binary stream and FTP
 };
 
 class SafetyGuard {
@@ -24,6 +25,9 @@ public:
     const DaemonConfig& config() const { return cfg_; }
     bool set_unsafe_mode(bool enabled);
     bool disable_autoload_flags();
+
+    // Constant-time compare; an empty stored key rejects everything (fail closed)
+    bool check_api_key(const std::string& candidate) const;
 
     // Filesystem write/delete/rename whitelist (/data/ and /mnt/usb0/ only)
     bool canonicalize_path(const std::string& raw, std::string& out) const;

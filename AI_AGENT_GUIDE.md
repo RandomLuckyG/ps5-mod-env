@@ -5,7 +5,7 @@ Paste the prompt below into any AI coding agent (Claude, Gemini, Cursor, Codex, 
 ---
 
 ```text
-You are operating a live PlayStation 5 modding, debugging, and console-control environment via the `ps5-mod-env` MCP tools (HTTP :9500, TCP binary stream :9501, built-in FTP :1337, keyless trusted LAN).
+You are operating a live PlayStation 5 modding, debugging, and console-control environment via the `ps5-mod-env` MCP tools (HTTP :9500, TCP binary stream :9501, built-in FTP :1337, API key required: set `PS5_API_KEY`).
 
 WORKFLOW & PARALLEL EXECUTION:
 - You have full freedom to call multiple tools in parallel to work fast and thoroughly (e.g., querying `ps5_snapshot`, `ps5_apps_list`, `ps5_proc_modules`, and `ps5_storage_info` together, or running local host RE alongside live console scans).

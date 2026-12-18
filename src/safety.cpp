@@ -13,6 +13,38 @@ static const char* kConfigPath = "/data/ps5_mod_env/config.json";
 static const char* kBackupRoot = "/data/ps5_mod_env/backups";
 static const char* kCrashRoot  = "/data/ps5_mod_env/crashes";
 
+static std::string generate_api_key() {
+    uint8_t raw[16];
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd < 0) return "";
+    size_t got = 0;
+    while (got < sizeof(raw)) {
+        ssize_t n = read(fd, raw + got, sizeof(raw) - got);
+        if (n <= 0) break;
+        got += static_cast<size_t>(n);
+    }
+    close(fd);
+    if (got != sizeof(raw)) return "";
+    static const char* kHex = "0123456789abcdef";
+    std::string out;
+    for (uint8_t b : raw) {
+        out.push_back(kHex[b >> 4]);
+        out.push_back(kHex[b & 0x0F]);
+    }
+    return out;
+}
+
+bool SafetyGuard::check_api_key(const std::string& candidate) const {
+    MutexGuard g(&mu_);
+    const std::string& key = cfg_.api_key;
+    if (key.empty() || candidate.size() != key.size()) return false;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < key.size(); ++i) {
+        diff |= static_cast<unsigned char>(key[i] ^ candidate[i]);
+    }
+    return diff == 0;
+}
+
 SafetyGuard& SafetyGuard::instance() {
     static SafetyGuard inst;
     return inst;
@@ -57,6 +89,11 @@ bool SafetyGuard::load_or_create_config() {
             cfg_.auto_load_patches = root.boolean("auto_load_patches", false);
             cfg_.auto_load_plugins = root.boolean("auto_load_plugins", false);
             cfg_.default_user_id = static_cast<int32_t>(root.i64("default_user_id", -1));
+            cfg_.api_key = root.str("api_key");
+            if (cfg_.api_key.size() < 16) {
+                cfg_.api_key = generate_api_key();
+                save_config();
+            }
             LogHub::instance().push("daemon", "INFO", "Loaded config from /data/ps5_mod_env/config.json");
             return true;
         }
@@ -66,8 +103,9 @@ bool SafetyGuard::load_or_create_config() {
     cfg_.http_port = 9500;
     cfg_.bin_port = 9501;
     cfg_.auto_save_backup = true;
+    cfg_.api_key = generate_api_key();
     save_config();
-    LogHub::instance().push("daemon", "INFO", "Created /data/ps5_mod_env/config.json (LAN keyless mode)");
+    LogHub::instance().push("daemon", "INFO", "Created /data/ps5_mod_env/config.json (new API key generated)");
     return true;
 }
 
@@ -79,7 +117,8 @@ bool SafetyGuard::save_config() const {
         "  \"auto_save_backup\": " + std::string(cfg_.auto_save_backup ? "true" : "false") + ",\n"
         "  \"auto_load_patches\": " + std::string(cfg_.auto_load_patches ? "true" : "false") + ",\n"
         "  \"auto_load_plugins\": " + std::string(cfg_.auto_load_plugins ? "true" : "false") + ",\n"
-        "  \"default_user_id\": " + std::to_string(cfg_.default_user_id) + "\n"
+        "  \"default_user_id\": " + std::to_string(cfg_.default_user_id) + ",\n"
+        "  \"api_key\": \"" + cfg_.api_key + "\"\n"
         "}\n";
     int fd = open(kConfigPath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return false;

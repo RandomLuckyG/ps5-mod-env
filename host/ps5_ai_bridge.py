@@ -111,9 +111,13 @@ class PS5Client:
             finally:
                 e.close()
 
-    # Binary TCP Stream (port 9501 - keyless LAN mode)
+    # Binary TCP Stream (port 9501 - authenticated with AUTH <key>)
     def bin_stream_command(self, cmd: str) -> bytes:
         with socket.create_connection((self.host, self.bin_port), timeout=self.timeout) as sock:
+            if self.api_key:
+                sock.sendall(f"AUTH {self.api_key}\n".encode("utf-8"))
+                if self._recv_exact(sock, 3) != b"OK\n":
+                    raise ConnectionError("PS5 rejected the API key")
             sock.sendall((cmd.strip() + "\n").encode("utf-8"))
             hdr = self._recv_exact(sock, 8)
             length = struct.unpack("<Q", hdr)[0]
