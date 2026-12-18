@@ -146,7 +146,7 @@ void FtpServer::handle_client(int ctrl_fd) {
     setsockopt(ctrl_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(ctrl_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-    ftp_send(ctrl_fd, "220 ps5_mod_env FTP Server ready (keyless LAN, write-whitelisted to /data & /mnt/usb0)\r\n");
+    ftp_send(ctrl_fd, "220 ps5_mod_env FTP Server ready (password = API key, write-whitelisted to /data & /mnt/usb0)\r\n");
 
     std::string cwd = "/";
     std::string rnfr_path;
@@ -185,16 +185,30 @@ void FtpServer::handle_client(int ctrl_fd) {
     };
 
     std::string line;
+    bool authed = false;
     while (read_cmd(line)) {
         size_t sp = line.find(' ');
         std::string cmd = (sp == std::string::npos) ? line : line.substr(0, sp);
         std::string arg = (sp == std::string::npos) ? "" : line.substr(sp + 1);
         for (char& ch : cmd) ch = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
 
+        // A browser can POST to this port; drop HTTP before any body line is read as a command
+        if (cmd == "GET" || cmd == "POST" || cmd == "PUT" || cmd == "HEAD" || cmd == "OPTIONS") break;
+
         if (cmd == "USER") {
-            ftp_send(ctrl_fd, "230 Logged in (keyless LAN)\r\n");
+            ftp_send(ctrl_fd, "331 Password required (API key)\r\n");
         } else if (cmd == "PASS") {
+            authed = SafetyGuard::instance().check_api_key(arg);
+            if (!authed) {
+                ftp_send(ctrl_fd, "530 Wrong API key\r\n");
+                break;
+            }
             ftp_send(ctrl_fd, "230 Logged in\r\n");
+        } else if (cmd == "QUIT") {
+            ftp_send(ctrl_fd, "221 Goodbye\r\n");
+            break;
+        } else if (!authed && cmd != "SYST" && cmd != "FEAT" && cmd != "NOOP" && cmd != "OPTS") {
+            ftp_send(ctrl_fd, "530 Login required\r\n");
         } else if (cmd == "SYST") {
             ftp_send(ctrl_fd, "215 UNIX Type: L8\r\n");
         } else if (cmd == "FEAT") {

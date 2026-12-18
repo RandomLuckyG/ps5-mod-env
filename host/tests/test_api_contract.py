@@ -132,7 +132,7 @@ def start_mock_servers(state: MockPS5State):
             self.wfile.write(data)
 
         def _auth_ok(self):
-            return True
+            return self.headers.get("X-API-Key") == state.api_key
 
         def _read_json(self):
             cl = int(self.headers.get("Content-Length", "0"))
@@ -186,14 +186,16 @@ def start_mock_servers(state: MockPS5State):
         def do_PUT(self):
             parsed = urllib.parse.urlparse(self.path)
             qs = urllib.parse.parse_qs(parsed.query)
+            # drain the body first, or Windows resets the connection on an early error reply
+            cl = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(cl)
             if not self._auth_ok():
                 return self._send(401, {"ok": False, "code": "E_UNAUTHORIZED", "data": {}, "hint": "Auth required"})
             if parsed.path == "/fs":
                 p = qs.get("path", [""])[0]
                 if not state.is_write_allowed(p):
                     return self._send(403, {"ok": False, "code": "E_PATH_FORBIDDEN", "data": {}, "hint": "Blocked"})
-                cl = int(self.headers.get("Content-Length", "0"))
-                state.files[p] = self.rfile.read(cl)
+                state.files[p] = body
                 return self._send(200, {"ok": True, "code": "E_OK", "data": {"path": p, "bytes_written": cl}, "hint": ""})
             self._send(404, {"ok": False, "code": "E_NOT_FOUND", "data": {}, "hint": parsed.path})
 
@@ -296,7 +298,9 @@ def start_mock_servers(state: MockPS5State):
     class BinHandler(socketserver.StreamRequestHandler):
         def handle(self):
             cmd = self.rfile.readline().decode("utf-8", errors="replace").strip()
-            if cmd.startswith("AUTH"):
+            if cmd != f"AUTH {state.api_key}":
+                return
+            else:
                 self.wfile.write(b"OK\n")
                 cmd = self.rfile.readline().decode("utf-8", errors="replace").strip()
             if cmd.startswith("DUMP_EBOOT"):
@@ -349,10 +353,11 @@ class PS5ContractTests(unittest.TestCase):
             cls.bin_srv.shutdown()
             cls.bin_srv.server_close()
 
-    def test_01_keyless_lan_access(self):
+    def test_01_api_key_required(self):
         c = bridge.PS5Client(self.HOST, "", self.HTTP_PORT, self.BIN_PORT)
         r = c.request_json("GET", "/ai/capabilities")
-        self.assertTrue(r["ok"])
+        self.assertEqual(r.get("code"), "E_UNAUTHORIZED")
+        self.assertTrue(self.client.request_json("GET", "/ai/capabilities")["ok"])
 
     def test_02_fs_write_whitelist_and_traversal_block(self):
         for forbidden in ("/system/priv/test.bin", "/preinst/foo", "/dev/kmem", "/data/../system/escape"):
@@ -543,6 +548,13 @@ class PS5ContractTests(unittest.TestCase):
         self.assertEqual(lines[0]["id"], 1)
         self.assertEqual(lines[1]["id"], 2)
         self.assertGreaterEqual(len(lines[1]["result"]["tools"]), 10)
+
+    def test_12_wrong_api_key_rejected(self):
+        bad = bridge.PS5Client(self.HOST, "wrong_key_0000000000000000000000", self.HTTP_PORT, self.BIN_PORT)
+        self.assertEqual(bad.request_json("GET", "/ai/capabilities").get("code"), "E_UNAUTHORIZED")
+        with self.assertRaises(Exception):
+            bad.bin_stream_command("DUMP_EBOOT")
+
 
 
 if __name__ == "__main__":

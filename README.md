@@ -2,13 +2,15 @@
 
 A lean, crash-proof PlayStation 5 homebrew modding & reverse-engineering environment built for **both human modders and autonomous AI coding agents** (via MCP / REST / CLI / WebUI).
 
-- **PS5 Daemon (`dist/ps5_mod_env.elf`):** All-in-one standalone stripped C++17 ELF built with `ps5-payload-sdk` (`-Os`, ~738 KB), loaded via `elfldr` (`:9021`) alongside `kstuff`. Runs in **keyless trusted-LAN mode** on HTTP `:9500` (REST API + embedded WebUI), raw TCP binary stream `:9501`, and **built-in high-speed FTP server `:1337`** (auto-fallback `:2121`) — no external `ftpsrv` or `ps5debug` required.
+- **PS5 Daemon (`dist/ps5_mod_env.elf`):** All-in-one standalone stripped C++17 ELF built with `ps5-payload-sdk` (`-Os`, ~738 KB), loaded via `elfldr` (`:9021`) alongside `kstuff`. Protected by a per-console **API key** on HTTP `:9500` (REST API + embedded WebUI), raw TCP binary stream `:9501`, and **built-in high-speed FTP server `:1337`** (auto-fallback `:2121`) — no external `ftpsrv` or `ps5debug` required.
 - **Host CLI & MCP Server (`host/ps5_ai_bridge.py`):** Zero-required-dependency Python 3 bridge that offloads heavy reverse engineering (x86-64 disassembly, ASCII/UTF-16 string & `LEA [rip+disp32]` XREF search, Ghidra/IDA symbol maps, `XML`/`JSON`/`.shn`/`.mc4`/Cheat Engine `.CT` conversion, x86-64 patch assembly presets, `.jxr` HDR → JPEG/PNG conversion, Sony NID preflight auditing, `game_offsets.hpp` & freestanding SPRX scaffolding) to the PC.
 - **PS5 → PC Screenshot Bridge:** Streams the latest captured PS5 screenshot over TCP :9501 and converts HDR .jxr captures to JPEG/PNG on the host (note: currently requires triggering a capture via the PS5 Share menu first; fully hands-free capture is in progress).
 
 ---
 
 ## Quick Start (30 Seconds)
+
+> **API key:** on first start the daemon generates a key, shows it in a PS5 notification and stores it in `/data/ps5_mod_env/config.json`. Pass it to the bridge with `--api-key` or the `PS5_API_KEY` environment variable, enter it when the WebUI asks, and use it as the FTP password.
 
 ### 1. Deploy to PS5
 Send `dist/ps5_mod_env.elf` (from Releases or built locally) to `elfldr` on port `9021`:
@@ -32,7 +34,8 @@ Add this to your MCP client config (Claude Desktop, Cursor, Antigravity, etc.):
   "mcpServers": {
     "ps5-mod-env": {
       "command": "python",
-      "args": ["host/ps5_ai_bridge.py", "--mcp", "--host", "192.168.1.251"]
+      "args": ["host/ps5_ai_bridge.py", "--mcp", "--host", "192.168.1.251"],
+      "env": { "PS5_API_KEY": "<key from the PS5 notification>" }
     }
   }
 }
@@ -40,6 +43,20 @@ Add this to your MCP client config (Claude Desktop, Cursor, Antigravity, etc.):
 Once connected, the user only has to give a high-level goal (e.g., *"Find the player stamina address and make an XML patch"* or *"Find the function that starts the car and add a button combo"*). The AI can execute the full workflow autonomously using the playbooks below.
 
 ---
+
+## 🔐 Security (v1.3.0)
+
+**Breaking change:** v1.2.0 and older accepted any request without authentication, so a web page open in a browser on the same network could read files and drive the console. Upgrade if you use an older build.
+
+| Surface | How to authenticate |
+|---|---|
+| HTTP `:9500` | `X-API-Key: <key>` header (`?key=` is accepted only for `/capture*` image URLs). Only `GET /` and `GET /health` are open. |
+| Binary stream `:9501` | First line must be `AUTH <key>`, answered with `OK`. |
+| FTP `:1337` | Any user name, password = `<key>`. |
+
+The daemon also rejects requests whose `Host` is not an IP address / LAN name or whose `Origin` is another site, and sends no CORS headers. `PUT /fs` rejects incomplete bodies and writes atomically; files over 32 MB must be transferred over FTP.
+
+Traffic is not encrypted: use it on a network you trust. To rotate the key, delete `api_key` from `/data/ps5_mod_env/config.json` and reload the daemon.
 
 ## ⚠️ Known Limitations (Early Beta)
 
@@ -129,7 +146,7 @@ Contributions, issue reports, and PRs are welcome!
 - **VFS, Saves & Console IO:** `POST /vfs/add`, `DELETE /vfs/remove`, `GET /vfs/list`, `POST /save/backup`, `POST /save/restore`, `GET /save/list`, `POST /console/kill`, `POST /console/launch`, `POST /console/restart`, `POST /console/reboot`, `POST /pad/inject`, `POST /pad/combo`, `POST /pad/record/start`, `POST /pad/record/stop`, `POST /pad/replay`, `GET /capture`, `GET /capture/live`, `GET /perf`, `GET/POST /overlay`
 
 ### Raw TCP Binary Stream (`<PS5_IP>:9501`)
-Send a newline-terminated command, receive an 8-byte little-endian `uint64` length followed by raw bytes:
+Send `AUTH <key>` first (reply `OK`), then a newline-terminated command; receive an 8-byte little-endian `uint64` length followed by raw bytes:
 - `DUMP_EBOOT [pid]\n` — XOM-safe full `eboot.bin` VMA dump
 - `READ_MEM <pid> <hex_addr> <len>\n` — High-speed bulk memory read
 - `CAPTURE_LIVE\n` / `CAPTURE\n` — Latest captured screenshot bytes

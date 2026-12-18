@@ -30,7 +30,7 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
 </style>
 </head>
 <body>
-<h1>PS5 Mod Env <span class="badge" id="ver">v1.2.0 All-In-One</span></h1>
+<h1>PS5 Mod Env <span class="badge" id="ver">v1.3.0 All-In-One</span></h1>
 <div class="row">
   <button onclick="refreshAll()">Refresh</button>
   <button class="sec" onclick="runSelfTest()">Self-Test</button>
@@ -147,10 +147,15 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
 </div>
 <script>
 const $=id=>document.getElementById(id);
-async function api(path,method='GET',body=null,raw=false){
-  const h={};
+let apiKey=localStorage.getItem('ps5key')||'';
+async function api(path,method='GET',body=null,raw=false,retried=false){
+  const h={'X-API-Key':apiKey};
   if(body&&!raw)h['Content-Type']='application/json';
   const r=await fetch(path,{method,headers:h,body:body?(raw?body:JSON.stringify(body)):null});
+  if(r.status===401&&!retried){
+    const k=prompt('API key (PS5 startup notification or /data/ps5_mod_env/config.json):','');
+    if(k){apiKey=k.trim();localStorage.setItem('ps5key',apiKey);return api(path,method,body,raw,true);}
+  }
   const j=await r.json();
   if(!j.ok)$('status').textContent=j.code+': '+j.hint;
   else $('status').textContent='OK';
@@ -185,7 +190,7 @@ function refreshShot(trig){
   const img=$('shotImg');
   img.onload=()=>{$('status').textContent='Screenshot updated';img.style.display='block';};
   img.onerror=()=>{$('status').textContent='No screenshot available yet';};
-  img.src='/capture/live?trigger='+(trig?1:0)+'&t='+Date.now();
+  img.src='/capture/live?trigger='+(trig?1:0)+'&key='+encodeURIComponent(apiKey)+'&t='+Date.now();
 }
 let watchTimer=null;
 function toggleWatch(){
