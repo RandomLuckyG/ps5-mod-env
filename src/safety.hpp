@@ -14,7 +14,7 @@ struct DaemonConfig {
     bool auto_load_patches = false;
     bool auto_load_plugins = false;
     int32_t default_user_id = -1;
-    std::string api_key;  // required by HTTP, binary stream and FTP
+    std::string api_key;  // 6-digit PIN required by HTTP, binary stream and FTP
 };
 
 class SafetyGuard {
@@ -49,9 +49,12 @@ private:
     SafetyGuard() = default;
     bool load_or_create_config();
     bool save_config() const;
+    void write_pin_log() const;
 
     mutable pthread_mutex_t mu_ = PTHREAD_MUTEX_INITIALIZER;
     DaemonConfig cfg_;
+    mutable int failed_attempts_ = 0;
+    mutable time_t locked_until_ = 0;
     std::unordered_set<std::string> backed_up_titles_;
 };
 

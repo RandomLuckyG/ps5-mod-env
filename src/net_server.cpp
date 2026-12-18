@@ -528,7 +528,7 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     if (!SafetyGuard::instance().check_api_key(key)) {
         resp.status = 401;
         resp.body = err_resp("E_UNAUTHORIZED",
-            "Send X-API-Key (shown in the startup toast, stored in /data/ps5_mod_env/config.json)");
+            "Send the 6-digit PIN in X-API-Key (startup notification, or config.json). 5 wrong tries lock access for 60 s.");
         return resp;
     }
     JsonVal jbody;
