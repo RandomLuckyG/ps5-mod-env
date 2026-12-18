@@ -4,7 +4,7 @@ A lean, crash-proof PlayStation 5 homebrew modding & reverse-engineering environ
 
 - **PS5 Daemon (`dist/ps5_mod_env.elf`):** All-in-one standalone stripped C++17 ELF built with `ps5-payload-sdk` (`-Os`, ~738 KB), loaded via `elfldr` (`:9021`) alongside `kstuff`. Runs in **keyless trusted-LAN mode** on HTTP `:9500` (REST API + embedded WebUI), raw TCP binary stream `:9501`, and **built-in high-speed FTP server `:1337`** (auto-fallback `:2121`) — no external `ftpsrv` or `ps5debug` required.
 - **Host CLI & MCP Server (`host/ps5_ai_bridge.py`):** Zero-required-dependency Python 3 bridge that offloads heavy reverse engineering (x86-64 disassembly, ASCII/UTF-16 string & `LEA [rip+disp32]` XREF search, Ghidra/IDA symbol maps, `XML`/`JSON`/`.shn`/`.mc4`/Cheat Engine `.CT` conversion, x86-64 patch assembly presets, `.jxr` HDR → JPEG/PNG conversion, Sony NID preflight auditing, `game_offsets.hpp` & freestanding SPRX scaffolding) to the PC.
-- **Zero-Interaction PS5 → PC Screenshot Bridge:** Triggers and streams live PS5 screenshots over TCP `:9501` in ~100 ms without pressing any controller button.
+- **PS5 → PC Screenshot Bridge:** Streams the latest captured PS5 screenshot over TCP :9501 and converts HDR .jxr captures to JPEG/PNG on the host (note: currently requires triggering a capture via the PS5 Share menu first; fully hands-free capture is in progress).
 
 ---
 
@@ -18,7 +18,7 @@ PS5_HOST=192.168.1.251 PS5_PORT=9021 make deploy
 python -c "import socket; s=socket.create_connection(('192.168.1.251',9021)); s.sendall(open('dist/ps5_mod_env.elf','rb').read())"
 ```
 - **Embedded WebUI:** Open `http://<PS5_IP>:9500/` in any browser (live telemetry, value/AOB scanner, memory watch/freeze/dissect, drag-and-drop SPRX upload, live logs, 1-click auto-refreshing screenshot).
-- **Zero-Interaction Screenshot to PC:**
+- **Screenshot Bridge to PC:**
   ```bash
   python host/ps5_ai_bridge.py --host 192.168.1.251 grab-screen --out screen.jpg
   # Continuous hands-free stream every 1.0s:
@@ -40,6 +40,19 @@ Add this to your MCP client config (Claude Desktop, Cursor, Antigravity, etc.):
 Once connected, the user only has to give a high-level goal (e.g., *"Find the player stamina address and make an XML patch"* or *"Find the function that starts the car and add a button combo"*). The AI can execute the full workflow autonomously using the playbooks below.
 
 ---
+
+## ⚠️ Known Limitations (Early Beta)
+
+This project is under active development. The core daemon, memory/AOB scanner, hardware watchpoints, ELF/SPRX injection, and MCP bridge are functional, while the following features are still being refined:
+
+- **Screenshots (`grab-screen` / `/capture`):** Currently pulls and converts the most recent screenshot saved on the console. You must manually trigger a screenshot via the PS5 Share/Create menu first (hands-free programmatic capture is planned).
+
+- **Virtual DualSense Input (`/pad/*`):** Virtual controller injection (`ps5_pad_send` / `/pad/combo`) is currently **non-functional / broken** and is disabled/under active rewrite for a future update.
+
+
+Contributions, issue reports, and PRs are welcome!
+
+
 
 ## Architecture & Ports
 
@@ -119,7 +132,7 @@ Once connected, the user only has to give a high-level goal (e.g., *"Find the pl
 Send a newline-terminated command, receive an 8-byte little-endian `uint64` length followed by raw bytes:
 - `DUMP_EBOOT [pid]\n` — XOM-safe full `eboot.bin` VMA dump
 - `READ_MEM <pid> <hex_addr> <len>\n` — High-speed bulk memory read
-- `CAPTURE_LIVE\n` / `CAPTURE\n` — Zero-interaction live screenshot bytes
+- `CAPTURE_LIVE\n` / `CAPTURE\n` — Latest captured screenshot bytes
 
 ---
 
