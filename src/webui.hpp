@@ -30,7 +30,7 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
 </style>
 </head>
 <body>
-<h1>PS5 Mod Env <span class="badge" id="ver">v1.3.0 All-In-One</span></h1>
+<h1>PS5 Mod Env <span class="badge" id="ver">v1.3.1 All-In-One</span></h1>
 <div class="row">
   <button onclick="refreshAll()">Refresh</button>
   <button class="sec" onclick="runSelfTest()">Self-Test</button>
@@ -153,7 +153,7 @@ async function api(path,method='GET',body=null,raw=false,retried=false){
   if(body&&!raw)h['Content-Type']='application/json';
   const r=await fetch(path,{method,headers:h,body:body?(raw?body:JSON.stringify(body)):null});
   if(r.status===401&&!retried){
-    const k=prompt('API key (PS5 startup notification or /data/ps5_mod_env/config.json):','');
+    const k=prompt('6-digit PIN (PS5 startup notification or /data/ps5_mod_env/config.json):','');
     if(k){apiKey=k.trim();localStorage.setItem('ps5key',apiKey);return api(path,method,body,raw,true);}
   }
   const j=await r.json();

@@ -5,44 +5,66 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <time.h>
 
 namespace ps5mod {
 
 static const char* kBaseDir    = "/data/ps5_mod_env";
 static const char* kConfigPath = "/data/ps5_mod_env/config.json";
+static const char* kPinLogPath = "/data/ps5_mod_env/pin.log";
 static const char* kBackupRoot = "/data/ps5_mod_env/backups";
 static const char* kCrashRoot  = "/data/ps5_mod_env/crashes";
 
+// 6-digit PIN. Short enough to type, so guessing is throttled in check_api_key().
 static std::string generate_api_key() {
-    uint8_t raw[16];
     int fd = open("/dev/urandom", O_RDONLY);
     if (fd < 0) return "";
-    size_t got = 0;
-    while (got < sizeof(raw)) {
-        ssize_t n = read(fd, raw + got, sizeof(raw) - got);
-        if (n <= 0) break;
-        got += static_cast<size_t>(n);
+    uint32_t v = 0;
+    bool ok = false;
+    for (int i = 0; i < 64 && !ok; ++i) {
+        if (read(fd, &v, sizeof(v)) != static_cast<ssize_t>(sizeof(v))) break;
+        ok = v < 4294000000u;  // rejection sampling: no modulo bias
     }
     close(fd);
-    if (got != sizeof(raw)) return "";
-    static const char* kHex = "0123456789abcdef";
-    std::string out;
-    for (uint8_t b : raw) {
-        out.push_back(kHex[b >> 4]);
-        out.push_back(kHex[b & 0x0F]);
-    }
+    if (!ok) return "";
+    v %= 1000000u;
+    std::string out(6, '0');
+    for (int i = 5; i >= 0; --i, v /= 10) out[i] = static_cast<char>('0' + v % 10);
     return out;
 }
 
+static bool is_pin(const std::string& s) {
+    return s.size() == 6 && s.find_first_not_of("0123456789") == std::string::npos;
+}
+
+static time_t monotonic_seconds() {
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
+}
+
+// 5 wrong PINs lock all access for 60 s (at most ~7000 guesses a day)
 bool SafetyGuard::check_api_key(const std::string& candidate) const {
     MutexGuard g(&mu_);
+    if (candidate.empty()) return false;  // no attempt, not a guess
+    const time_t now = monotonic_seconds();
+    if (now < locked_until_) return false;
     const std::string& key = cfg_.api_key;
-    if (key.empty() || candidate.size() != key.size()) return false;
-    unsigned char diff = 0;
-    for (size_t i = 0; i < key.size(); ++i) {
+    if (key.empty()) return false;
+    unsigned char diff = candidate.size() == key.size() ? 0 : 1;
+    for (size_t i = 0; i < key.size() && i < candidate.size(); ++i) {
         diff |= static_cast<unsigned char>(key[i] ^ candidate[i]);
     }
-    return diff == 0;
+    if (diff == 0) {
+        failed_attempts_ = 0;
+        return true;
+    }
+    if (++failed_attempts_ >= 5) {
+        failed_attempts_ = 0;
+        locked_until_ = now + 60;
+        LogHub::instance().push("safety", "WARN", "5 wrong PINs: access locked for 60 s");
+    }
+    return false;
 }
 
 SafetyGuard& SafetyGuard::instance() {
@@ -66,7 +88,9 @@ bool SafetyGuard::init() {
     mkdir_p(kBaseDir);
     mkdir_p(kBackupRoot);
     mkdir_p(kCrashRoot);
-    return load_or_create_config();
+    const bool ok = load_or_create_config();
+    write_pin_log();
+    return ok;
 }
 
 bool SafetyGuard::load_or_create_config() {
@@ -90,7 +114,7 @@ bool SafetyGuard::load_or_create_config() {
             cfg_.auto_load_plugins = root.boolean("auto_load_plugins", false);
             cfg_.default_user_id = static_cast<int32_t>(root.i64("default_user_id", -1));
             cfg_.api_key = root.str("api_key");
-            if (cfg_.api_key.size() < 16) {
+            if (!is_pin(cfg_.api_key)) {
                 cfg_.api_key = generate_api_key();
                 save_config();
             }
@@ -105,8 +129,17 @@ bool SafetyGuard::load_or_create_config() {
     cfg_.auto_save_backup = true;
     cfg_.api_key = generate_api_key();
     save_config();
-    LogHub::instance().push("daemon", "INFO", "Created /data/ps5_mod_env/config.json (new API key generated)");
+    LogHub::instance().push("daemon", "INFO", "Created /data/ps5_mod_env/config.json (new PIN generated)");
     return true;
+}
+
+// Plain copy of the PIN on the console, for when the startup notification was missed
+void SafetyGuard::write_pin_log() const {
+    const std::string body = "PIN=" + cfg_.api_key + "\n";
+    int fd = open(kPinLogPath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return;
+    if (write(fd, body.data(), body.size()) == static_cast<ssize_t>(body.size())) fsync(fd);
+    close(fd);
 }
 
 bool SafetyGuard::save_config() const {

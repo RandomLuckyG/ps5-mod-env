@@ -58,7 +58,7 @@ int main(int argc, char* argv[]) {
                             " FTP:" + std::to_string(ps5mod::FtpServer::instance().active_port());
     ps5mod::LogHub::instance().push("daemon", "INFO", ready_msg);
     ps5mod::notify_toast(ready_msg);
-    ps5mod::notify_toast("ps5_mod_env API key: " + ps5mod::SafetyGuard::instance().config().api_key);
+    ps5mod::notify_toast("ps5_mod_env PIN: " + ps5mod::SafetyGuard::instance().config().api_key);
 
     while (!g_shutdown.load()) {
         usleep(250000);

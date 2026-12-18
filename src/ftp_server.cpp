@@ -146,7 +146,7 @@ void FtpServer::handle_client(int ctrl_fd) {
     setsockopt(ctrl_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(ctrl_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
-    ftp_send(ctrl_fd, "220 ps5_mod_env FTP Server ready (password = API key, write-whitelisted to /data & /mnt/usb0)\r\n");
+    ftp_send(ctrl_fd, "220 ps5_mod_env FTP Server ready (password = PIN, write-whitelisted to /data & /mnt/usb0)\r\n");
 
     std::string cwd = "/";
     std::string rnfr_path;
@@ -196,11 +196,11 @@ void FtpServer::handle_client(int ctrl_fd) {
         if (cmd == "GET" || cmd == "POST" || cmd == "PUT" || cmd == "HEAD" || cmd == "OPTIONS") break;
 
         if (cmd == "USER") {
-            ftp_send(ctrl_fd, "331 Password required (API key)\r\n");
+            ftp_send(ctrl_fd, "331 Password required (PIN)\r\n");
         } else if (cmd == "PASS") {
             authed = SafetyGuard::instance().check_api_key(arg);
             if (!authed) {
-                ftp_send(ctrl_fd, "530 Wrong API key\r\n");
+                ftp_send(ctrl_fd, "530 Wrong PIN\r\n");
                 break;
             }
             ftp_send(ctrl_fd, "230 Logged in\r\n");
