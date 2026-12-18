@@ -184,3 +184,7 @@ python host/tests/test_api_contract.py
 # Non-destructive live verification against a PS5
 python host/tests/test_api_contract.py --live --host 192.168.1.251 --port 9500 --bin-port 9501
 ```
+
+## License
+
+Released under the [MIT License](LICENSE).
