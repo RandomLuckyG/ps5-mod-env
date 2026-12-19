@@ -60,9 +60,9 @@ Traffic is not encrypted: use it on a network you trust. Five wrong PINs in a ro
 
 ## ✅ Verified on hardware (v1.3.4)
 
-Tested on firmware 13.60 against a running retail title (Black Myth: Wukong): process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, hooks, plugin injection, suspend/resume/restart, save listing, virtual pad open/close, FTP, WebUI and the MCP bridge. Not tested: console shutdown and a successful PKG install.
+Tested on firmware 13.60 against a running retail title (Black Myth: Wukong): process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, hooks, plugin injection, suspend/resume/restart, save listing, virtual pad open/close, FTP, WebUI and the MCP bridge. Not tested: a successful PKG install.
 
-**New in v1.3.4:** security fix - `/save/*` and `/patch/load_xml` accepted `../` in the Title ID, so an authenticated client could reach outside the intended folders. Also verified on hardware: save restore, XML patch loading, sending payloads and console reboot.
+**New in v1.3.4:** security fix - `/save/*` and `/patch/load_xml` accepted `../` in the Title ID, so an authenticated client could reach outside the intended folders. Also verified on hardware: save restore, XML patch loading, sending payloads and console reboot/shutdown.
 
 **New in v1.3.3:** `dump-eboot` saves the whole image (545 MB on Wukong, streamed; it used to be cut at 128 MiB without saying so).
 
