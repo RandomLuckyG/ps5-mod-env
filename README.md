@@ -8,6 +8,10 @@ A lean, crash-proof PlayStation 5 homebrew modding & reverse-engineering environ
 
 ---
 
+![PS5 Mod Env WebUI](docs/webui.png)
+
+---
+
 ## Quick Start (30 Seconds)
 
 > **PIN:** on first start the daemon generates a 6-digit PIN, shows it in a PS5 notification and stores it in `/data/ps5_mod_env/config.json`. Pass it to the bridge with `--api-key` or the `PS5_API_KEY` environment variable, enter it when the WebUI asks, and use it as the FTP password. Five wrong attempts lock access for 60 seconds. If you missed the notification, the PIN is also in `/data/ps5_mod_env/pin.log`.
@@ -44,9 +48,9 @@ Once connected, the user only has to give a high-level goal (e.g., *"Find the pl
 
 ---
 
-## 🔐 Security (v1.3.x)
+## 🔐 Security
 
-**Breaking change:** v1.2.0 and older accepted any request without authentication, so a web page open in a browser on the same network could read files and drive the console. Upgrade if you use an older build.
+Every request needs a per-console PIN. If you used an earlier pre-release build, replace it with v1.0.0 or later.
 
 | Surface | How to authenticate |
 |---|---|
@@ -58,23 +62,15 @@ The daemon also rejects requests whose `Host` is not an IP address / LAN name or
 
 Traffic is not encrypted: use it on a network you trust. Five wrong PINs in a row lock all access for 60 seconds. To rotate the PIN, delete `api_key` from `/data/ps5_mod_env/config.json` and reload the daemon.
 
-## ✅ Verified on hardware (v1.3.4)
+## ✅ Verified on hardware (v1.0.0)
 
-Tested on firmware 13.60 against a running retail title (Black Myth: Wukong): process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, hooks, plugin injection, suspend/resume/restart, save listing, virtual pad open/close, FTP, WebUI and the MCP bridge. Not tested: a successful PKG install.
-
-**New in v1.3.4:** security fix - `/save/*` and `/patch/load_xml` accepted `../` in the Title ID, so an authenticated client could reach outside the intended folders. Also verified on hardware: save restore, XML patch loading, sending payloads and console reboot/shutdown.
-
-**New in v1.3.3:** `dump-eboot` saves the whole image (545 MB on Wukong, streamed; it used to be cut at 128 MiB without saying so).
-
-**Fixed in v1.3.2** (all found on a live game):
-- Remote calls (and so `alloc_cave` and injection) could kill the game, and allocated pages were not executable.
-- A busy watchpoint could leave the game frozen; the daemon could lose its own privileges mid-injection.
-- Remote game launch failed; injected plugins never had `module_start` run; unresolved imports were not reported.
-- A normal Mono startup line was reported as a crash.
+Tested on firmware 13.60 against a running retail title (Black Myth: Wukong): process/module/memory maps, read/write/freeze, value, AOB and pointer scans (see the scanner limitation below), full eboot dump, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, XML patch loading, hooks, plugin injection, suspend/resume/restart, save backup and restore, sending payloads, console reboot and shutdown, virtual pad open/close, FTP, WebUI and the MCP bridge. Not tested: a successful PKG install.
 
 ## ⚠️ Known Limitations (Early Beta)
 
 This project is under active development. The core daemon, memory/AOB scanner, hardware watchpoints, ELF/SPRX injection, and MCP bridge are functional, while the following features are still being refined:
+
+- **Value scanner coverage:** games keep much of their data in direct memory, which the value scanner does not search yet (on Wukong it covers only a few percent of writable memory), so a value may not be found.
 
 - **Screenshots (`grab-screen` / `/capture`):** Currently pulls and converts the most recent screenshot saved on the console. You must manually trigger a screenshot via the PS5 Share/Create menu first (hands-free programmatic capture is planned).
 
