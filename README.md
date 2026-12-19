@@ -66,7 +66,7 @@ Traffic is not encrypted: use it on a network you trust. Five wrong PINs in a ro
 
 Tested on firmware 13.60 against a running retail title (Black Myth: Wukong): process/module/memory maps, read/write/freeze, value, AOB and pointer scans (see the scanner limitation below), full eboot dump, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, XML patch loading, hooks, plugin injection, suspend/resume/restart, save backup and restore, sending payloads, console reboot and shutdown, virtual pad open/close, FTP, WebUI and the MCP bridge. Not tested: a successful PKG install.
 
-## ⚠️ Known Limitations (Early Beta)
+## ⚠️ Known Limitations (First Release)
 
 This project is under active development. The core daemon, memory/AOB scanner, hardware watchpoints, ELF/SPRX injection, and MCP bridge are functional, while the following features are still being refined:
 
