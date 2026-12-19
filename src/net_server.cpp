@@ -1053,15 +1053,29 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
 
     if (req.method == "GET" && req.path == "/mem/dump_eboot") {
         pid_t pid = resolve_pid_arg(jbody, req);
-        std::vector<uint8_t> img;
-        uint64_t base = 0;
-        std::string err;
-        if (!MemEngine::instance().dump_eboot(pid, img, base, err)) {
+        const uint64_t kMaxRest = 128ULL * 1024 * 1024;
+        uint64_t base = 0, size = 0;
+        std::string err, img;
+        bool ok = MemEngine::instance().dump_eboot(pid, base, size, nullptr, err);
+        if (ok && size > kMaxRest) {
+            resp.status = 413;
+            resp.body = err_resp("E_TOO_LARGE", "Image is " + std::to_string(size) +
+                                 " bytes: use DUMP_EBOOT on the binary stream (:9501)");
+            return resp;
+        }
+        if (ok) {
+            ok = MemEngine::instance().dump_eboot(pid, base, size, [&img](const uint8_t* d, size_t n) {
+                img.append(reinterpret_cast<const char*>(d), n);
+                return true;
+            }, err);
+        }
+        if (!ok) {
+            resp.status = 500;
             resp.body = err_resp("E_DUMP_FAILED", err);
             return resp;
         }
         resp.content_type = "application/octet-stream";
-        resp.body.assign(reinterpret_cast<const char*>(img.data()), img.size());
+        resp.body = std::move(img);
         return resp;
     }
 
@@ -1831,16 +1845,18 @@ void NetServer::handle_bin_client(int fd) {
                 ProcInfo g;
                 if (MemEngine::instance().get_active_game(g)) pid = g.pid;
             }
-            std::vector<uint8_t> img;
-            uint64_t base = 0;
+            uint64_t base = 0, size = 0;
             std::string err;
-            if (!MemEngine::instance().dump_eboot(pid, img, base, err)) {
+            if (!MemEngine::instance().dump_eboot(pid, base, size, nullptr, err)) {
                 uint64_t zero = 0;
                 send_all(fd, &zero, sizeof(zero));
             } else {
-                uint64_t sz = img.size();
-                send_all(fd, &sz, sizeof(sz));
-                send_all(fd, img.data(), img.size());
+                send_all(fd, &size, sizeof(size));
+                if (!MemEngine::instance().dump_eboot(pid, base, size, [fd](const uint8_t* d, size_t n) {
+                        return send_all(fd, d, n);
+                    }, err)) {
+                    break;  // a short stream must not look like a finished one
+                }
             }
         } else if (cmd_line.compare(0, 9, "READ_MEM ") == 0) {
             long long pid_ll = 0;

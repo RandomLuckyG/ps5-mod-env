@@ -58,9 +58,11 @@ The daemon also rejects requests whose `Host` is not an IP address / LAN name or
 
 Traffic is not encrypted: use it on a network you trust. Five wrong PINs in a row lock all access for 60 seconds. To rotate the PIN, delete `api_key` from `/data/ps5_mod_env/config.json` and reload the daemon.
 
-## ✅ Verified on hardware (v1.3.2)
+## ✅ Verified on hardware (v1.3.3)
 
-Tested on firmware 13.60 against a running retail title (Black Myth: Wukong): process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, hooks, plugin injection, suspend/resume/restart, save listing, VFS redirects, virtual pad open/close, FTP, WebUI and the MCP bridge. Not tested: console reboot/shutdown and PKG install.
+Tested on firmware 13.60 against a running retail title (Black Myth: Wukong): process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, hooks, plugin injection, suspend/resume/restart, save listing, virtual pad open/close, FTP, WebUI and the MCP bridge. Not tested: console reboot/shutdown and PKG install.
+
+**New in v1.3.3:** `dump-eboot` saves the whole image (545 MB on Wukong, streamed; it used to be cut at 128 MiB without saying so).
 
 **Fixed in v1.3.2** (all found on a live game):
 - Remote calls (and so `alloc_cave` and injection) could kill the game, and allocated pages were not executable.
@@ -74,7 +76,7 @@ This project is under active development. The core daemon, memory/AOB scanner, h
 
 - **Screenshots (`grab-screen` / `/capture`):** Currently pulls and converts the most recent screenshot saved on the console. You must manually trigger a screenshot via the PS5 Share/Create menu first (hands-free programmatic capture is planned).
 
-- **`dump-eboot`:** returns at most the first 128 MiB of the image (the CLI says when it was cut); read the rest with `/mem/read`.
+- **VFS redirects and overlay (`/vfs/*`, `/overlay`):** the settings are stored, but nothing applies them to the game yet.
 - **Open file list (`/proc/files`):** this firmware does not expose it, so the call returns `E_UNSUPPORTED`.
 - **Plugins:** injected by manual mapping; imports must come from `libkernel`, and pages a plugin `mmap`s itself are not executable (use `/exec/alloc_cave`).
 
@@ -96,7 +98,7 @@ Contributions, issue reports, and PRs are welcome!
 | `elfldr` Payload Loader | TCP `:9021` | Target port for deploying `dist/ps5_mod_env.elf`. |
 | Panic & Fault Crash Reports | `/data/ps5_mod_env/crashes/` | `fsync()`-flushed JSON crash reports (PID, TitleID, fault RVA, registers, last 50 `klog` lines). |
 | Automatic Save Backups | `/data/ps5_mod_env/backups/<TitleID>/` | Automatic snapshot before the first memory write, patch, or SPRX injection per session. |
-| VFS Mod Overrides | `/data/mods/<TitleID>/` | Runtime file-open redirects for modded game assets. |
+| VFS Mod Overrides | `/data/mods/<TitleID>/` | Planned: redirects are recorded but not yet applied. |
 
 ---
 

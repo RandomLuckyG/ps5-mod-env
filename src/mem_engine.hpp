@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 
 #include "common.hpp"
 #include <sys/types.h>
@@ -111,7 +112,10 @@ public:
     bool write_mem_raw(pid_t pid, uint64_t addr, const void* data, size_t len, std::string& err);
 
     // Live eboot.bin dump (XOM-safe VMA reconstruction)
-    bool dump_eboot(pid_t pid, std::vector<uint8_t>& out, uint64_t& base_out, std::string& err) const;
+    // Streams the whole eboot image in chunks (a retail image can exceed 500 MB)
+    using DumpSink = std::function<bool(const uint8_t*, size_t)>;
+    bool dump_eboot(pid_t pid, uint64_t& base_out, uint64_t& size_out,
+                    const DumpSink& sink, std::string& err) const;
 
     // Freeze manager
     uint64_t add_freeze(pid_t pid, uint64_t addr, const std::vector<uint8_t>& bytes,

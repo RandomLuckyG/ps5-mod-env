@@ -208,15 +208,27 @@ class PS5Client:
 
     def dump_eboot(self, pid: Optional[int] = None, out_path: Optional[Path] = None) -> Path:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        cmd = f"DUMP_EBOOT {pid}" if pid else "DUMP_EBOOT"
-        try:
-            data = self.bin_stream_command(cmd)
-        except Exception:
-            code, data = self.request_raw("GET", "/mem/dump_eboot", params={"pid": pid} if pid else None)
-            if code != 200:
-                raise RuntimeError(f"dump_eboot failed HTTP {code}")
         dest = out_path or (CACHE_DIR / f"eboot_{pid or 'active'}.bin")
-        dest.write_bytes(data)
+        part = dest.with_name(dest.name + ".part")
+        cmd = f"DUMP_EBOOT {pid}" if pid else "DUMP_EBOOT"
+        # Streamed to disk: an image can be hundreds of MB, and a short transfer is an error
+        with socket.create_connection((self.host, self.bin_port), timeout=max(self.timeout, 60)) as sock:
+            if self.api_key:
+                sock.sendall(f"AUTH {self.api_key}\n".encode("utf-8"))
+                if self._recv_exact(sock, 3) != b"OK\n":
+                    raise ConnectionError("PS5 rejected the API key")
+            sock.sendall((cmd + "\n").encode("utf-8"))
+            left = struct.unpack("<Q", self._recv_exact(sock, 8))[0]
+            if left == 0:
+                raise RuntimeError("dump_eboot failed: no eboot image (is a game running?)")
+            with open(part, "wb") as fh:
+                while left:
+                    chunk = sock.recv(min(left, 1 << 20))
+                    if not chunk:
+                        raise ConnectionError(f"dump_eboot cut short, {left} bytes missing")
+                    fh.write(chunk)
+                    left -= len(chunk)
+        part.replace(dest)
         return dest
 
     def upload_and_inject_sprx(self, local_sprx: Path, remote_path: str,
@@ -1336,8 +1348,6 @@ def main() -> int:
         print(json.dumps(client.request_json("POST", "/selftest/run", body={}), indent=2))
     elif args.cmd == "dump-eboot":
         out = client.dump_eboot(args.pid, args.out)
-        if out.stat().st_size >= 128 * 1024 * 1024:
-            print("warning: dump cut at 128 MiB, the image is probably larger", file=sys.stderr)
         print(json.dumps({"ok": True, "saved": str(out), "bytes": out.stat().st_size}, indent=2))
     elif args.cmd == "verify-sprx":
         res = verify_sprx(args.path)

@@ -590,45 +590,33 @@ bool MemEngine::write_mem(pid_t pid, uint64_t addr, const void* data, size_t len
     return true;
 }
 
-bool MemEngine::dump_eboot(pid_t pid, std::vector<uint8_t>& out, uint64_t& base_out, std::string& err) const {
-    out.clear();
+bool MemEngine::dump_eboot(pid_t pid, uint64_t& base_out, uint64_t& size_out,
+                           const DumpSink& sink, std::string& err) const {
     uint64_t img_size = 0;
     base_out = get_image_base(pid, &img_size);
-    if (base_out == 0) {
-        err = "Could not resolve eboot.bin ImageBase";
+    size_out = img_size;
+    if (base_out == 0 || img_size == 0) {
+        err = "Could not resolve the eboot.bin image";
         return false;
     }
+    if (!sink) return true;  // size query only
 
     auto vmas = get_vm_map(pid);
-    std::vector<VmaEntry> segs;
-    for (const auto& v : vmas) {
-        if (v.start >= base_out && v.end > v.start) {
-            bool is_eboot = (v.name.find("eboot.bin") != std::string::npos) ||
-                            (v.start == base_out) ||
-                            (!segs.empty() && v.start == segs.back().end && (v.end - base_out) <= 256ULL * 1024 * 1024);
-            if (is_eboot) segs.push_back(v);
-        }
-    }
-    if (segs.empty()) {
-        err = "No eboot.bin VMAs found";
-        return false;
-    }
-
-    uint64_t total_span = segs.back().end - base_out;
-    // Cap at 128 MiB for REST buffer safety (TCP binary stream handles arbitrarily large dumps)
-    if (total_span > 128ULL * 1024 * 1024) {
-        total_span = 128ULL * 1024 * 1024;
-    }
-    out.assign(static_cast<size_t>(total_span), 0);
-
-    const size_t kChunk = 65536;
-    for (const auto& s : segs) {
-        if (s.start >= base_out + total_span) break;
-        uint64_t seg_end = std::min(s.end, base_out + total_span);
-        for (uint64_t cur = s.start; cur < seg_end; cur += kChunk) {
-            size_t to_read = static_cast<size_t>(std::min<uint64_t>(kChunk, seg_end - cur));
+    const size_t kChunk = 1024 * 1024;
+    std::vector<uint8_t> buf(kChunk);
+    for (uint64_t off = 0; off < img_size; off += kChunk) {
+        size_t n = static_cast<size_t>(std::min<uint64_t>(kChunk, img_size - off));
+        uint64_t lo = base_out + off, hi = lo + n;
+        memset(buf.data(), 0, n);  // gaps and unreadable pages stay zero: offsets stay RVAs
+        for (const auto& v : vmas) {
+            uint64_t from = std::max(lo, v.start), to = std::min(hi, v.end);
+            if (from >= to) continue;
             std::string rerr;
-            read_mem(pid, cur, out.data() + (cur - base_out), to_read, rerr);
+            read_mem(pid, from, buf.data() + (from - lo), static_cast<size_t>(to - from), rerr);
+        }
+        if (!sink(buf.data(), n)) {
+            err = "Receiver went away";
+            return false;
         }
     }
     return true;
