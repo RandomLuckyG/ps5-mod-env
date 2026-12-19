@@ -1,4 +1,5 @@
 #include "vfs_save.hpp"
+#include <ctype.h>
 #include "safety.hpp"
 #include "log_hub.hpp"
 
@@ -137,9 +138,22 @@ std::string VfsSaveManager::resolve_redirect(const std::string& title_id, const 
     return path;
 }
 
+// Title IDs and snapshot names become path components: nothing that can leave the folder
+static bool is_plain_name(const std::string& n) {
+    if (n.empty() || n.size() > 64 || n == "." || n == "..") return false;
+    for (char c : n) {
+        if (!isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') return false;
+    }
+    return true;
+}
+
 bool VfsSaveManager::backup_save(const std::string& title_id, std::string& backup_dir_out, std::string& err) {
     if (title_id.empty()) {
         err = "Empty Title ID";
+        return false;
+    }
+    if (!is_plain_name(title_id)) {
+        err = "Invalid Title ID";
         return false;
     }
     char ts_buf[32];
@@ -179,6 +193,10 @@ bool VfsSaveManager::restore_save(const std::string& title_id, const std::string
         err = "Title ID and snapshot name required";
         return false;
     }
+    if (!is_plain_name(title_id) || !is_plain_name(snapshot_name)) {
+        err = "Invalid Title ID or snapshot name";
+        return false;
+    }
     std::string src_root = "/data/ps5_mod_env/backups/" + title_id + "/" + snapshot_name;
     DIR* d = opendir(src_root.c_str());
     if (!d) {
@@ -206,6 +224,7 @@ bool VfsSaveManager::restore_save(const std::string& title_id, const std::string
 
 std::vector<std::string> VfsSaveManager::list_backups(const std::string& title_id) const {
     std::vector<std::string> out;
+    if (!title_id.empty() && !is_plain_name(title_id)) return out;
     std::string root = "/data/ps5_mod_env/backups/" + title_id;
     DIR* d = opendir(root.c_str());
     if (!d) return out;

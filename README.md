@@ -58,9 +58,11 @@ The daemon also rejects requests whose `Host` is not an IP address / LAN name or
 
 Traffic is not encrypted: use it on a network you trust. Five wrong PINs in a row lock all access for 60 seconds. To rotate the PIN, delete `api_key` from `/data/ps5_mod_env/config.json` and reload the daemon.
 
-## ✅ Verified on hardware (v1.3.3)
+## ✅ Verified on hardware (v1.3.4)
 
-Tested on firmware 13.60 against a running retail title (Black Myth: Wukong): process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, hooks, plugin injection, suspend/resume/restart, save listing, virtual pad open/close, FTP, WebUI and the MCP bridge. Not tested: console reboot/shutdown and PKG install.
+Tested on firmware 13.60 against a running retail title (Black Myth: Wukong): process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, hooks, plugin injection, suspend/resume/restart, save listing, virtual pad open/close, FTP, WebUI and the MCP bridge. Not tested: console reboot/shutdown and a successful PKG install.
+
+**New in v1.3.4:** security fix - `/save/*` and `/patch/load_xml` accepted `../` in the Title ID, so an authenticated client could reach outside the intended folders. Also verified on hardware: save restore, XML patch loading and sending payloads.
 
 **New in v1.3.3:** `dump-eboot` saves the whole image (545 MB on Wukong, streamed; it used to be cut at 128 MiB without saying so).
 

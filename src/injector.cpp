@@ -559,6 +559,11 @@ std::vector<PatchEntry> Injector::list_patches() const {
 bool Injector::load_xml_prospero(pid_t pid, const std::string& title_id, size_t& applied_count,
                                  std::string& err_code, std::string& err_hint) {
     applied_count = 0;
+    if (title_id.empty() || title_id.find('/') != std::string::npos || title_id.find("..") != std::string::npos) {
+        err_code = "E_INVALID_ARG";
+        err_hint = "Invalid Title ID";
+        return false;
+    }
     std::string path = "/data/user/patches/xml_prospero/" + title_id + ".xml";
     std::vector<uint8_t> raw;
     if (!read_file_bytes(path, raw)) {
