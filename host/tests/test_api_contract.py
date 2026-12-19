@@ -557,6 +557,14 @@ class PS5ContractTests(unittest.TestCase):
 
 
 
+class TestPluginImportAudit(unittest.TestCase):
+    """The scaffolded plugin must pass the bridge's own import audit."""
+
+    def test_libkernel_names_are_accepted(self):
+        self.assertIn("mmap", bridge._LIBKERNEL_SYSCALLS)
+        self.assertNotIn("malloc", bridge._LIBKERNEL_SYSCALLS)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("--live", action="store_true")

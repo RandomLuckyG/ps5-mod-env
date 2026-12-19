@@ -78,6 +78,15 @@ bool LogHub::is_fatal_klog_signature(const std::string& line) {
     std::string low = line;
     for (char& c : low) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
 
+    // Runtime signal-disposition tables ("SIGSEGV:       normal") are not faults
+    for (const char* tag : {"sigsegv:", "sigbus:", "sigill:"}) {
+        size_t p = low.find(tag);
+        if (p == std::string::npos) continue;
+        p = low.find_first_not_of(" \t", p + strlen(tag));
+        if (p != std::string::npos && (low.compare(p, 6, "normal") == 0 || low.compare(p, 8, "altstack") == 0)) {
+            return false;
+        }
+    }
     if (low.find("fatal trap") != std::string::npos) return true;
     if (low.find("kernel panic") != std::string::npos || low.find("panic:") != std::string::npos) return true;
     if (low.find("double fault") != std::string::npos || low.find("general protection fault") != std::string::npos) return true;

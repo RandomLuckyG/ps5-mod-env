@@ -21,8 +21,6 @@ struct TelemetrySnapshot {
     int soc_temp_c = 0;
     int cpu_temp_c = 0;
     uint64_t cpu_freq_mhz = 0;
-    double est_fps = 0.0;
-    double frame_time_ms = 0.0;
     uint64_t game_rss_bytes = 0;
     uint64_t game_vsize_bytes = 0;
     uint32_t fw_version = 0;
@@ -34,6 +32,8 @@ struct CaptureResult {
     uint64_t frame_hash = 0;
     uint32_t width = 0;
     uint32_t height = 0;
+    uint64_t age_s = 0;   // age of the screenshot file
+    bool fresh = false;   // true only if this call produced a new screenshot
     std::vector<uint8_t> bytes;
 };
 

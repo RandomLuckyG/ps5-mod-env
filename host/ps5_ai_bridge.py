@@ -259,6 +259,13 @@ _FORBIDDEN_LIBC_SYMS = {
 _NID_RE = re.compile(r"^[A-Za-z0-9+\-_]{11}(#[A-Za-z0-9+\-_]+#[A-Za-z0-9+\-_]+)?$")
 
 
+# Plain-named libkernel exports that the injector can resolve in the game process
+_LIBKERNEL_SYSCALLS = frozenset({
+    "mmap", "munmap", "mprotect", "open", "close", "read", "write", "lseek",
+    "usleep", "nanosleep", "getpid", "ioctl", "stat", "fstat", "mkdir", "unlink",
+})
+
+
 def verify_sprx(path: Path) -> Dict[str, Any]:
     """
     Parse ELF64 .dynsym / .dynstr (unwrapping FSELF if needed) and block
@@ -332,7 +339,7 @@ def verify_sprx(path: Path) -> Dict[str, Any]:
 
         if name in _FORBIDDEN_LIBC_SYMS or name.startswith("_Z") or name.startswith("__cxa_") or name.startswith("__stack_chk"):
             offending.append({"symbol": name, "reason": "Unresolved libc/C++ runtime symbol (use freestanding helper or Sony NID)"})
-        elif _NID_RE.match(name):
+        elif _NID_RE.match(name) or name.startswith("sceKernel") or name in _LIBKERNEL_SYSCALLS:
             verified_nids.append(name)
         else:
             offending.append({"symbol": name, "reason": "Non-NID unresolved import (expected 11-char Sony libkernel NID)"})
@@ -828,7 +835,8 @@ def scaffold_sprx(out_dir: Path, mod_name: str, title_id: str = "PPSA00000") -> 
     cpp_src = f'''// Freestanding PS5 SPRX Mod Template: {safe} ({title_id})
 // Rules enforced:
 // 1. Zero libc/C++ runtime dependencies (freestanding + Sony libkernel NIDs only)
-// 2. Private 16 KB RX mmap trampoline (never carves shared eboot.bin caves)
+// 2. Private mmap scratch page (never carves shared eboot.bin caves). The PS5 kernel
+//    drops PROT_EXEC from mmap(); for executable pages use the daemon's /exec/alloc_cave
 // 3. File-backed RO mmap for large assets (preserves PS5 flexibleMemorySize)
 
 #include <stdint.h>
@@ -851,9 +859,9 @@ static inline void fs_memcpy(void* dst, const void* src, size_t n) {{
     for (size_t i = 0; i < n; ++i) d[i] = s[i];
 }}
 
-// Hardware Rule #3: Allocate a private 16 KB RX trampoline page
+// Private 16 KB data page (module_start runs once per injection)
 static void* alloc_private_trampoline() {{
-    return mmap(nullptr, 16384, PROT_READ | PROT_WRITE | PROT_EXEC,
+    return mmap(nullptr, 16384, PROT_READ | PROT_WRITE,
                 MAP_PRIVATE | MAP_ANON, -1, 0);
 }}
 
@@ -868,9 +876,9 @@ static const void* map_asset_ro(const char* path, size_t size) {{
 
 extern "C" int module_start(size_t argc, const void* argv) {{
     (void)argc; (void)argv;
-    void* tramp = alloc_private_trampoline();
-    if (!tramp || tramp == MAP_FAILED) return -1;
-    // Install trampoline stub / hooks here using offsets_{title_id.lower()}::*
+    void* page = alloc_private_trampoline();
+    if (!page || page == MAP_FAILED) return -1;
+    // Set up your mod here using offsets_{title_id.lower()}::*
     return 0;
 }}
 
@@ -1328,6 +1336,8 @@ def main() -> int:
         print(json.dumps(client.request_json("POST", "/selftest/run", body={}), indent=2))
     elif args.cmd == "dump-eboot":
         out = client.dump_eboot(args.pid, args.out)
+        if out.stat().st_size >= 128 * 1024 * 1024:
+            print("warning: dump cut at 128 MiB, the image is probably larger", file=sys.stderr)
         print(json.dumps({"ok": True, "saved": str(out), "bytes": out.stat().st_size}, indent=2))
     elif args.cmd == "verify-sprx":
         res = verify_sprx(args.path)

@@ -457,8 +457,6 @@ static std::string build_snapshot_data(bool include_capture, uint64_t since_id, 
            "\"perf\":{\"soc_temp_c\":" + std::to_string(tel.soc_temp_c) +
            ",\"cpu_temp_c\":" + std::to_string(tel.cpu_temp_c) +
            ",\"cpu_freq_mhz\":" + std::to_string(tel.cpu_freq_mhz) +
-           ",\"est_fps\":" + std::to_string(tel.est_fps) +
-           ",\"frame_time_ms\":" + std::to_string(tel.frame_time_ms) +
            ",\"game_rss_bytes\":" + std::to_string(tel.game_rss_bytes) +
            ",\"fw_version\":" + json_str(hex_u64(tel.fw_version)) + "},"
            "\"crash\":{\"has_crash\":" + std::string(crash.has_crash ? "true" : "false") +
@@ -1274,8 +1272,12 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     }
     if (req.method == "GET" && req.path == "/proc/files") {
         pid_t pid = resolve_pid_arg(jbody, req);
-        resp.body = ok_resp("{\"pid\":" + std::to_string(pid) + ",\"files\":" +
-                            MemEngine::instance().list_open_files_json(pid) + "}");
+        std::string files = MemEngine::instance().list_open_files_json(pid);
+        if (files.empty()) {
+            resp.body = err_resp("E_UNSUPPORTED", "This firmware does not expose a process file table (KERN_PROC_FILEDESC)");
+            return resp;
+        }
+        resp.body = ok_resp("{\"pid\":" + std::to_string(pid) + ",\"files\":" + files + "}");
         return resp;
     }
 
@@ -1729,6 +1731,8 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         }
         std::string data = "{\"available\":true,\"format\":" + json_str(cr.format) +
                            ",\"path\":" + json_str(cr.path) +
+                           ",\"fresh\":" + (cr.fresh ? "true" : "false") +
+                           ",\"age_s\":" + std::to_string(cr.age_s) +
                            ",\"frame_hash\":" + json_str(hex_u64(cr.frame_hash)) +
                            ",\"crop\":{\"x\":" + std::to_string(cx) + ",\"y\":" + std::to_string(cy) +
                            ",\"w\":" + std::to_string(cw) + ",\"h\":" + std::to_string(ch) + "}";
@@ -1761,8 +1765,6 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         resp.body = ok_resp("{\"soc_temp_c\":" + std::to_string(t.soc_temp_c) +
                             ",\"cpu_temp_c\":" + std::to_string(t.cpu_temp_c) +
                             ",\"cpu_freq_mhz\":" + std::to_string(t.cpu_freq_mhz) +
-                            ",\"est_fps\":" + std::to_string(t.est_fps) +
-                            ",\"frame_time_ms\":" + std::to_string(t.frame_time_ms) +
                             ",\"game_rss_bytes\":" + std::to_string(t.game_rss_bytes) +
                             ",\"fw_version\":" + json_str(hex_u64(t.fw_version)) + "}");
         return resp;

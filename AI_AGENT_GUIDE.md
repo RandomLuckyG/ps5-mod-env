@@ -27,6 +27,8 @@ PS5 HARDWARE & SAFETY GUARDRAILS (ALWAYS RESPECT):
 - Never write outside `/data/` or `/mnt/usb0/`.
 - Never target system daemons (`SceShellCore`, `SceShellUI`, `SceSysCore`) for memory writes or injection.
 - Never carve shared `eboot.bin` code caves (always use private 16 KB RX trampolines).
+- Executable memory comes only from `/exec/alloc_cave`; `/exec/call` refuses non-executable addresses (`E_NOT_EXECUTABLE`).
+- Screenshot replies carry `fresh` and `age_s`: when `fresh` is false the image is old and may be from another game.
 - Always run `ps5_verify_sprx` before injecting any `.sprx` (zero unresolved libc/C++ imports).
 - Persist discoveries per Title ID via `ps5_profile_update`.
 ```

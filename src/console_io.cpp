@@ -40,18 +40,13 @@ struct ps5_lnc_launch_param {
     uint64_t check_flag;
 };
 
-static int load_sys_mod(const char* path) {
-    int res = 0;
-    return sceKernelLoadStartModule(path, 0, nullptr, 0, nullptr, &res);
-}
-
+// System modules are loaded through the SDK's dlopen(): calling
+// sceKernelLoadStartModule() from a payload fails for these libraries.
 template <typename Fn>
-static Fn resolve_mod_fn(int& handle_cache, const char* mod_path, const char* sym) {
-    if (handle_cache <= 0) handle_cache = load_sys_mod(mod_path);
-    if (handle_cache <= 0) return nullptr;
-    void* fn = nullptr;
-    if (sceKernelDlsym(handle_cache, sym, &fn) != 0 || !fn) return nullptr;
-    return reinterpret_cast<Fn>(fn);
+static Fn resolve_mod_fn(void*& handle_cache, const char* mod_name, const char* sym) {
+    if (!handle_cache) handle_cache = dlopen(mod_name, RTLD_LAZY);
+    if (!handle_cache) return nullptr;
+    return reinterpret_cast<Fn>(dlsym(handle_cache, sym));
 }
 
 namespace ps5mod {
@@ -231,10 +226,10 @@ CrashReport ConsoleIO::last_crash() const {
     return last_crash_;
 }
 
-static int g_sys_svc_h = -1;
-static int g_app_inst_h = -1;
-static const char* kSysSvcSprx  = "/system/common/lib/libSceSystemService.sprx";
-static const char* kAppInstSprx = "/system/common/lib/libSceAppInstUtil.sprx";
+static void* g_sys_svc_h = nullptr;
+static void* g_app_inst_h = nullptr;
+static const char* kSysSvcSprx  = "libSceSystemService.sprx";
+static const char* kAppInstSprx = "libSceAppInstUtil.sprx";
 
 bool ConsoleIO::kill_game(pid_t pid, std::string& err) {
     uint32_t app_id = 0;
@@ -282,6 +277,11 @@ bool ConsoleIO::launch_game(const std::string& title_id, std::string& err) {
     ps5_lnc_launch_param param{};
     param.size = sizeof(param);
     param.user_id = SafetyGuard::instance().config().default_user_id;
+    if (param.user_id < 0) {
+        int uid = -1;
+        sceUserServiceInitialize(nullptr);
+        if (sceUserServiceGetForegroundUser(&uid) == 0) param.user_id = uid;
+    }
     int rc = p_launch(title_id.c_str(), nullptr, &param);
     if (rc < 0) {
         err = "sceLncUtilLaunchApp failed rc=" + hex_u64(static_cast<uint32_t>(rc));
@@ -570,14 +570,6 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
         detail_out = "already_open handle=" + std::to_string(g_vpad_handle);
         return true;
     }
-
-    // Elevate credentials for libScePad / libSceMbus
-    pid_t mypid = getpid();
-    static const uint8_t kPrivCaps[16] = {
-        0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff
-    };
-    kernel_set_ucred_authid(mypid, 0x4800000000010003ULL);
-    kernel_set_ucred_caps(mypid, kPrivCaps);
 
     if (!g_vpad_libs_loaded) {
         void* mbus = dlopen("/system/common/lib/libSceMbus.sprx", RTLD_NOW | RTLD_GLOBAL);
@@ -1040,7 +1032,8 @@ bool ConsoleIO::capture_screen(bool hash_only, int crop_x, int crop_y, int crop_
     }
 
     std::string path;
-    if (!find_latest_capture_file(path)) {
+    time_t mtime = 0;
+    if (!find_latest_capture_file(path, &mtime)) {
         std::string marker = "NO_CAPTURE";
         out.format = "none";
         out.path = "";
@@ -1076,6 +1069,9 @@ bool ConsoleIO::capture_screen(bool hash_only, int crop_x, int crop_y, int crop_
     data.resize(total);
 
     out.path = path;
+    out.fresh = trigger_new && (path != prev_path || mtime > prev_mtime);
+    time_t now = time(nullptr);
+    out.age_s = now > mtime ? static_cast<uint64_t>(now - mtime) : 0;
     if (path.find(".jxr") != std::string::npos) out.format = "jxr";
     else if (path.find(".png") != std::string::npos) out.format = "png";
     else out.format = "jpg";
@@ -1112,8 +1108,6 @@ TelemetrySnapshot ConsoleIO::get_telemetry() const {
     if (MemEngine::instance().get_active_game(g)) {
         t.game_rss_bytes = g.rss_bytes;
         t.game_vsize_bytes = g.vsize_bytes;
-        t.est_fps = 60.0;
-        t.frame_time_ms = 16.67;
     }
     return t;
 }

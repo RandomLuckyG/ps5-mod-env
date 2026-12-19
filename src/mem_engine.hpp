@@ -136,6 +136,7 @@ public:
 
     bool alloc_private_trampoline(pid_t pid, size_t size_bytes, uint64_t& addr_out,
                                   std::string& err_code, std::string& err_hint);
+    uint64_t find_trap_padding(pid_t pid);
     bool remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
                      uint64_t& ret_out, std::string& err_code, std::string& err_hint);
     std::vector<CallLogEntry> get_call_log(size_t limit = 64) const;

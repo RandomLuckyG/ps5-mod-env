@@ -190,6 +190,7 @@ bool Injector::manual_map_elf(pid_t pid, const std::vector<uint8_t>& elf_bytes,
     uint32_t lk_handle = 0;
     kernel_dynlib_handle(pid, "libkernel.sprx", &lk_handle);
 
+    std::string unresolved;
     auto apply_rela_table = [&](uint64_t tbl_vaddr, uint64_t tbl_sz) {
         if (!tbl_vaddr || !tbl_sz || tbl_vaddr + tbl_sz > image.size()) return;
         auto* rels = reinterpret_cast<const Elf64_Rela*>(image.data() + tbl_vaddr);
@@ -201,16 +202,22 @@ bool Injector::manual_map_elf(pid_t pid, const std::vector<uint8_t>& elf_bytes,
             if (rtype == R_X86_64_RELATIVE) {
                 uint64_t val = remote_base + static_cast<uint64_t>(rels[i].r_addend);
                 memcpy(image.data() + rels[i].r_offset, &val, 8);
-            } else if ((rtype == 7 /* R_X86_64_JMP_SLOT */ || rtype == 6 /* R_X86_64_GLOB_DAT */) && symtab_off && strtab_off) {
+            } else if ((rtype == 7 /* R_X86_64_JMP_SLOT */ || rtype == 6 /* R_X86_64_GLOB_DAT */ ||
+                        rtype == 1 /* R_X86_64_64 */) && symtab_off && strtab_off) {
                 auto* syms = reinterpret_cast<const Elf64_Sym*>(image.data() + symtab_off);
                 const char* name = reinterpret_cast<const char*>(image.data() + strtab_off + syms[rsym].st_name);
-                intptr_t resolved = kernel_dynlib_dlsym(pid, lk_handle, name);
-                if (resolved <= 0) {
-                    resolved = kernel_dynlib_resolve(pid, lk_handle, name);
+                intptr_t resolved = 0;
+                if (syms[rsym].st_shndx != 0) {  // defined inside the plugin itself
+                    resolved = static_cast<intptr_t>(remote_base + syms[rsym].st_value);
+                } else {
+                    resolved = kernel_dynlib_dlsym(pid, lk_handle, name);
+                    if (resolved <= 0) resolved = kernel_dynlib_resolve(pid, lk_handle, name);
                 }
                 if (resolved > 0) {
-                    uint64_t val = static_cast<uint64_t>(resolved);
+                    uint64_t val = static_cast<uint64_t>(resolved) + static_cast<uint64_t>(rels[i].r_addend);
                     memcpy(image.data() + rels[i].r_offset, &val, 8);
+                } else {
+                    unresolved += unresolved.empty() ? name : std::string(", ") + name;
                 }
             }
         }
@@ -218,6 +225,11 @@ bool Injector::manual_map_elf(pid_t pid, const std::vector<uint8_t>& elf_bytes,
 
     apply_rela_table(rela_off, rela_sz);
     apply_rela_table(jmprel_off, jmprel_sz);
+    if (!unresolved.empty()) {  // a null import would crash the game on first use
+        err_code = "E_UNRESOLVED_IMPORT";
+        err_hint = "Imports not found in libkernel: " + unresolved;
+        return false;
+    }
 
     std::string werr;
     if (!MemEngine::instance().write_mem_raw(pid, remote_base, image.data(), image.size(), werr)) {
@@ -226,11 +238,41 @@ bool Injector::manual_map_elf(pid_t pid, const std::vector<uint8_t>& elf_bytes,
         return false;
     }
 
-    // Invoke entry point if present
-    if (eh->e_entry != 0) {
-        uint64_t args[6] = {0, 0, 0, 0, 0, 0};
-        uint64_t ret = 0;
-        MemEngine::instance().remote_call(pid, remote_base + eh->e_entry, args, ret, err_code, err_hint);
+    // Entry point: e_entry, or an exported module_start (shared objects have e_entry == 0)
+    uint64_t entry = eh->e_entry;
+    bool has_entry = entry != 0;  // module_start itself may sit at offset 0
+    if (!has_entry && eh->e_shoff && eh->e_shentsize == sizeof(Elf64_Shdr) &&
+        eh->e_shoff + static_cast<uint64_t>(eh->e_shnum) * sizeof(Elf64_Shdr) <= elf_len) {
+        auto* sh = reinterpret_cast<const Elf64_Shdr*>(base_ptr + eh->e_shoff);
+        for (uint16_t i = 0; i < eh->e_shnum && !has_entry; ++i) {
+            if (sh[i].sh_type != SHT_DYNSYM || sh[i].sh_link >= eh->e_shnum) continue;
+            const Elf64_Shdr& str = sh[sh[i].sh_link];
+            if (sh[i].sh_offset + sh[i].sh_size > elf_len || str.sh_offset + str.sh_size > elf_len) continue;
+            auto* sym = reinterpret_cast<const Elf64_Sym*>(base_ptr + sh[i].sh_offset);
+            for (size_t k = 0; k < sh[i].sh_size / sizeof(Elf64_Sym); ++k) {
+                if (sym[k].st_shndx == 0 || sym[k].st_name + sizeof("module_start") > str.sh_size) continue;
+                if (memcmp(base_ptr + str.sh_offset + sym[k].st_name, "module_start", sizeof("module_start")) == 0) {
+                    entry = sym[k].st_value;
+                    has_entry = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (!has_entry || entry >= map_len) {
+        err_code = "E_NO_ENTRY";
+        err_hint = "Plugin has neither an entry point nor an exported module_start";
+        return false;
+    }
+    uint64_t args[6] = {0, 0, 0, 0, 0, 0};
+    uint64_t ret = 0;
+    if (!MemEngine::instance().remote_call(pid, remote_base + entry, args, ret, err_code, err_hint)) {
+        return false;
+    }
+    if (static_cast<int32_t>(ret) < 0) {
+        err_code = "E_MODULE_START";
+        err_hint = "module_start returned " + std::to_string(static_cast<int32_t>(ret));
+        return false;
     }
 
     base_out = remote_base;

@@ -30,7 +30,7 @@ pre{background:#0b0e14;border:1px solid var(--bd);border-radius:6px;padding:10px
 </style>
 </head>
 <body>
-<h1>PS5 Mod Env <span class="badge" id="ver">v1.3.1 All-In-One</span></h1>
+<h1>PS5 Mod Env <span class="badge" id="ver">v1.3.2 All-In-One</span></h1>
 <div class="row">
   <button onclick="refreshAll()">Refresh</button>
   <button class="sec" onclick="runSelfTest()">Self-Test</button>
