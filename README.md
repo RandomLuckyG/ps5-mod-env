@@ -62,7 +62,7 @@ The daemon also rejects requests whose `Host` is not an IP address / LAN name or
 
 Traffic is not encrypted: use it on a network you trust. Five wrong PINs in a row lock all access for 60 seconds. To rotate the PIN, delete `api_key` from `/data/ps5_mod_env/config.json` and reload the daemon.
 
-## ✅ Verified on hardware (v1.0.0)
+## ✅ Verified on hardware (v1.1.0)
 
 Tested on firmware 13.60: process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, XML patch loading, hooks, plugin injection, suspend/resume/restart, save backup and restore, sending payloads, console reboot and shutdown, the virtual controller (including hands-free screenshots), FTP, WebUI and the MCP bridge. A **PS4 PKG (base + update) was installed from the host** with `ps5_pkg_install` and then launched.
 
