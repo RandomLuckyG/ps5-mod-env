@@ -56,9 +56,13 @@ public:
     void clear_patch_cache();
     std::vector<PatchEntry> list_patches() const;
 
-    // Load /data/user/patches/xml_prospero/<TitleID>.xml
-    bool load_xml_prospero(pid_t pid, const std::string& title_id, size_t& applied_count,
+    // XML patches (PS Patch System / GoldHEN / VI-Patch format). names == nullptr applies the saved
+    // selection (plus isEnabled="true" blocks); {"*"} applies every block that matches the game version.
+    bool load_xml_prospero(pid_t pid, const std::string& title_id, const std::vector<std::string>* names,
+                           size_t& applied_count, std::string& report_json,
                            std::string& err_code, std::string& err_hint);
+    std::string xml_list_json(const std::string& title_id, const std::string& app_ver);
+    bool xml_set_enabled(const std::string& title_id, const std::string& name, bool enabled, std::string& err);
 
 private:
     Injector() = default;

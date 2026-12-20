@@ -1,4 +1,9 @@
 #include "injector.hpp"
+#include <errno.h>
+#include <algorithm>
+#include <map>
+#include <set>
+#include <dirent.h>
 #include "mem_engine.hpp"
 #include "safety.hpp"
 #include "log_hub.hpp"
@@ -555,55 +560,471 @@ std::vector<PatchEntry> Injector::list_patches() const {
     return patches_;
 }
 
-// Lightweight parser for /data/user/patches/xml_prospero/<TitleID>.xml
-bool Injector::load_xml_prospero(pid_t pid, const std::string& title_id, size_t& applied_count,
+// ---------------------------------------------------------------------------------------------
+// XML patch engine (PS Patch System / GoldHEN / VI-Patch format)
+//   <Patch><TitleID><ID>PPSA38500</ID></TitleID>
+//     <Metadata Title=".." Name="60 FPS" Note=".." Author=".." PatchVer="1.0" AppVer="01.002.001"
+//               AppElf="eboot.bin" [ImageBase="0x400000"] [isEnabled="true"]>
+//       <PatchList><Line Type="bytes" Address="0x045ec831" Value="9090909090909090"/></PatchList>
+//     </Metadata></Patch>
+// Address is a link-time virtual address relative to ImageBase (default 0x400000) and is rebased onto
+// the live image. The file has no enable flag: the selection is chosen by name through the API and
+// kept in /data/ps5_mod_env/xml_enabled.txt (isEnabled="true" in the file is honored as well).
+// The older <PatchLine> form written by this project's exporter keeps its RVA addresses.
+// ---------------------------------------------------------------------------------------------
+static std::string xml_attr(const std::string& tag, const char* key) {
+    std::string needle = std::string(key) + "=\"";
+    size_t p = 0;
+    while ((p = tag.find(needle, p)) != std::string::npos) {
+        if (p == 0 || isspace(static_cast<unsigned char>(tag[p - 1]))) {
+            size_t a = p + needle.size();
+            size_t e = tag.find('"', a);
+            return e == std::string::npos ? "" : tag.substr(a, e - a);
+        }
+        p += needle.size();
+    }
+    return "";
+}
+
+static std::string lower_str(std::string s) {
+    for (char& ch : s) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    return s;
+}
+
+static std::string xml_unescape(const std::string& s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '&') {
+            if (s.compare(i, 5, "&amp;") == 0) { o += '&'; i += 4; continue; }
+            if (s.compare(i, 4, "&lt;") == 0) { o += '<'; i += 3; continue; }
+            if (s.compare(i, 4, "&gt;") == 0) { o += '>'; i += 3; continue; }
+            if (s.compare(i, 6, "&quot;") == 0) { o += '"'; i += 5; continue; }
+            if (s.compare(i, 6, "&apos;") == 0) { o += '\''; i += 5; continue; }
+        }
+        o += s[i];
+    }
+    return o;
+}
+
+// "01.000.021" vs "01.00": numeric segments with trailing zero segments ignored
+static bool app_ver_equal(const std::string& a, const std::string& b) {
+    auto segs = [](const std::string& s) {
+        std::vector<long> v;
+        size_t i = 0;
+        while (i <= s.size()) {
+            size_t j = s.find('.', i);
+            if (j == std::string::npos) j = s.size();
+            v.push_back(strtol(s.substr(i, j - i).c_str(), nullptr, 10));
+            i = j + 1;
+        }
+        while (!v.empty() && v.back() == 0) v.pop_back();
+        return v;
+    };
+    return segs(a) == segs(b);
+}
+
+// AppVer may list several versions ("01.00,01.01"); "mask" means any version
+static bool app_ver_list_matches(const std::string& list, const std::string& have) {
+    if (list.empty() || have.empty()) return true;
+    size_t i = 0;
+    while (i < list.size()) {
+        while (i < list.size() && (list[i] == ',' || list[i] == ';' || list[i] == '|' || isspace(static_cast<unsigned char>(list[i])))) ++i;
+        size_t j = i;
+        while (j < list.size() && !(list[j] == ',' || list[j] == ';' || list[j] == '|' || isspace(static_cast<unsigned char>(list[j])))) ++j;
+        if (j > i) {
+            std::string v = list.substr(i, j - i);
+            if (lower_str(v) == "mask" || app_ver_equal(v, have)) return true;
+        }
+        i = j;
+    }
+    return false;
+}
+
+static bool xml_number(const std::string& in, bool is_signed_ok, uint64_t& out) {
+    std::string v;
+    for (char ch : in) if (!isspace(static_cast<unsigned char>(ch))) v.push_back(ch);
+    if (v.empty()) return false;
+    int base = 10;
+    if (v[0] == '$' || v[0] == '#') { v = v.substr(1); base = 16; }
+    else if (v.size() > 1 && v[0] == '0' && (v[1] == 'x' || v[1] == 'X')) base = 16;
+    if (v.empty()) return false;
+    char* end = nullptr;
+    errno = 0;
+    if (is_signed_ok && base == 10 && v[0] == '-') out = static_cast<uint64_t>(strtoll(v.c_str(), &end, 10));
+    else out = strtoull(v.c_str(), &end, base);
+    return end && *end == '\0' && errno == 0;
+}
+
+static std::string xml_unescape_text(const std::string& s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '\\' || i + 1 >= s.size()) { o += s[i]; continue; }
+        char n = s[++i];
+        if (n == 'n') o += '\n';
+        else if (n == 't') o += '\t';
+        else if (n == 'r') o += '\r';
+        else if (n == '0') o += '\0';
+        else if (n == '\\') o += '\\';
+        else if (n == 'x' && i + 2 < s.size() + 0 && isxdigit(static_cast<unsigned char>(s[i + 1])) && isxdigit(static_cast<unsigned char>(s[i + 2]))) {
+            o += static_cast<char>(strtol(s.substr(i + 1, 2).c_str(), nullptr, 16));
+            i += 2;
+        } else o += n;
+    }
+    return o;
+}
+
+static bool xml_hex_bytes(const std::string& val, std::vector<uint8_t>& out) {
+    std::string h;
+    for (char ch : val) if (!isspace(static_cast<unsigned char>(ch)) && ch != ',') h.push_back(ch);
+    if (h.size() > 2 && h[0] == '0' && (h[1] == 'x' || h[1] == 'X')) h = h.substr(2);
+    return hex_decode(h, out) && !out.empty();
+}
+
+// Value of a <Line> as bytes (little endian). "mask" / "mask_jump32" are handled by the caller.
+static bool xml_line_bytes(const std::string& type, const std::string& val, std::vector<uint8_t>& out) {
+    out.clear();
+    std::string t = lower_str(type);
+    auto num = [&](size_t nbytes) {
+        uint64_t v = 0;
+        if (!xml_number(val, true, v)) return false;
+        for (size_t i = 0; i < nbytes; ++i) out.push_back(static_cast<uint8_t>(v >> (8 * i)));
+        return true;
+    };
+    if (t == "byte") return num(1);
+    if (t == "bytes16") return num(2);
+    if (t == "bytes32") return num(4);
+    if (t == "bytes64") return num(8);
+    if (t == "bytes") return xml_hex_bytes(val, out);
+    if (t == "float32") { float f = strtof(val.c_str(), nullptr); out.resize(4); memcpy(out.data(), &f, 4); return true; }
+    if (t == "float64") { double d = strtod(val.c_str(), nullptr); out.resize(8); memcpy(out.data(), &d, 8); return true; }
+    if (t == "utf8") { std::string u = xml_unescape_text(val); out.assign(u.begin(), u.end()); return !out.empty(); }
+    if (t == "utf16") {
+        std::string u = xml_unescape_text(val);
+        for (unsigned char ch : u) { out.push_back(ch); out.push_back(0); }
+        return !out.empty();
+    }
+    return false;
+}
+
+struct XmlBlock {
+    std::string file, name, title, note, author, patch_ver, app_ver, app_elf, enabled_attr, body;
+    uint64_t image_base = 0x400000;
+    size_t lines = 0;
+};
+
+static bool xml_is_ps_title(const std::string& tid) {
+    return tid.size() >= 4 && (tid.compare(0, 4, "PPSA") == 0 || tid.compare(0, 4, "CUSA") == 0 ||
+                               tid.compare(0, 4, "PPSB") == 0 || tid.compare(0, 4, "CUSB") == 0);
+}
+
+static void xml_collect_files(const std::string& dir, const std::string& title_id, int depth,
+                              std::vector<std::string>& files) {
+    DIR* d = opendir(dir.c_str());
+    if (!d) return;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != nullptr) {
+        std::string n = ent->d_name;
+        if (n == "." || n == "..") continue;
+        std::string full = dir + "/" + n;
+        struct stat st{};
+        if (stat(full.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (depth < 1) xml_collect_files(full, title_id, depth + 1, files);
+        } else if (n.size() > 4 && n.compare(0, title_id.size(), title_id) == 0 &&
+                   lower_str(n.substr(n.size() - 4)) == ".xml") {
+            files.push_back(full);
+        }
+    }
+    closedir(d);
+}
+
+static std::vector<XmlBlock> xml_load_blocks(const std::string& title_id) {
+    static const char* kDirs[] = {"/data/user/patches/xml_prospero", "/data/user/patches/xml_orbis",
+                                  "/data/user/patches", "/data/patches/xml", "/data/GoldHEN/patches/xml"};
+    std::vector<std::string> files;
+    for (const char* dir : kDirs) xml_collect_files(dir, title_id, (std::string(dir) == "/data/user/patches") ? 1 : 0, files);
+    std::sort(files.begin(), files.end());
+    files.erase(std::unique(files.begin(), files.end()), files.end());
+
+    std::vector<XmlBlock> out;
+    for (const auto& path : files) {
+        std::vector<uint8_t> raw;
+        if (!read_file_bytes(path, raw)) continue;
+        std::string xml(reinterpret_cast<const char*>(raw.data()), raw.size());
+        size_t mp = 0;
+        bool any = false;
+        while ((mp = xml.find("<Metadata", mp)) != std::string::npos) {
+            size_t te = xml.find('>', mp);
+            size_t me = xml.find("</Metadata>", te == std::string::npos ? mp : te);
+            if (te == std::string::npos || me == std::string::npos) break;
+            std::string tag = xml.substr(mp, te - mp);
+            XmlBlock b;
+            b.file = path;
+            b.name = xml_unescape(xml_attr(tag, "Name"));
+            b.title = xml_unescape(xml_attr(tag, "Title"));
+            b.note = xml_unescape(xml_attr(tag, "Note"));
+            b.author = xml_unescape(xml_attr(tag, "Author"));
+            b.patch_ver = xml_attr(tag, "PatchVer");
+            b.app_ver = xml_attr(tag, "AppVer");
+            b.app_elf = xml_attr(tag, "AppElf");
+            b.enabled_attr = lower_str(xml_attr(tag, "isEnabled"));
+            std::string ib = xml_attr(tag, "ImageBase");
+            uint64_t ibv = 0;
+            if (!ib.empty() && xml_number(ib, false, ibv) && ibv) b.image_base = ibv;
+            b.body = xml.substr(te + 1, me - te - 1);
+            for (size_t p = 0; (p = b.body.find("<Line", p)) != std::string::npos; ++p) ++b.lines;
+            for (size_t p = 0; (p = b.body.find("<PatchLine", p)) != std::string::npos; ++p) ++b.lines;
+            out.push_back(std::move(b));
+            any = true;
+            mp = me + 11;
+        }
+        if (!any && xml.find("<PatchLine") != std::string::npos) {   // bare legacy file
+            XmlBlock b;
+            b.file = path;
+            b.name = path.substr(path.rfind('/') + 1);
+            b.body = xml;
+            b.enabled_attr = "true";
+            for (size_t p = 0; (p = b.body.find("<PatchLine", p)) != std::string::npos; ++p) ++b.lines;
+            out.push_back(std::move(b));
+        }
+    }
+    return out;
+}
+
+static bool xml_elf_is_eboot(const std::string& elf) {
+    std::string e = lower_str(elf);
+    return e.empty() || e == "eboot.bin" || e == "eboot";
+}
+
+// Persistent selection: lines "TitleID<TAB>Patch name"
+static const char* kXmlSelPath = "/data/ps5_mod_env/xml_enabled.txt";
+
+static std::set<std::string> xml_selection(const std::string& title_id) {
+    std::set<std::string> sel;
+    std::vector<uint8_t> raw;
+    if (!read_file_bytes(kXmlSelPath, raw)) return sel;
+    std::string s(reinterpret_cast<const char*>(raw.data()), raw.size());
+    size_t pos = 0;
+    while (pos < s.size()) {
+        size_t nl = s.find('\n', pos);
+        if (nl == std::string::npos) nl = s.size();
+        std::string line = s.substr(pos, nl - pos);
+        pos = nl + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t tab = line.find('\t');
+        if (tab != std::string::npos && line.compare(0, tab, title_id) == 0) sel.insert(line.substr(tab + 1));
+    }
+    return sel;
+}
+
+bool Injector::xml_set_enabled(const std::string& title_id, const std::string& name, bool enabled,
+                               std::string& err) {
+    if (!xml_is_ps_title(title_id) || title_id.find('/') != std::string::npos || title_id.find('\t') != std::string::npos ||
+        name.empty() || name.find('\t') != std::string::npos || name.find('\n') != std::string::npos) {
+        err = "Invalid title id or patch name";
+        return false;
+    }
+    std::vector<uint8_t> raw;
+    std::string keep;
+    if (read_file_bytes(kXmlSelPath, raw)) {
+        std::string s(reinterpret_cast<const char*>(raw.data()), raw.size());
+        size_t pos = 0;
+        while (pos < s.size()) {
+            size_t nl = s.find('\n', pos);
+            if (nl == std::string::npos) nl = s.size();
+            std::string line = s.substr(pos, nl - pos);
+            pos = nl + 1;
+            if (line.empty() || line == title_id + "\t" + name) continue;
+            keep += line + "\n";
+        }
+    }
+    if (enabled) keep += title_id + "\t" + name + "\n";
+    mkdir("/data/ps5_mod_env", 0755);
+    int fd = open(kXmlSelPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) { err = "Cannot write selection file"; return false; }
+    bool ok = write(fd, keep.data(), keep.size()) == static_cast<ssize_t>(keep.size());
+    close(fd);
+    if (!ok) err = "Short write to selection file";
+    return ok;
+}
+
+std::string Injector::xml_list_json(const std::string& title_id, const std::string& app_ver) {
+    auto blocks = xml_load_blocks(title_id);
+    auto sel = xml_selection(title_id);
+    std::string arr = "[";
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        const auto& b = blocks[i];
+        bool vm = app_ver_list_matches(b.app_ver, app_ver);
+        bool en = sel.count(b.name) || b.enabled_attr == "true";
+        if (i) arr += ",";
+        arr += "{\"name\":" + json_str(b.name) + ",\"title\":" + json_str(b.title) + ",\"note\":" + json_str(b.note) +
+               ",\"author\":" + json_str(b.author) + ",\"app_ver\":" + json_str(b.app_ver) +
+               ",\"app_elf\":" + json_str(b.app_elf) + ",\"lines\":" + std::to_string(b.lines) +
+               ",\"matches_version\":" + (vm ? "true" : "false") + ",\"enabled\":" + (en ? "true" : "false") +
+               ",\"file\":" + json_str(b.file) + "}";
+    }
+    return "{\"title_id\":" + json_str(title_id) + ",\"game_version\":" + json_str(app_ver) + ",\"patches\":" + arr + "]}";
+}
+
+bool Injector::load_xml_prospero(pid_t pid, const std::string& title_id, const std::vector<std::string>* names,
+                                 size_t& applied_count, std::string& report_json,
                                  std::string& err_code, std::string& err_hint) {
     applied_count = 0;
-    if (title_id.empty() || title_id.find('/') != std::string::npos || title_id.find("..") != std::string::npos) {
+    report_json = "{}";
+    if (!xml_is_ps_title(title_id) || title_id.find('/') != std::string::npos || title_id.find("..") != std::string::npos) {
         err_code = "E_INVALID_ARG";
         err_hint = "Invalid Title ID";
         return false;
     }
-    std::string path = "/data/user/patches/xml_prospero/" + title_id + ".xml";
-    std::vector<uint8_t> raw;
-    if (!read_file_bytes(path, raw)) {
+    auto blocks = xml_load_blocks(title_id);
+    if (blocks.empty()) {
         err_code = "E_FILE_NOT_FOUND";
-        err_hint = "XML patch file not found: " + path;
+        err_hint = "No XML patch file for " + title_id + " (looked in /data/user/patches/xml_prospero, xml_orbis, /data/patches/xml, /data/GoldHEN/patches/xml)";
         return false;
     }
-    std::string xml(reinterpret_cast<const char*>(raw.data()), raw.size());
-    size_t pos = 0;
-    while ((pos = xml.find("<PatchLine", pos)) != std::string::npos) {
-        size_t end = xml.find("/>", pos);
-        if (end == std::string::npos) break;
-        std::string tag = xml.substr(pos, end - pos);
-        pos = end + 2;
+    ProcInfo pi;
+    std::string app_ver;
+    uint64_t live_base = 0x400000;
+    if (MemEngine::instance().get_process_info(pid, pi)) app_ver = pi.app_ver;
+    uint64_t gb = MemEngine::instance().get_image_base(pid);
+    if (gb) live_base = gb;
 
-        auto get_attr = [&](const std::string& k) -> std::string {
-            std::string needle = k + "=\"";
-            size_t a = tag.find(needle);
-            if (a == std::string::npos) return "";
-            a += needle.size();
-            size_t b = tag.find('"', a);
-            return (b == std::string::npos) ? "" : tag.substr(a, b - a);
-        };
-
-        std::string addr_s = get_attr("Address");
-        std::string val_s  = get_attr("Value");
-        std::string orig_s = get_attr("Original");
-        if (addr_s.empty() || val_s.empty()) continue;
-
-        uint64_t rva = strtoull(addr_s.c_str(), nullptr, 16);
-        std::vector<uint8_t> new_b, orig_b;
-        if (!hex_decode(val_s, new_b)) continue;
-        if (!orig_s.empty()) hex_decode(orig_s, orig_b);
-
-        PatchEntry pe;
-        std::string ec, eh;
-        if (apply_patch(pid, "xml_prospero_" + addr_s, rva, true, orig_b, new_b, "", 0, pe, ec, eh)) {
-            ++applied_count;
-        }
+    auto sel = xml_selection(title_id);
+    bool all = false;
+    std::set<std::string> want;
+    if (names) {
+        for (const auto& n : *names) { if (n == "*") all = true; else want.insert(n); }
     }
+
+    std::map<uint64_t, uint8_t> written;        // byte-level conflict detection across the selected patches
+    std::string blocks_json = "[", conflicts_json = "[", errors_json = "[";
+    size_t failed = 0, n_conf = 0, n_err = 0, n_blocks = 0;
+
+    for (const auto& blk : blocks) {
+        bool chosen = names ? (all || want.count(blk.name) > 0) : (sel.count(blk.name) > 0 || blk.enabled_attr == "true");
+        if (!chosen) continue;
+        if (!app_ver_list_matches(blk.app_ver, app_ver) || !xml_elf_is_eboot(blk.app_elf)) {
+            if (names && !all) {
+                if (n_err++) errors_json += ",";
+                errors_json += json_str(blk.name + ": not for this game version/executable (AppVer=" + blk.app_ver + ", game=" + app_ver + ")");
+            }
+            continue;
+        }
+        size_t b_applied = 0, b_failed = 0;
+        const std::string& body = blk.body;
+        size_t pos = 0;
+        while (pos < body.size()) {
+            size_t l1 = body.find("<Line", pos), l2 = body.find("<PatchLine", pos);
+            size_t at = std::min(l1, l2);
+            if (at == std::string::npos) break;
+            bool legacy = (at == l2);
+            size_t end = body.find("/>", at);
+            if (end == std::string::npos) break;
+            std::string tag = body.substr(at, end - at);
+            pos = end + 2;
+
+            std::string type = lower_str(xml_attr(tag, "Type"));
+            std::string addr_s = xml_unescape(xml_attr(tag, "Address"));
+            std::string val_s = xml_unescape(xml_attr(tag, "Value"));
+            auto fail = [&](const std::string& why) {
+                ++b_failed;
+                if (n_err++ < 40) { if (n_err > 1) errors_json += ","; errors_json += json_str(blk.name + " @" + addr_s + ": " + why); }
+            };
+            if (addr_s.empty() || (val_s.empty() && type != "mask_jump32")) { fail("missing Address/Value"); continue; }
+
+            uint64_t site = 0;
+            std::vector<uint8_t> new_b, orig_b;
+            int64_t cave_size = 0;
+            std::vector<uint8_t> cave_code;
+
+            if (type == "mask" || type == "mask_jump32") {
+                std::vector<uint8_t> pat, mask;
+                std::string pat_s = addr_s;
+                if (!parse_aob_string(pat_s, pat, mask)) { fail("bad pattern"); continue; }
+                std::vector<ScanResult> found;
+                std::string serr;
+                if (!MemEngine::instance().scan_exact(pid, pat, mask, 1, true, found, serr) || found.empty()) { fail("pattern not found"); continue; }
+                uint64_t off_u = 0;
+                std::string offs = xml_attr(tag, "Offset");
+                int64_t off = (!offs.empty() && xml_number(offs, true, off_u)) ? static_cast<int64_t>(off_u) : 0;
+                site = found[0].addr + static_cast<uint64_t>(off);
+                if (type == "mask") {
+                    if (!xml_hex_bytes(val_s, new_b)) { fail("bad hex Value"); continue; }
+                } else {
+                    uint64_t sz = 5;
+                    std::string szs = xml_attr(tag, "Size");
+                    if (!szs.empty()) xml_number(szs, false, sz);
+                    if (sz < 5 || sz > 64 || !xml_hex_bytes(val_s, cave_code)) { fail("bad Size/Value for mask_jump32"); continue; }
+                    cave_size = static_cast<int64_t>(sz);
+                }
+            } else {
+                uint64_t addr = 0;
+                if (!xml_number(addr_s, false, addr)) { fail("bad Address"); continue; }
+                if (legacy) {
+                    site = live_base + addr;       // project exporter writes RVAs
+                    if (!xml_hex_bytes(val_s, new_b)) { fail("bad hex Value"); continue; }
+                    std::string o = xml_attr(tag, "Original");
+                    if (!o.empty()) xml_hex_bytes(o, orig_b);
+                } else {
+                    site = live_base + (addr - blk.image_base);   // link-time VA -> live address
+                    if (!xml_line_bytes(type, val_s, new_b)) { fail("unsupported Type/Value (" + type + ")"); continue; }
+                }
+            }
+
+            if (type == "mask_jump32") {
+                // cave: [Value][E9 rel32 -> site+Size]; site: E9 rel32 -> cave, padded with NOPs to Size
+                uint64_t cave = 0;
+                std::string ec2, eh2;
+                if (!MemEngine::instance().alloc_private_trampoline(pid, 4096, cave, ec2, eh2)) { fail("cave alloc: " + eh2); continue; }
+                int64_t d1 = static_cast<int64_t>(cave) - static_cast<int64_t>(site + 5);
+                if (d1 > INT32_MAX || d1 < INT32_MIN) { fail("cave out of rel32 range"); continue; }
+                std::vector<uint8_t> cc = cave_code;
+                int64_t back = static_cast<int64_t>(site + static_cast<uint64_t>(cave_size)) - static_cast<int64_t>(cave + cc.size() + 5);
+                cc.push_back(0xE9);
+                int32_t b32 = static_cast<int32_t>(back);
+                for (int k = 0; k < 4; ++k) cc.push_back(static_cast<uint8_t>(b32 >> (8 * k)));
+                std::string werr;
+                if (!MemEngine::instance().write_mem_raw(pid, cave, cc.data(), cc.size(), werr)) { fail("cave write: " + werr); continue; }
+                new_b.assign(static_cast<size_t>(cave_size), 0x90);
+                new_b[0] = 0xE9;
+                int32_t j32 = static_cast<int32_t>(d1);
+                for (int k = 0; k < 4; ++k) new_b[1 + k] = static_cast<uint8_t>(j32 >> (8 * k));
+            }
+
+            // byte-level conflict check against already applied patches of this load
+            bool conflict = false;
+            for (size_t k = 0; k < new_b.size() && !conflict; ++k) {
+                auto it = written.find(site + k);
+                if (it != written.end() && it->second != new_b[k]) conflict = true;
+            }
+            if (conflict) {
+                ++b_failed;
+                if (n_conf++) conflicts_json += ",";
+                conflicts_json += json_str(blk.name + " @" + hex_u64(site) + " conflicts with a patch applied earlier (choose one of the alternatives)");
+                continue;
+            }
+
+            PatchEntry pe;
+            std::string ec, eh;
+            if (apply_patch(pid, "xml:" + (blk.name.empty() ? title_id : blk.name), site, false, orig_b, new_b, "", 0, pe, ec, eh)) {
+                for (size_t k = 0; k < new_b.size(); ++k) written[site + k] = new_b[k];
+                ++b_applied;
+            } else {
+                fail(ec + ": " + eh);
+            }
+        }
+        applied_count += b_applied;
+        failed += b_failed;
+        if (n_blocks++) blocks_json += ",";
+        blocks_json += "{\"name\":" + json_str(blk.name) + ",\"applied\":" + std::to_string(b_applied) +
+                       ",\"failed\":" + std::to_string(b_failed) + "}";
+    }
+    blocks_json += "]"; conflicts_json += "]"; errors_json += "]";
+    report_json = "{\"applied\":" + std::to_string(applied_count) + ",\"failed\":" + std::to_string(failed) +
+                  ",\"game_version\":" + json_str(app_ver) + ",\"patches\":" + blocks_json +
+                  ",\"conflicts\":" + conflicts_json + ",\"errors\":" + errors_json + "}";
+    LogHub::instance().push("daemon", "INFO", "XML patches " + title_id + ": applied=" + std::to_string(applied_count) +
+                            " failed=" + std::to_string(failed) + " conflicts=" + std::to_string(n_conf));
     return true;
 }
 

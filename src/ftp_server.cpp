@@ -12,6 +12,83 @@
 
 namespace ps5mod {
 
+static uint64_t xfer_now_ms() {
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<uint64_t>(ts.tv_sec) * 1000ULL + static_cast<uint64_t>(ts.tv_nsec) / 1000000ULL;
+}
+
+int FtpServer::xfer_begin(const std::string& path, bool upload, uint64_t total) {
+    pthread_mutex_lock(&xfer_mu_);
+    int slot = -1;
+    for (int i = 0; i < kXferSlots; i++) if (!xfer_[i].active) { slot = i; break; }
+    if (slot >= 0) {
+        Xfer& x = xfer_[slot];
+        x = Xfer{};
+        x.active = true; x.upload = upload; x.path = path; x.total = total;
+        x.start_ms = xfer_now_ms();
+    }
+    pthread_mutex_unlock(&xfer_mu_);
+    return slot;
+}
+
+void FtpServer::xfer_update(int slot, uint64_t bytes) {
+    if (slot < 0) return;
+    pthread_mutex_lock(&xfer_mu_);
+    xfer_[slot].bytes = bytes;
+    pthread_mutex_unlock(&xfer_mu_);
+}
+
+void FtpServer::xfer_end(int slot, bool ok) {
+    if (slot < 0) return;
+    pthread_mutex_lock(&xfer_mu_);
+    Xfer& x = xfer_[slot];
+    x.active = false; x.ok = ok; x.end_ms = xfer_now_ms();
+    last_done_ = x;
+    pthread_mutex_unlock(&xfer_mu_);
+}
+
+static std::string xfer_json(const std::string& path, bool upload, uint64_t total, uint64_t bytes,
+                             uint64_t start_ms, uint64_t end_ms, bool active, bool ok) {
+    uint64_t now = active ? xfer_now_ms() : end_ms;
+    uint64_t el = now > start_ms ? now - start_ms : 1;
+    double rate = static_cast<double>(bytes) * 1000.0 / static_cast<double>(el);
+    char b[512];
+    std::string esc;
+    for (char ch : path) { if (ch == '"' || ch == '\\') esc += '\\'; esc += ch; }
+    int pct = total ? static_cast<int>(bytes * 100 / total) : -1;
+    long eta = (total && rate > 1 && total > bytes) ? static_cast<long>((total - bytes) / rate) : -1;
+    snprintf(b, sizeof(b),
+             "{\"path\":\"%s\",\"dir\":\"%s\",\"bytes\":%llu,\"total\":%llu,\"percent\":%d,"
+             "\"elapsed_ms\":%llu,\"rate_mb_s\":%.2f,\"eta_s\":%ld,\"active\":%s,\"ok\":%s}",
+             esc.c_str(), upload ? "upload" : "download",
+             static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(total), pct,
+             static_cast<unsigned long long>(el), rate / 1048576.0, eta,
+             active ? "true" : "false", ok ? "true" : "false");
+    return b;
+}
+
+std::string FtpServer::progress_json() {
+    std::string out = "{\"active\":[";
+    bool first = true;
+    pthread_mutex_lock(&xfer_mu_);
+    for (int i = 0; i < kXferSlots; i++) {
+        const Xfer& x = xfer_[i];
+        if (!x.active) continue;
+        if (!first) out += ",";
+        first = false;
+        out += xfer_json(x.path, x.upload, x.total, x.bytes, x.start_ms, x.end_ms, true, false);
+    }
+    out += "],\"last\":";
+    if (last_done_.start_ms)
+        out += xfer_json(last_done_.path, last_done_.upload, last_done_.total, last_done_.bytes,
+                         last_done_.start_ms, last_done_.end_ms, false, last_done_.ok);
+    else out += "null";
+    pthread_mutex_unlock(&xfer_mu_);
+    return out + "}";
+}
+
+
 struct FtpClientArg {
     FtpServer* srv;
     int fd;
@@ -151,6 +228,7 @@ void FtpServer::handle_client(int ctrl_fd) {
     std::string cwd = "/";
     std::string rnfr_path;
     off_t rest_offset = 0;
+    uint64_t alloc_hint = 0;
     int pasv_listen_fd = -1;
 
     auto close_pasv = [&]() {
@@ -305,6 +383,9 @@ void FtpServer::handle_client(int ctrl_fd) {
             closedir(d);
             close(dfd);
             ftp_send(ctrl_fd, "226 Transfer complete\r\n");
+        } else if (cmd == "ALLO") {
+            alloc_hint = strtoull(arg.c_str(), nullptr, 10);
+            ftp_send(ctrl_fd, "200 ALLO ok\r\n");
         } else if (cmd == "RETR") {
             std::string p = resolve_ftp_path(cwd, arg);
             int dfd = accept_data();
@@ -319,14 +400,23 @@ void FtpServer::handle_client(int ctrl_fd) {
             ftp_send(ctrl_fd, "150 Opening binary data connection\r\n");
             char buf[32768];
             ssize_t n;
+            struct stat rst{};
+            fstat(ffd, &rst);
+            uint64_t sent_total = 0;
+            bool rok = true;
+            int xs = xfer_begin(p, false, static_cast<uint64_t>(rst.st_size));
             while ((n = read(ffd, buf, sizeof(buf))) > 0) {
                 ssize_t off = 0;
                 while (off < n) {
                     ssize_t w = send(dfd, buf + off, static_cast<size_t>(n - off), 0);
-                    if (w <= 0) break;
+                    if (w <= 0) { rok = false; break; }
                     off += w;
                 }
+                if (!rok) break;
+                sent_total += static_cast<uint64_t>(n);
+                xfer_update(xs, sent_total);
             }
+            xfer_end(xs, rok);
             close(ffd);
             close(dfd);
             ftp_send(ctrl_fd, "226 Transfer complete\r\n");
@@ -350,9 +440,16 @@ void FtpServer::handle_client(int ctrl_fd) {
             ftp_send(ctrl_fd, "150 Ok to send data\r\n");
             char buf[32768];
             ssize_t n;
+            uint64_t got_total = 0;
+            bool wok = true;
+            int xs = xfer_begin(canon, true, alloc_hint);
+            alloc_hint = 0;
             while ((n = recv(dfd, buf, sizeof(buf), 0)) > 0) {
-                write(ffd, buf, static_cast<size_t>(n));
+                if (write(ffd, buf, static_cast<size_t>(n)) != n) { wok = false; break; }
+                got_total += static_cast<uint64_t>(n);
+                xfer_update(xs, got_total);
             }
+            xfer_end(xs, wok);
             close(ffd);
             close(dfd);
             ftp_send(ctrl_fd, "226 Transfer complete\r\n");

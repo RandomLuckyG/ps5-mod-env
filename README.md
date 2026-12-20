@@ -64,22 +64,32 @@ Traffic is not encrypted: use it on a network you trust. Five wrong PINs in a ro
 
 ## ✅ Verified on hardware (v1.0.0)
 
-Tested on firmware 13.60 against a running retail title (Black Myth: Wukong): process/module/memory maps, read/write/freeze, value, AOB and pointer scans (see the scanner limitation below), full eboot dump, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, XML patch loading, hooks, plugin injection, suspend/resume/restart, save backup and restore, sending payloads, console reboot and shutdown, virtual pad open/close, FTP, WebUI and the MCP bridge. Not tested: a successful PKG install.
+Tested on firmware 13.60: process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, XML patch loading, hooks, plugin injection, suspend/resume/restart, save backup and restore, sending payloads, console reboot and shutdown, the virtual controller (including hands-free screenshots), FTP, WebUI and the MCP bridge. A **PS4 PKG (base + update) was installed from the host** with `ps5_pkg_install` and then launched.
 
-## ⚠️ Known Limitations (First Release)
+### Title compatibility (CUSA = PS4, PPSA = PS5)
 
-This project is under active development. The core daemon, memory/AOB scanner, hardware watchpoints, ELF/SPRX injection, and MCP bridge are functional, while the following features are still being refined:
+`host/tests/compat_check.py` runs 20 checks against whatever game is running (`python host/tests/compat_check.py --host <ip> --api-key <pin>`). Results on real hardware:
 
-- **Value scanner coverage:** games keep much of their data in direct memory, which the value scanner does not search yet (on Wukong it covers only a few percent of writable memory), so a value may not be found.
+| Title | Type | Result |
+|---|---|---|
+| Stormboy (CUSA14233) | PS4 | 19/19 run, all pass |
+| Black Myth: Wukong (PPSA23226) | PS5 | 19/19 run, all pass |
+| Marvel's Wolverine (PPSA03671) | PS5 | 19/19 run, all pass |
+| Grand Theft Auto VI (PPSA38500, 01.002.001) | PS5 | 19/19 run, all pass |
 
-- **Screenshots (`grab-screen` / `/capture`):** Currently pulls and converts the most recent screenshot saved on the console. You must manually trigger a screenshot via the PS5 Share/Create menu first (hands-free programmatic capture is planned).
+The 20th check (full eboot dump over :9501) was verified once on each title and is skipped by default, because a 250-550 MB transfer overloaded a Wi-Fi extender and a phone hotspot (`--full-dump` repeats it). Checks: vmmap, modules, memory read, AOB, value and pointer scans, struct dissect, `dlsym`, threads, code cave, write + call, hook, patch probe, watchpoint, backtrace, open files, capture, save backup, perf. PS4 saves live in `savedata/<CUSA>` and PS5 saves in `savedata_prospero/<PPSA>`; backup and restore handle both. Also verified: the automatic XML patch load when a game starts (`auto_load_patches`, GTA VI), XML `mask` lines (Stormboy, no-op rewrite), and the virtual controller's Create press for screenshots both in a game and on the home screen. Not tested on hardware: XML `mask_jump32` lines, and installing a PS5 (PPSA) PKG (the installer call is the same one that installed the PS4 PKG, but no PS5 package was available). XML `mask` lines search the live image, so on an executable image over 32 MB they report "pattern not found" by design (see the scan limitation below).
 
-- **VFS redirects and overlay (`/vfs/*`, `/overlay`):** the settings are stored, but nothing applies them to the game yet.
-- **Open file list (`/proc/files`):** this firmware does not expose it, so the call returns `E_UNSUPPORTED`.
-- **Plugins:** injected by manual mapping; imports must come from `libkernel`, and pages a plugin `mmap`s itself are not executable (use `/exec/alloc_cave`).
+### XML patches (PS Patch System / GoldHEN / VI-Patch format)
 
-- **Virtual DualSense Input (`/pad/*`):** Virtual controller injection (`ps5_pad_send` / `/pad/combo`) is currently **non-functional / broken** and is disabled/under active rewrite for a future update.
+Files go in `/data/user/patches/xml_prospero/<TitleID>.xml` (PS4: `xml_orbis`). `GET /patch/xml_list?title_id=` lists the patches, `POST /patch/xml_enable` saves a selection, `POST /patch/load_xml {title_id, names:[...]}` applies the named patches (`["*"]` = every patch that matches the game version). Verified on GTA VI 01.002.001 with the VI-Patch file (33 patches): list, select, apply, conflict check and rollback. `Address` is a link-time virtual address (ImageBase defaults to 0x400000). The files have no enable flag and some patches are alternatives (60 FPS / 40 FPS), so choose by name.
 
+## ⚠️ Known Limitations
+
+- **Scanning large memory areas:** games keep most of their data in direct memory (VM type `DEVICE`, several GB). Reading it can hang the daemon and the console, so scans skip it by default; `include_device: true` opts in and should only be used on small titles. For the same reason a live AOB scan does not read executable images larger than 32 MB: search a dump of the image on the host, pass a window with `start` / `end`, or `include_image: true` at your own risk. Plain `/mem/read` refuses direct-memory pages unless `allow_device: true`.
+- **VFS redirects and overlay (`/vfs/*`, `/overlay`):** the settings are stored, but nothing applies them to the game yet (it needs a hook inside the game's `open()`).
+- **Plugins:** injected by manual mapping; imports must come from `libkernel`, and pages a plugin `mmap`s itself are not executable (the console does not allow it): use `/exec/alloc_cave`.
+- **Network:** do not move hundreds of MB over Wi-Fi in one go; large transfers have crashed Wi-Fi extenders. Use FTP (`ps5_ftp_transfer`, with `ps5_ftp_progress` for the rate) or a wired link.
+- **Virtual controller:** the first `open` creates the device and the console assigns it to the current user (it may show its "who is using this controller" screen; the daemon presses Cross on it by itself, only while that screen is open). Call `close` when done.
 
 Contributions, issue reports, and PRs are welcome!
 

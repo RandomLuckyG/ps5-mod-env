@@ -7,3 +7,4 @@ host/profiles/
 *.pyo
 .DS_Store
 Thumbs.db
+pkgs/

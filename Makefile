@@ -35,7 +35,7 @@ all: $(TARGET)
 $(TARGET_DIR) $(OBJ_DIR):
 	@mkdir -p $@
 
-$(OBJ_DIR)/%.o: src/%.cpp src/common.hpp src/webui.hpp | $(OBJ_DIR)
+$(OBJ_DIR)/%.o: src/%.cpp $(wildcard src/*.hpp) | $(OBJ_DIR)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(TARGET_DBG): $(OBJS) | $(TARGET_DIR)

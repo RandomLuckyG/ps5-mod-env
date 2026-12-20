@@ -8,6 +8,14 @@
 #include "net_server.hpp"
 
 #include <signal.h>
+#include <sys/types.h>
+#include <sys/param.h>
+#include <sys/sysctl.h>
+#include <sys/user.h>
+#include <sys/syscall.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <ps5/klog.h>
 #include <ps5/kernel.h>
 
@@ -16,6 +24,43 @@ static std::atomic<bool> g_shutdown{false};
 static void on_signal(int sig) {
     (void)sig;
     g_shutdown.store(true);
+}
+
+// Process name shown in Active Processes / Payload Manager. The ".elf" suffix is required for Payload
+// Manager to list it; ki_comm holds at most 19 characters. SYS_thr_set_name with thread -1 renames the
+// whole process on the PS5 (same call elfldr and other payloads use).
+static constexpr char kProcessName[] = "ps5modenv.elf";
+static_assert(sizeof(kProcessName) - 1 <= 19, "ki_comm holds at most 19 characters");
+
+static int set_process_name() {
+    return static_cast<int>(::syscall(SYS_thr_set_name, -1, kProcessName));
+}
+
+// Another running instance of this daemon (e.g. one wedged by a long operation), by process name.
+// Uses the PS5 kinfo_proc layout: ki_pid at offset 72, ki_comm at offset 447.
+static pid_t find_other_instance_pid() {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, nullptr, &sz, nullptr, 0) != 0 || sz == 0) return -1;
+    std::vector<uint8_t> buf(sz + 4096);
+    size_t actual = buf.size();
+    if (sysctl(mib, 4, buf.data(), &actual, nullptr, 0) != 0) return -1;
+    pid_t self = getpid();
+    size_t off = 0;
+    while (off + sizeof(int) <= actual) {
+        int ss = 0;
+        memcpy(&ss, buf.data() + off, sizeof(ss));
+        if (ss <= 0 || off + static_cast<size_t>(ss) > actual) break;
+        if (static_cast<size_t>(ss) >= 447 + 20) {
+            pid_t pid = 0;
+            char comm[20] = {};
+            memcpy(&pid, buf.data() + off + 72, sizeof(pid));
+            memcpy(comm, buf.data() + off + 447, sizeof(comm) - 1);
+            if (pid > 1 && pid != self && strcmp(comm, kProcessName) == 0) return pid;
+        }
+        off += static_cast<size_t>(ss);
+    }
+    return -1;
 }
 
 int main(int argc, char* argv[]) {
@@ -40,7 +85,37 @@ int main(int argc, char* argv[]) {
     klog_puts("[ps5_mod_env] Starting standalone PS5 modding daemon v" PS5_MOD_ENV_VERSION);
 
     ps5mod::LogHub::instance().start();
+    int name_rc = set_process_name();
+    ps5mod::LogHub::instance().push("daemon", "INFO", std::string("Process name set to ") + kProcessName + " (rc=" + std::to_string(name_rc) + ")");
     ps5mod::SafetyGuard::instance().init();
+
+    // Replace a previously loaded instance instead of shifting to other ports.
+    {
+        const auto& c0 = ps5mod::SafetyGuard::instance().config();
+        int s = socket(AF_INET, SOCK_STREAM, 0);
+        struct sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(c0.http_port);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        struct timeval tv{2, 0};
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        if (s >= 0 && connect(s, reinterpret_cast<struct sockaddr*>(&a), sizeof(a)) == 0) {
+            std::string rq = "POST /daemon/exit HTTP/1.1\r\nHost: 127.0.0.1\r\nX-API-Key: " + c0.api_key +
+                             "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            send(s, rq.data(), rq.size(), 0);
+            char tmp[256];
+            while (recv(s, tmp, sizeof(tmp), 0) > 0) {}
+            for (int i = 0; i < 20; i++) usleep(250000); // let the old instance release :9500/:9501/:1337
+        } else {
+            // Nothing answered on the HTTP port: an older instance may still be alive but wedged.
+            pid_t stale = find_other_instance_pid();
+            if (stale > 1) {
+                kill(stale, SIGKILL);
+                for (int i = 0; i < 8; i++) usleep(250000);
+            }
+        }
+        if (s >= 0) close(s);
+    }
     ps5mod::MemEngine::instance().start();
     ps5mod::Injector::instance().start();
     ps5mod::ConsoleIO::instance().start();

@@ -1,4 +1,5 @@
 #include "mem_engine.hpp"
+#include <set>
 #include "safety.hpp"
 #include "log_hub.hpp"
 
@@ -17,6 +18,7 @@
 #include <elf.h>
 #include <math.h>
 
+#include <pthread.h>
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
 
@@ -36,8 +38,42 @@ namespace ps5mod {
 // The daemon gets its privileged authid and capabilities once, in main(). Never swap
 // them around each call: the ucred is shared between threads, and racing restores left
 // the daemon with garbage capabilities while still attached to a game (frozen game).
+// The SDK's mdbg_copyout/copyin switch the process credentials around each call; two threads inside them
+// at once (a scan plus the watchdog, or two scans) corrupt that state, which broke PT_ATTACH and, in one
+// experiment with six parallel scans, took the console down. Every kernel memory access takes this lock.
+struct KMemLock {
+    static pthread_mutex_t* mu() {
+        static pthread_mutex_t m;
+        static bool init = false;
+        if (!init) {  // first use happens before the worker threads exist (SafetyGuard/main), but stay safe
+            pthread_mutexattr_t a;
+            pthread_mutexattr_init(&a);
+            pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+            pthread_mutex_init(&m, &a);
+            init = true;
+        }
+        return &m;
+    }
+    KMemLock() { pthread_mutex_lock(mu()); }
+    ~KMemLock() { pthread_mutex_unlock(mu()); }
+};
+static pthread_once_t g_kmem_once = PTHREAD_ONCE_INIT;
+static void kmem_init_once() { (void)KMemLock::mu(); }
+
+static thread_local int g_pt_rc = 0;
+static thread_local int g_pt_errno = 0;
 static int ps5_ptrace(int request, pid_t pid, caddr_t addr, int data) {
-    return static_cast<int>(syscall(SYS_ptrace, request, pid, addr, data));
+    errno = 0;
+    int rc = static_cast<int>(syscall(SYS_ptrace, request, pid, addr, data));
+    g_pt_rc = rc;
+    g_pt_errno = errno;
+    return rc;
+}
+// "rc=.. errno=.. (text)": this firmware sometimes returns the error code instead of -1 + errno
+static std::string ptrace_fail_text(const char* what) {
+    int e = g_pt_errno ? g_pt_errno : (g_pt_rc > 0 ? g_pt_rc : 0);
+    return std::string(what) + " failed: rc=" + std::to_string(g_pt_rc) + " errno=" + std::to_string(g_pt_errno) +
+           " (" + (e ? strerror(e) : "no error code") + ")";
 }
 
 // Detaches and guarantees the target is left running. PT_DETACH fails if the target
@@ -498,16 +534,62 @@ uint64_t MemEngine::resolve_addr(pid_t pid, uint64_t addr, bool is_rva) const {
     return get_image_base(pid) + addr;
 }
 
+// Direct-memory / device mappings (VM type 4 DEVICE, 5 PHYS, 7 SG, 8 MGTDEVICE): a kernel copy of
+// one of these pages can block forever and wedge the daemon (seen on GTA VI and Wukong). Plain reads
+// refuse them unless the caller opts in; the scanners already filter regions themselves.
+static thread_local bool g_device_reads_ok = false;
+static thread_local bool g_scan_no_fallback = false;
+static thread_local bool g_scan_include_image = false;  // opt-in: scan huge executable images live
+static thread_local uint64_t g_scan_skipped_image = 0;
+void MemEngine::set_scan_include_image(bool on) { g_scan_include_image = on; g_scan_skipped_image = 0; }
+uint64_t MemEngine::scan_skipped_image_bytes() { return g_scan_skipped_image; }
+static thread_local uint64_t g_scan_lo = 0, g_scan_hi = ~0ULL;  // optional address window for a scan
+void MemEngine::set_scan_range(uint64_t lo, uint64_t hi) { g_scan_lo = lo; g_scan_hi = hi ? hi : ~0ULL; }
+struct DeviceReadsScope {
+    bool prev;
+    bool prev_nf;
+    explicit DeviceReadsScope(bool on) : prev(g_device_reads_ok), prev_nf(g_scan_no_fallback) {
+        g_device_reads_ok = on || prev;
+        g_scan_no_fallback = true;
+    }
+    ~DeviceReadsScope() { g_device_reads_ok = prev; g_scan_no_fallback = prev_nf; }
+};
+bool MemEngine::address_in_device_vma(pid_t pid, uint64_t addr, uint64_t len) const {
+    struct Cache { pid_t pid = 0; uint64_t t = 0; std::vector<VmaEntry> v; };
+    static thread_local Cache c;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = static_cast<uint64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+    if (c.pid != pid || now - c.t > 1500) { c.v = get_vm_map(pid); c.pid = pid; c.t = now; }
+    for (const auto& v : c.v) {
+        if (addr < v.end && addr + len > v.start && (v.type == 4 || v.type == 5 || v.type == 7 || v.type == 8)) return true;
+    }
+    return false;
+}
+
 bool MemEngine::read_mem(pid_t pid, uint64_t addr, void* out, size_t len, std::string& err) const {
     if (len == 0) return true;
+    if (!g_device_reads_ok && address_in_device_vma(pid, addr, len)) {
+        err = "Refused: " + hex_u64(addr) + " is in a direct-memory (device) mapping; reading it can hang the console. "
+              "Pass allow_device=true only if you accept that risk.";
+        return false;
+    }
     if (!is_process_alive(pid)) {
         err = "Target process is not alive";
         return false;
     }
 
+    pthread_once(&g_kmem_once, kmem_init_once);
+    KMemLock kmem_lock;
     // Primary: kernel mdbg_copyout (handles XOM pages safely without triggering SIGSEGV)
     if (mdbg_copyout(pid, static_cast<intptr_t>(addr), out, len) == 0) {
         return true;
+    }
+    // Scanners read hundreds of MB and hit unreadable holes constantly. The kernel_mprotect / proc_copyout
+    // fallbacks below change the game's page protections and left ptrace unusable (PT_ATTACH EPERM) after a
+    // scan, so a scan skips the chunk instead.
+    if (g_scan_no_fallback) {
+        err = "unreadable at " + hex_u64(addr);
+        return false;
     }
 
     // XOM fallback: ensure PROT_READ | PROT_EXEC on execute-only pages, then retry mdbg_copyout
@@ -537,6 +619,8 @@ bool MemEngine::write_mem_raw(pid_t pid, uint64_t addr, const void* data, size_t
         return false;
     }
 
+    pthread_once(&g_kmem_once, kmem_init_once);
+    KMemLock kmem_lock;
     // Try mdbg_copyin first (kernel bypasses user write protection)
     if (mdbg_copyin(pid, data, static_cast<intptr_t>(addr), len) == 0) {
         return true;
@@ -665,12 +749,16 @@ std::vector<FreezeEntry> MemEngine::list_freezes() const {
     return freezes_;
 }
 
-bool MemEngine::is_scannable_vma(const VmaEntry& v, bool skip_gpu) {
+bool MemEngine::set_device_reads(bool on) { g_device_reads_ok = on; return true; }
+bool MemEngine::is_scannable_vma(const VmaEntry& v, bool skip_gpu, bool include_device) {
     if (v.end <= v.start) return false;
     if (!(v.prot & (KVME_PROT_READ | KVME_PROT_EXEC))) return false;
     if (skip_gpu) {
-        if (v.type == KVME_TYPE_DEVICE || v.type == KVME_TYPE_PHYS ||
-            v.type == KVME_TYPE_SG || v.type == KVME_TYPE_MGTDEVICE) {
+        // KVME_TYPE_DEVICE is how games map their direct memory (most of their data). Reading it worked on
+        // a small PS4 title but a full value scan of it on a 5 GB PS5 title hung the daemon and then the
+        // console, so it is opt-in (include_device) and never part of the default scan.
+        if (v.type == KVME_TYPE_PHYS || v.type == KVME_TYPE_SG || v.type == KVME_TYPE_MGTDEVICE ||
+            (v.type == KVME_TYPE_DEVICE && !include_device)) {
             return false;
         }
         if (v.name.find("gpu") != std::string::npos ||
@@ -684,8 +772,10 @@ bool MemEngine::is_scannable_vma(const VmaEntry& v, bool skip_gpu) {
 }
 
 bool MemEngine::scan_exact(pid_t pid, const std::vector<uint8_t>& pattern, const std::vector<uint8_t>& mask,
-                           size_t max_results, bool skip_gpu_vma, std::vector<ScanResult>& out, std::string& err) {
+                           size_t max_results, bool skip_gpu_vma, std::vector<ScanResult>& out, std::string& err,
+                           bool include_device) {
     out.clear();
+    DeviceReadsScope dev_scope(true);  // regions are filtered by is_scannable_vma below
     if (pattern.empty() || pattern.size() != mask.size()) {
         err = "Invalid pattern/mask";
         return false;
@@ -696,9 +786,19 @@ bool MemEngine::scan_exact(pid_t pid, const std::vector<uint8_t>& pattern, const
     std::vector<uint8_t> buf(kChunk + pattern.size());
 
     for (const auto& v : vmas) {
-        if (!is_scannable_vma(v, skip_gpu_vma)) continue;
-        for (uint64_t cur = v.start; cur < v.end && out.size() < max_results; cur += kChunk) {
-            size_t to_read = static_cast<size_t>(std::min<uint64_t>(kChunk + pattern.size() - 1, v.end - cur));
+        if (!is_scannable_vma(v, skip_gpu_vma, include_device)) continue;
+        if (v.end <= g_scan_lo || v.start >= g_scan_hi) continue;
+        // A live scan of a huge executable image (a 280 MB game eboot) wedged the daemon and left the game
+        // un-attachable on two PS5 titles. Search a dump of the image on the host instead, or pass an
+        // address window (start/end) or include_image=true to accept the risk.
+        const bool windowed = (g_scan_lo != 0 || g_scan_hi != ~0ULL);
+        if (!g_scan_include_image && !windowed && (v.prot & KVME_PROT_EXEC) && (v.end - v.start) > (32ULL << 20)) {
+            g_scan_skipped_image += v.end - v.start;
+            continue;
+        }
+        const uint64_t v_lo = std::max<uint64_t>(v.start, g_scan_lo), v_hi = std::min<uint64_t>(v.end, g_scan_hi);
+        for (uint64_t cur = v_lo; cur < v_hi && out.size() < max_results; cur += kChunk) {
+            size_t to_read = static_cast<size_t>(std::min<uint64_t>(kChunk + pattern.size() - 1, v_hi - cur));
             if (to_read < pattern.size()) break;
             std::string rerr;
             if (!read_mem(pid, cur, buf.data(), to_read, rerr)) continue;
@@ -733,28 +833,48 @@ static size_t vtype_size(const std::string& vt) {
     return 4;
 }
 
-static double decode_scalar(const uint8_t* p, const std::string& vt) {
-    if (vt == "u8")  return *p;
-    if (vt == "i8")  return *reinterpret_cast<const int8_t*>(p);
-    if (vt == "u16") { uint16_t v; memcpy(&v, p, 2); return v; }
-    if (vt == "i16") { int16_t v;  memcpy(&v, p, 2); return v; }
-    if (vt == "u32") { uint32_t v; memcpy(&v, p, 4); return static_cast<double>(v); }
-    if (vt == "i32") { int32_t v;  memcpy(&v, p, 4); return static_cast<double>(v); }
-    if (vt == "f32") { float v;    memcpy(&v, p, 4); return static_cast<double>(v); }
-    if (vt == "u64") { uint64_t v; memcpy(&v, p, 8); return static_cast<double>(v); }
-    if (vt == "i64") { int64_t v;  memcpy(&v, p, 8); return static_cast<double>(v); }
-    if (vt == "f64") { double v;   memcpy(&v, p, 8); return v; }
-    return 0.0;
+
+static int vt_id(const std::string& vt) {
+    static const char* names[] = {"u8","i8","u16","i16","u32","i32","f32","u64","i64","f64"};
+    for (int i = 0; i < 10; ++i) if (vt == names[i]) return i;
+    return -1;
+}
+
+// Switch-based decode: the initial scan calls this for every element of the process (hundreds of
+// millions on a game with GBs of data), so no string compares inside the loop.
+static inline double decode_vt(const uint8_t* p, int id) {
+    switch (id) {
+    case 0: return *p;
+    case 1: return *reinterpret_cast<const int8_t*>(p);
+    case 2: { uint16_t v; memcpy(&v, p, 2); return v; }
+    case 3: { int16_t v;  memcpy(&v, p, 2); return v; }
+    case 4: { uint32_t v; memcpy(&v, p, 4); return static_cast<double>(v); }
+    case 5: { int32_t v;  memcpy(&v, p, 4); return static_cast<double>(v); }
+    case 6: { float v;    memcpy(&v, p, 4); return static_cast<double>(v); }
+    case 7: { uint64_t v; memcpy(&v, p, 8); return static_cast<double>(v); }
+    case 8: { int64_t v;  memcpy(&v, p, 8); return static_cast<double>(v); }
+    case 9: { double v;   memcpy(&v, p, 8); return v; }
+    default: return 0.0;
+    }
 }
 
 bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string& vtype,
                            const std::string& val_a, const std::string& val_b,
-                           size_t max_results, std::vector<ScanResult>& out, std::string& err) {
+                           size_t max_results, std::vector<ScanResult>& out, std::string& err,
+                           bool include_device) {
     out.clear();
+    DeviceReadsScope dev_scope(true);  // regions are filtered by is_scannable_vma below
     size_t sz = vtype_size(vtype);
+    const int vid = vt_id(vtype);
     double target_a = strtod(val_a.c_str(), nullptr);
     double target_b = strtod(val_b.c_str(), nullptr);
     uint64_t base = get_image_base(pid);
+
+    // The caller's max_results only limits what is returned; the session keeps up to this many candidates
+    // so a value that occurs in many places is still narrowed correctly by the following scans.
+    constexpr size_t kCacheCap = 500000;
+    const size_t want_back = std::min<size_t>(std::max<size_t>(max_results, 64), 4096);
+    max_results = kCacheCap;
 
     MutexGuard g(&scan_mu_);
     bool is_refinement = (mode == "changed" || mode == "unchanged" || mode == "increased" ||
@@ -768,8 +888,8 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
         for (const auto& prev : scan_cache_) {
             std::string rerr;
             if (!read_mem(pid, prev.addr, cur_bytes.data(), sz, rerr)) continue;
-            double old_v = decode_scalar(prev.value.data(), vtype);
-            double new_v = decode_scalar(cur_bytes.data(), vtype);
+            double old_v = decode_vt(prev.value.data(), vid);
+            double new_v = decode_vt(cur_bytes.data(), vid);
             bool keep = false;
             if (mode == "changed" || mode == "diff") keep = (cur_bytes != prev.value);
             else if (mode == "unchanged") keep = (cur_bytes == prev.value);
@@ -785,7 +905,7 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
             }
         }
         scan_cache_ = std::move(next_cache);
-        out = scan_cache_;
+        out.assign(scan_cache_.begin(), scan_cache_.begin() + static_cast<ptrdiff_t>(std::min(scan_cache_.size(), want_back)));
         return true;
     }
 
@@ -798,14 +918,14 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
     std::vector<uint8_t> buf(kChunk);
 
     for (const auto& v : vmas) {
-        if (!is_scannable_vma(v, true)) continue;
+        if (!is_scannable_vma(v, true, include_device)) continue;
         if (!(v.prot & KVME_PROT_WRITE)) continue; // value scans target RW data/heap
         for (uint64_t cur = v.start; cur < v.end && scan_cache_.size() < max_results; cur += kChunk) {
             size_t to_read = static_cast<size_t>(std::min<uint64_t>(kChunk, v.end - cur));
             std::string rerr;
             if (!read_mem(pid, cur, buf.data(), to_read, rerr)) continue;
             for (size_t i = 0; i + sz <= to_read && scan_cache_.size() < max_results; i += sz) {
-                double val = decode_scalar(buf.data() + i, vtype);
+                double val = decode_vt(buf.data() + i, vid);
                 bool keep = false;
                 if (mode == "unknown") keep = true;
                 else if (mode == "range") keep = (val >= target_a && val <= target_b);
@@ -821,7 +941,7 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
             }
         }
     }
-    out = scan_cache_;
+    out.assign(scan_cache_.begin(), scan_cache_.begin() + static_cast<ptrdiff_t>(std::min(scan_cache_.size(), want_back)));
     return true;
 }
 
@@ -879,7 +999,7 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
     MutexGuard g(&wp_mu_);
     if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
         err_code = "E_PTRACE_ATTACH";
-        err_hint = std::string("PT_ATTACH failed: ") + strerror(errno);
+        err_hint = ptrace_fail_text("PT_ATTACH");
         return false;
     }
 
@@ -1080,7 +1200,7 @@ bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
     MutexGuard g(&wp_mu_);
     if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
         err_code = "E_PTRACE_ATTACH";
-        err_hint = std::string("PT_ATTACH failed: ") + strerror(errno);
+        err_hint = ptrace_fail_text("PT_ATTACH");
         return false;
     }
     int status = 0;
@@ -1717,10 +1837,27 @@ bool MemEngine::debug_sw_breakpoint(pid_t pid, uint64_t addr, bool is_rva, uint3
 std::string MemEngine::list_open_files_json(pid_t pid) const {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_FILEDESC, pid};
     size_t sz = 0;
-    if (sysctl(mib, 4, nullptr, &sz, nullptr, 0) != 0 || sz == 0) return "";  // unsupported
-    std::vector<uint8_t> buf(sz + 4096);
-    size_t actual = buf.size();
-    if (sysctl(mib, 4, buf.data(), &actual, nullptr, 0) != 0) return "";
+    std::vector<uint8_t> buf;
+    size_t actual = 0;
+    bool have_fd_table = sysctl(mib, 4, nullptr, &sz, nullptr, 0) == 0 && sz > 0;
+    if (have_fd_table) {
+        buf.resize(sz + 4096);
+        actual = buf.size();
+        have_fd_table = sysctl(mib, 4, buf.data(), &actual, nullptr, 0) == 0;
+    }
+    if (!have_fd_table) {
+        // This firmware hides the fd table: report every file the process has mapped (archives, modules,
+        // memory-mapped assets) from the VM map instead. "fd" is -1 because the descriptor number is unknown.
+        std::set<std::string> seen;
+        std::string out = "[";
+        for (const auto& v : get_vm_map(pid)) {
+            if (v.name.empty() || v.name[0] != '/' || !seen.insert(v.name).second) continue;
+            if (seen.size() > 256) break;
+            if (out.size() > 1) out += ",";
+            out += "{\"fd\":-1,\"type\":" + std::to_string(v.type) + ",\"source\":\"vmmap\",\"path\":" + json_str(v.name) + "}";
+        }
+        return out + "]";
+    }
 
     std::string arr = "[";
     bool first = true;

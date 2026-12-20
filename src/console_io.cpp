@@ -1,4 +1,6 @@
 #include "console_io.hpp"
+#include "net_server.hpp"
+#include "injector.hpp"
 #include "mem_engine.hpp"
 #include "log_hub.hpp"
 #include "safety.hpp"
@@ -203,6 +205,21 @@ void ConsoleIO::watchdog_loop() {
         ProcInfo game;
         bool has_game = MemEngine::instance().get_active_game(game);
         if (has_game) {
+            // Auto-apply XML patches a few seconds after a new game process appears (if enabled in config.json)
+            static pid_t auto_pid = -1;
+            static uint64_t auto_seen_ms = 0;
+            if (game.pid != auto_pid) {
+                auto_pid = game.pid;
+                auto_seen_ms = monotonic_ms();
+            } else if (auto_seen_ms != 0 && monotonic_ms() - auto_seen_ms > 8000) {
+                auto_seen_ms = 0;
+                if (SafetyGuard::instance().config().auto_load_patches) {
+                    size_t n = 0;
+                    std::string ec, eh, rep;
+                    if (Injector::instance().load_xml_prospero(game.pid, game.title_id, nullptr, n, rep, ec, eh))
+                        LogHub::instance().push("daemon", "INFO", "auto_load_patches: " + std::to_string(n) + " patch lines applied for " + game.title_id);
+                }
+            }
             MutexGuard g(&mu_);
             watched_pid_ = game.pid;
             watched_proc_ = game.comm;
@@ -400,7 +417,7 @@ std::string ConsoleIO::list_installed_apps_json() const {
     return arr;
 }
 
-bool ConsoleIO::install_pkg(const std::string& pkg_path, std::string& err) {
+bool ConsoleIO::install_pkg(const std::string& pkg_path, std::string& err, const std::string& ex_uri, const std::string& content_id) {
     std::string canon, reason;
     if (!SafetyGuard::instance().is_read_path_allowed(pkg_path, canon, reason)) {
         err = reason;
@@ -411,9 +428,23 @@ bool ConsoleIO::install_pkg(const std::string& pkg_path, std::string& err) {
         err = "PKG file not found: " + canon;
         return false;
     }
+    // ABI as used by working installers (etaHEN / DirectPackageInstaller): sceAppInstUtilInstallByPackage
+    // needs libSceIpmi loaded first, zero-padded structs, and a path without special characters.
+    struct InstPkgInfo { char content_id[0x30]; int content_type; int content_platform; unsigned char reserved[256]; };
+    struct InstMeta { const char* uri; const char* ex_uri; const char* playgo_scenario_id; const char* content_id;
+                      const char* content_name; const char* icon_url; unsigned char reserved[512]; };
+    struct InstPlayGo { char languages[30][8]; char scenario_ids[64][3]; char content_ids[64][0x30]; unsigned char unknown[16384]; };
+
+    static bool s_libs = false;
+    if (!s_libs) {
+        s_libs = true;
+        dlopen("libSceUserService.sprx", RTLD_LAZY | RTLD_GLOBAL);
+        dlopen("libSceIpmi.sprx", RTLD_LAZY | RTLD_GLOBAL);
+    }
     auto p_init = resolve_mod_fn<int (*)()>(g_app_inst_h, kAppInstSprx, "sceAppInstUtilInitialize");
-    auto p_pkg  = resolve_mod_fn<int (*)(const char*, void*)>(g_app_inst_h, kAppInstSprx, "sceAppInstUtilAppInstallPkg");
-    if (!p_pkg) { err = "libSceAppInstUtil.sprx / sceAppInstUtilAppInstallPkg unavailable"; return false; }
+    auto p_term = resolve_mod_fn<int (*)()>(g_app_inst_h, kAppInstSprx, "sceAppInstUtilTerminate");
+    auto p_pkg  = resolve_mod_fn<int (*)(InstMeta*, InstPkgInfo*, InstPlayGo*)>(g_app_inst_h, kAppInstSprx, "sceAppInstUtilInstallByPackage");
+    if (!p_pkg) { err = "libSceAppInstUtil.sprx / sceAppInstUtilInstallByPackage unavailable"; return false; }
     if (p_init) {
         int init_rc = p_init();
         if (init_rc != 0 && init_rc != static_cast<int>(0x80940001)) {
@@ -421,12 +452,51 @@ bool ConsoleIO::install_pkg(const std::string& pkg_path, std::string& err) {
             return false;
         }
     }
-    int rc = p_pkg(canon.c_str(), nullptr);
+
+    // BGFT rejects paths with spaces, brackets, etc. (0x80b2150f): use a temporary clean name via rename.
+    std::string eff = canon, renamed_from;
+    bool bad = false;
+    for (unsigned char ch : canon) if (!(isalnum(ch) || ch == '/' || ch == '.' || ch == '_' || ch == '-')) { bad = true; break; }
+    if (bad && ex_uri == "direct") {
+        size_t sl = canon.rfind('/');
+        std::string clean;
+        for (unsigned char ch : canon.substr(sl + 1)) {
+            if (isalnum(ch) || ch == '.' || ch == '_' || ch == '-') clean.push_back(static_cast<char>(ch));
+            else if (clean.empty() || clean.back() != '_') clean.push_back('_');
+        }
+        std::string cp = canon.substr(0, sl + 1) + clean;
+        if (cp != canon && rename(canon.c_str(), cp.c_str()) == 0) { renamed_from = canon; eff = cp; }
+    }
+
+    auto meta = std::make_unique<InstMeta>();
+    auto info = std::make_unique<InstPkgInfo>();
+    auto pgo  = std::make_unique<InstPlayGo>();
+    memset(meta.get(), 0, sizeof(InstMeta));
+    memset(info.get(), 0, sizeof(InstPkgInfo));
+    memset(pgo.get(), 0, sizeof(InstPlayGo));
+    std::string http_uri;
+    if (ex_uri != "direct") {
+        http_uri = NetServer::instance().register_local_pkg(eff);
+        meta->uri = http_uri.c_str();
+    } else {
+        meta->uri = eff.c_str();
+    }
+    meta->ex_uri = ex_uri == "same" ? meta->uri : (ex_uri == "direct" ? "" : ex_uri.c_str());
+    meta->playgo_scenario_id = "";
+    meta->content_id = content_id.c_str();
+    meta->content_name = "ps5_mod_env";
+    meta->icon_url = "";
+    int rc = p_pkg(meta.get(), info.get(), pgo.get());
+    if (p_term) p_term();
+    if (rc != 0 && !renamed_from.empty()) rename(eff.c_str(), renamed_from.c_str());
     if (rc != 0) {
-        err = "sceAppInstUtilAppInstallPkg failed rc=" + hex_u64(static_cast<uint32_t>(rc));
+        const char* hint = "";
+        if (static_cast<uint32_t>(rc) == 0x80b2150fu) hint = " (invalid PKG, DLC/update without its base game, or unsupported package)";
+        else if (static_cast<uint32_t>(rc) == 0x80990025u) hint = " (already installed or incompatible version)";
+        err = "sceAppInstUtilInstallByPackage failed rc=" + hex_u64(static_cast<uint32_t>(rc)) + hint;
         return false;
     }
-    LogHub::instance().push("daemon", "INFO", "Installed PKG: " + canon);
+    LogHub::instance().push("daemon", "INFO", "PKG install queued: " + eff + " content_id=" + std::string(info->content_id));
     notify_toast("ps5_mod_env: PKG install started");
     return true;
 }
@@ -614,16 +684,40 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
         while (read_klog_chunk(kfd, drain, sizeof(drain), 150) > 0) {}
     }
 
+    // Sequence verified on hardware (FW 13.60): AddDevice with sentinel-filled params (its return code is an
+    // error value even though the device is created), the device id comes from the klog DEVICE_ADDED event and
+    // its low 32 bits are the insert handle. The console then opens its "who is using this controller" screen;
+    // a Cross press inserted through the new device picks the highlighted user (DEVICE_OWNER_CHANGED). No MBus bind.
     Ps5AddDeviceParam param{};
     param.size = static_cast<int32_t>(sizeof(param));
-    param.user_id = 1; // unassigned -> bind to foreground user via MBus
+    param.user_id = 1;
+    for (auto& u : param.unknown) u = static_cast<int32_t>(0xDEADBEEF);
     int32_t added = scePadVirtualDeviceAddDevice(&param, 3);
     g_vpad_last_rc = added;
 
+    auto find_klog = [&](const char* needle, uint64_t dev, uint64_t* user_out) -> bool {
+        auto es = LogHub::instance().query(klog_before, "klog", needle, 64);
+        for (const auto& e : es) {
+            if (dev) {
+                char want[32];
+                snprintf(want, sizeof(want), "0x%llx", static_cast<unsigned long long>(dev));
+                if (e.message.find(want) == std::string::npos) continue;
+            }
+            if (user_out) {
+                const char* u = strstr(e.message.c_str(), "serId");  // "userId=0x.." or "[UserId:0x.."
+                if (u) {
+                    const char* hx = strstr(u, "0x");
+                    if (hx) *user_out = strtoull(hx, nullptr, 16);
+                }
+            }
+            return true;
+        }
+        return false;
+    };
+
     uint64_t dev_id = 0;
-    uint64_t deadline = monotonic_ms() + 2500;
+    uint64_t deadline = monotonic_ms() + 4000;
     while (dev_id == 0 && monotonic_ms() < deadline) {
-        // Check LogHub ring buffer first
         auto kentries = LogHub::instance().query(klog_before, "klog", "DEVICE_ADDED", 16);
         for (const auto& e : kentries) {
             dev_id = parse_klog_device_added(e.message.c_str());
@@ -631,58 +725,55 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
         }
         if (dev_id != 0) break;
         if (kfd >= 0) {
-            char line[1024];
-            size_t used = 0;
             char chunk[512];
-            ssize_t n = read_klog_chunk(kfd, chunk, sizeof(chunk), 100);
-            for (ssize_t i = 0; i < n && dev_id == 0; ++i) {
-                if (chunk[i] != '\n' && used + 1 < sizeof(line)) { line[used++] = chunk[i]; continue; }
-                line[used] = '\0'; used = 0;
-                dev_id = parse_klog_device_added(line);
-            }
+            read_klog_chunk(kfd, chunk, sizeof(chunk), 100);
         } else {
             usleep(50000);
         }
     }
     if (kfd >= 0) close(kfd);
 
-    if (dev_id != 0 && uid > 1 && g_mbus_bind) {
-        g_mbus_bind(dev_id, uid);
+    if (dev_id == 0) {
+        g_vpad_mode = "ipc_fallback";
+        detail_out = "AddDevice rc=" + hex_u64(static_cast<uint32_t>(added)) + ": no DEVICE_ADDED event in the klog";
+        LogHub::instance().push("daemon", "WARN", "Virtual DualSense: " + detail_out);
+        return false;
     }
-
-    // Probe candidate insert handles (added, param.unknown, device_id low/high, and small fallback indices)
-    int32_t cands[42];
-    int ncand = 0;
-    if (added > 0) cands[ncand++] = added;
-    for (int i = 0; i < 6; ++i) if (param.unknown[i] > 0) cands[ncand++] = param.unknown[i];
-    if (dev_id != 0) {
-        cands[ncand++] = static_cast<int32_t>(dev_id & 0xFFFFFFFFULL);
-        if (dev_id >> 32) cands[ncand++] = static_cast<int32_t>(dev_id >> 32);
-    } else {
-        for (int32_t k = 1; k <= 32 && ncand < 42; ++k) cands[ncand++] = k;
-    }
+    const int32_t handle = static_cast<int32_t>(dev_id & 0xFFFFFFFFULL);
 
     Ps5PadData neutral;
     pad_set_neutral(&neutral);
-    int32_t handle = -1;
-    for (int i = 0; i < ncand; ++i) {
-        int32_t r = pad_insert_stamped(cands[i], &neutral);
-        if (r == 0) { handle = cands[i]; break; }
+    Ps5PadData cross = neutral;
+    cross.buttons = 0x4000;  // Cross
+    uint64_t owner_user = 0;
+    bool owned = false, picker_seen = false;
+    int presses = 0;
+    uint64_t t_end = monotonic_ms() + 20000;
+    uint64_t next_press = 0;
+    while (monotonic_ms() < t_end && !owned) {
+        pad_insert_stamped(handle, &neutral);
+        if (find_klog("DEVICE_OWNER_CHANGED", dev_id, &owner_user)) { owned = true; break; }
+        if (!picker_seen && find_klog("UserSelectionScreen", 0, nullptr)) {
+            picker_seen = true;
+            next_press = monotonic_ms() + 800;  // let the screen finish drawing
+        }
+        // Cross only while the picker is open: never press buttons into a game or the home screen
+        if (picker_seen && presses < 12 && monotonic_ms() >= next_press) {
+            uint64_t until = monotonic_ms() + 150;
+            while (monotonic_ms() < until) { pad_insert_stamped(handle, &cross); usleep(8000); }
+            pad_insert_stamped(handle, &neutral);
+            ++presses;
+            next_press = monotonic_ms() + 1500;
+        }
+        usleep(50000);
     }
 
-    if (handle < 0) {
+    if (!owned) {
+        scePadVirtualDeviceDeleteDevice(handle);  // never leave an unassigned controller on the user picker
         g_vpad_mode = "ipc_fallback";
-        char dbg[256];
-        snprintf(dbg, sizeof(dbg),
-                 "add=0x%08x uid=0x%08x klog_active=%d klog_n=%zu dev=0x%llx u=[%x,%x,%x,%x]",
-                 static_cast<uint32_t>(added), static_cast<uint32_t>(uid),
-                 LogHub::instance().klog_active() ? 1 : 0,
-                 LogHub::instance().query(0, "klog", "", 50).size(),
-                 static_cast<unsigned long long>(dev_id),
-                 static_cast<uint32_t>(param.unknown[0]),
-                 static_cast<uint32_t>(param.unknown[1]),
-                 static_cast<uint32_t>(param.unknown[2]),
-                 static_cast<uint32_t>(param.unknown[3]));
+        char dbg[200];
+        snprintf(dbg, sizeof(dbg), "device 0x%llx added but never assigned to a user (picker_seen=%d, cross_presses=%d); device deleted",
+                 static_cast<unsigned long long>(dev_id), picker_seen ? 1 : 0, presses);
         detail_out = dbg;
         LogHub::instance().push("daemon", "WARN", "Virtual DualSense: " + detail_out);
         return false;
@@ -692,7 +783,7 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
     pad_set_neutral(&g_vpad_state);
     g_vpad_handle = handle;
     g_vpad_device_id = dev_id;
-    g_vpad_user_id = uid;
+    g_vpad_user_id = static_cast<int32_t>(owner_user);
     g_vpad_open = true;
     g_vpad_mode = "os_virtual_pad";
     if (!g_vpad_thread_started) {
@@ -703,9 +794,92 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
     pthread_mutex_unlock(&g_vpad_mu);
 
     detail_out = "os_virtual_pad handle=" + hex_u64(static_cast<uint32_t>(handle)) +
-                 " dev=" + hex_u64(dev_id) + " user=" + hex_u64(static_cast<uint32_t>(uid));
+                 " dev=" + hex_u64(dev_id) + " user=" + hex_u64(static_cast<uint32_t>(owner_user)) +
+                 " cross_presses=" + std::to_string(presses);
     LogHub::instance().push("daemon", "INFO", "Virtual DualSense ACTIVE: " + detail_out);
     return true;
+}
+
+// Diagnostic: create the virtual device exactly like Ghostcontrol does (sentinel-filled params, no MBus bind)
+// and return every pad/mbus related klog line seen while the console assigns it to a user.
+std::string ConsoleIO::pad_diag_json(int seconds, bool add_device, int32_t insert_handle, uint32_t buttons, int hold_ms) {
+    if (!g_vpad_libs_loaded) {
+        sceUserServiceInitialize(nullptr);
+        int32_t init_rc = scePadInit();
+        scePadSetProcessPrivilege(1);
+        if (init_rc != 0) return "{\"error\":\"scePadInit rc=" + hex_u64(static_cast<uint32_t>(init_rc)) + "\"}";
+        g_vpad_libs_loaded = true;
+    }
+    if (seconds < 1) seconds = 1;
+    if (seconds > 60) seconds = 60;
+    uint64_t before = LogHub::instance().latest_id();
+    int32_t added = 0;
+    Ps5AddDeviceParam param{};
+    if (add_device) {
+        param.size = static_cast<int32_t>(sizeof(param));
+        param.user_id = 1;
+        for (auto& u : param.unknown) u = static_cast<int32_t>(0xDEADBEEF);
+        added = scePadVirtualDeviceAddDevice(&param, 3);
+    }
+    std::string ins = "[";
+    uint64_t found_dev = 0;
+    if (add_device && insert_handle == 0 && buttons) {
+        // auto-select: learn the new device id from the klog, then insert pad data into it
+        uint64_t until = monotonic_ms() + 4000;
+        while (!found_dev && monotonic_ms() < until) {
+            for (const auto& e : LogHub::instance().query(before, "klog", "DEVICE_ADDED", 16)) {
+                found_dev = parse_klog_device_added(e.message.c_str());
+                if (found_dev) break;
+            }
+            if (!found_dev) usleep(100000);
+        }
+        if (found_dev) {
+            insert_handle = static_cast<int32_t>(found_dev & 0xFFFFFFFFULL);
+            Ps5PadData neutral0;
+            pad_set_neutral(&neutral0);
+            for (int i = 0; i < 40; ++i) { pad_insert_stamped(insert_handle, &neutral0); usleep(50000); }  // ~2 s: let the popup open
+        }
+        ins += "{\"found_device\":" + json_str(hex_u64(found_dev)) + "},";
+    }
+    if (insert_handle > 0) {
+        Ps5PadData neutral;
+        pad_set_neutral(&neutral);
+        int32_t r = pad_insert_stamped(insert_handle, &neutral);
+        ins += "{\"handle\":" + std::to_string(insert_handle) + ",\"rc\":" + json_str(hex_u64(static_cast<uint32_t>(r))) + "}";
+        if (buttons) {
+            // Hold the buttons for hold_ms at the pad report rate, then release.
+            Ps5PadData pressed = neutral;
+            pressed.buttons = buttons;
+            int32_t pr = 0;
+            uint64_t until = monotonic_ms() + static_cast<uint64_t>(std::min(std::max(hold_ms, 20), 3000));
+            while (monotonic_ms() < until) { pr = pad_insert_stamped(insert_handle, &pressed); usleep(8000); }
+            pad_insert_stamped(insert_handle, &neutral);
+            ins += ",{\"pressed\":" + std::to_string(buttons) + ",\"rc\":" + json_str(hex_u64(static_cast<uint32_t>(pr))) + "}";
+        }
+    }
+    ins += "]";
+    std::string lines = "[";
+    size_t shown = 0;
+    uint64_t cursor = before;
+    uint64_t end = monotonic_ms() + static_cast<uint64_t>(seconds) * 1000;
+    while (monotonic_ms() < end && shown < 80) {
+        auto es = LogHub::instance().query(cursor, "klog", "(?i)(SCE_MBUS_EVENT_DEVICE|processMbusEvent|OWNER|onDeviceBasicEvent|UserSelection|SetControllerFocus|ChangeUser|userId=0x[1-9a-f])", 40);
+        for (const auto& e : es) {
+            if (shown >= 80) break;
+            if (shown) lines += ",";
+            lines += json_str(e.message.substr(0, 300));
+            ++shown;
+            if (e.id > cursor) cursor = e.id;
+        }
+        usleep(200000);
+    }
+    lines += "]";
+    char hb[96];
+    snprintf(hb, sizeof(hb), "[%x,%x,%x,%x,%x,%x]", static_cast<uint32_t>(param.unknown[0]), static_cast<uint32_t>(param.unknown[1]),
+             static_cast<uint32_t>(param.unknown[2]), static_cast<uint32_t>(param.unknown[3]),
+             static_cast<uint32_t>(param.unknown[4]), static_cast<uint32_t>(param.unknown[5]));
+    return "{\"add_rc\":" + json_str(hex_u64(static_cast<uint32_t>(added))) + ",\"param_unknown\":" + json_str(hb) +
+           ",\"insert\":" + ins + ",\"klog\":" + lines + "}";
 }
 
 void ConsoleIO::close_virtual_pad() {

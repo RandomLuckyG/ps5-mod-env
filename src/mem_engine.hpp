@@ -97,6 +97,11 @@ public:
     std::string read_app_version(const std::string& title_id) const;
 
     std::vector<VmaEntry> get_vm_map(pid_t pid) const;
+    bool address_in_device_vma(pid_t pid, uint64_t addr, uint64_t len) const;
+    static void set_scan_include_image(bool on);
+    static uint64_t scan_skipped_image_bytes();
+    static void set_scan_range(uint64_t lo, uint64_t hi);  // 0,0 = whole process
+    static bool set_device_reads(bool on);  // per-thread opt-in for /mem/read allow_device
     std::string list_modules_json(pid_t pid) const;
     bool resolve_module_symbol(pid_t pid, const std::string& mod_name, const std::string& sym,
                                bool is_nid, uint64_t& addr_out, std::string& err) const;
@@ -126,10 +131,12 @@ public:
 
     // Milestone 2: Turbo Scanner, DR0-DR7 Watchpoints, Private Trampoline Cave, Remote ABI Caller
     bool scan_exact(pid_t pid, const std::vector<uint8_t>& pattern, const std::vector<uint8_t>& mask,
-                    size_t max_results, bool skip_gpu_vma, std::vector<ScanResult>& out, std::string& err);
+                    size_t max_results, bool skip_gpu_vma, std::vector<ScanResult>& out, std::string& err,
+                    bool include_device = false);
     bool scan_value(pid_t pid, const std::string& mode, const std::string& vtype,
                     const std::string& val_a, const std::string& val_b,
-                    size_t max_results, std::vector<ScanResult>& out, std::string& err);
+                    size_t max_results, std::vector<ScanResult>& out, std::string& err,
+                    bool include_device = false);
     void scan_reset();
     size_t scan_cached_count() const;
 
@@ -172,7 +179,7 @@ private:
     MemEngine() = default;
     static void* freeze_thread_fn(void* arg);
     void freeze_loop();
-    static bool is_scannable_vma(const VmaEntry& v, bool skip_gpu);
+    static bool is_scannable_vma(const VmaEntry& v, bool skip_gpu, bool include_device = false);
 
     mutable pthread_mutex_t freeze_mu_ = PTHREAD_MUTEX_INITIALIZER;
     std::vector<FreezeEntry> freezes_;

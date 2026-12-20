@@ -28,6 +28,7 @@ public:
 
     uint16_t active_http_port() const { return http_port_; }
     uint16_t active_bin_port() const { return bin_port_; }
+    std::string register_local_pkg(const std::string& path);
 
 private:
     NetServer() = default;

@@ -8,6 +8,9 @@
 #include "selftest.hpp"
 #include "ftp_server.hpp"
 #include "webui.hpp"
+#include <signal.h>
+#include <ps5/kernel.h>
+#include <map>
 
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -239,6 +242,81 @@ static bool send_all(int fd, const void* data, size_t len) {
     return true;
 }
 
+// ---- Local PKG hosting: the console installer fetches packages over HTTP (Range) from 127.0.0.1 ----
+static pthread_mutex_t g_lpkg_mu = PTHREAD_MUTEX_INITIALIZER;
+static std::map<std::string, std::string> g_lpkg_map;
+static uint64_t g_lpkg_seq = 0;
+
+std::string NetServer::register_local_pkg(const std::string& path) {
+    pthread_mutex_lock(&g_lpkg_mu);
+    if (g_lpkg_map.size() >= 32) g_lpkg_map.erase(g_lpkg_map.begin());
+    std::string tok = std::to_string(static_cast<unsigned long long>(time(nullptr))) + "_" + std::to_string(++g_lpkg_seq);
+    g_lpkg_map[tok] = path;
+    pthread_mutex_unlock(&g_lpkg_mu);
+    return "http://127.0.0.1:" + std::to_string(http_port_) + "/localpkg/" + tok + "/package.pkg";
+}
+
+static void serve_local_pkg(int fd, const HttpRequest& req) {
+    // Loopback only; the token is unguessable and was minted by an authenticated /pkg/install call.
+    struct sockaddr_in peer{};
+    socklen_t pl = sizeof(peer);
+    bool loop = getpeername(fd, reinterpret_cast<struct sockaddr*>(&peer), &pl) == 0 &&
+                peer.sin_addr.s_addr == htonl(INADDR_LOOPBACK);
+    std::string rest = req.path.substr(10), tok = rest.substr(0, rest.find('/')), path;
+    pthread_mutex_lock(&g_lpkg_mu);
+    auto it = g_lpkg_map.find(tok);
+    if (it != g_lpkg_map.end()) path = it->second;
+    pthread_mutex_unlock(&g_lpkg_mu);
+    auto fail = [&](const char* st) {
+        std::string r = std::string("HTTP/1.1 ") + st + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send(fd, r.data(), r.size(), 0);
+    };
+    int ffd = (loop && !path.empty()) ? open(path.c_str(), O_RDONLY) : -1;
+    if (ffd < 0) { fail("404 Not Found"); return; }
+    struct stat st{};
+    fstat(ffd, &st);
+    int64_t fsz = st.st_size, start = 0, end = fsz - 1;
+    bool ranged = false;
+    auto rh = req.headers.find("range");
+    if (rh != req.headers.end()) {
+        size_t eq = rh->second.find("bytes=");
+        size_t dash = rh->second.find('-', eq == std::string::npos ? 0 : eq);
+        if (eq != std::string::npos && dash != std::string::npos) {
+            ranged = true;
+            start = strtoll(rh->second.c_str() + eq + 6, nullptr, 10);
+            std::string es = rh->second.substr(dash + 1);
+            if (!es.empty()) end = strtoll(es.c_str(), nullptr, 10);
+        }
+    }
+    if (end >= fsz) end = fsz - 1;
+    if (start < 0 || start > end) { close(ffd); fail("416 Range Not Satisfiable"); return; }
+    int64_t len = end - start + 1;
+    struct timeval tv{60, 0};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    std::string h = ranged ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n";
+    h += "Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n";
+    if (ranged) h += "Content-Range: bytes " + std::to_string(start) + "-" + std::to_string(end) + "/" + std::to_string(fsz) + "\r\n";
+    h += "Content-Length: " + std::to_string(len) + "\r\nConnection: close\r\n\r\n";
+    send(fd, h.data(), h.size(), 0);
+    if (req.method == "GET") {
+        lseek(ffd, static_cast<off_t>(start), SEEK_SET);
+        std::vector<char> buf(256 * 1024);
+        int64_t rem = len;
+        while (rem > 0) {
+            ssize_t n = read(ffd, buf.data(), static_cast<size_t>(std::min<int64_t>(rem, static_cast<int64_t>(buf.size()))));
+            if (n <= 0) break;
+            ssize_t off = 0;
+            while (off < n) {
+                ssize_t w = send(fd, buf.data() + off, static_cast<size_t>(n - off), 0);
+                if (w <= 0) { rem = 0; break; }
+                off += w;
+            }
+            rem -= n;
+        }
+    }
+    close(ffd);
+}
+
 void NetServer::handle_http_client(int fd) {
     struct timeval tv{10, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -320,6 +398,11 @@ void NetServer::handle_http_client(int fd) {
     if (content_length > 0 && raw.size() >= hdr_end + 4) {
         size_t avail = std::min(content_length, raw.size() - (hdr_end + 4));
         req.body = raw.substr(hdr_end + 4, avail);
+    }
+
+    if ((req.method == "GET" || req.method == "HEAD") && req.path.compare(0, 10, "/localpkg/") == 0) {
+        serve_local_pkg(fd, req);
+        return;
     }
 
     // Never act on a truncated or oversized body (a partial PUT must not reach disk)
@@ -883,7 +966,10 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         size_t len = static_cast<size_t>(std::min<uint64_t>(jbody.u64("len", 16), 4 * 1024 * 1024));
         std::vector<uint8_t> buf(len);
         std::string err;
-        if (!MemEngine::instance().read_mem(pid, addr, buf.data(), len, err)) {
+        MemEngine::set_device_reads(jbody.boolean("allow_device", false));
+        bool rd_ok = MemEngine::instance().read_mem(pid, addr, buf.data(), len, err);
+        MemEngine::set_device_reads(false);
+        if (!rd_ok) {
             resp.body = err_resp("E_MEM_READ", err);
             return resp;
         }
@@ -1101,7 +1187,11 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         std::vector<ScanResult> res;
         std::string err;
         size_t max_r = static_cast<size_t>(jbody.i64("max_results", 64));
-        if (!MemEngine::instance().scan_exact(pid, pat, mask, max_r, true, res, err)) {
+        MemEngine::set_scan_range(jbody.u64("start", 0), jbody.u64("end", 0));
+        MemEngine::set_scan_include_image(jbody.boolean("include_image", false));
+        bool scan_done = MemEngine::instance().scan_exact(pid, pat, mask, max_r, true, res, err, jbody.boolean("include_device", false));
+        MemEngine::set_scan_range(0, 0);
+        if (!scan_done) {
             resp.body = err_resp("E_SCAN_FAILED", err);
             return resp;
         }
@@ -1111,7 +1201,11 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
             arr += "{\"addr\":" + json_str(hex_u64(res[k].addr)) + ",\"rva\":" + json_str(hex_u64(res[k].rva)) + "}";
         }
         arr += "]";
-        resp.body = ok_resp("{\"count\":" + std::to_string(res.size()) + ",\"matches\":" + arr + "}");
+        uint64_t skipped = MemEngine::scan_skipped_image_bytes();
+        resp.body = ok_resp("{\"count\":" + std::to_string(res.size()) + ",\"matches\":" + arr +
+                            (skipped ? ",\"skipped_image_mb\":" + std::to_string(skipped >> 20) +
+                                       ",\"note\":\"large executable image not scanned live; pass start/end to scan a window, or include_image=true to accept the risk\""
+                                     : std::string()) + "}");
         return resp;
     }
 
@@ -1122,7 +1216,7 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         size_t max_r = static_cast<size_t>(jbody.i64("max_results", 100));
         if (!MemEngine::instance().scan_value(pid, jbody.str("mode", "exact"), jbody.str("type", "u32"),
                                               jbody.str("value", "0"), jbody.str("value_max", "0"),
-                                              max_r, res, err)) {
+                                              max_r, res, err, jbody.boolean("include_device", false))) {
             resp.body = err_resp("E_SCAN_FAILED", err);
             return resp;
         }
@@ -1288,7 +1382,7 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         pid_t pid = resolve_pid_arg(jbody, req);
         std::string files = MemEngine::instance().list_open_files_json(pid);
         if (files.empty()) {
-            resp.body = err_resp("E_UNSUPPORTED", "This firmware does not expose a process file table (KERN_PROC_FILEDESC)");
+            resp.body = err_resp("E_UNSUPPORTED", "Could not read the process file table");
             return resp;
         }
         resp.body = ok_resp("{\"pid\":" + std::to_string(pid) + ",\"files\":" + files + "}");
@@ -1475,13 +1569,39 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     }
     if (req.method == "POST" && req.path == "/patch/load_xml") {
         pid_t pid = resolve_pid_arg(jbody, req);
+        std::vector<std::string> names;
+        const JsonVal* nv = jbody.get("names");
+        bool have_names = nv && nv->type == JsonVal::Array;
+        if (have_names) for (const auto& e : nv->aval) if (e.type == JsonVal::String) names.push_back(e.sval);
+        std::string tid = jbody.str("title_id", "");
+        if (tid.empty()) { ProcInfo g; if (MemEngine::instance().get_process_info(pid, g)) tid = g.title_id; }
         size_t applied = 0;
-        std::string ec, eh;
-        if (!Injector::instance().load_xml_prospero(pid, jbody.str("title_id", ""), applied, ec, eh)) {
+        std::string report, ec, eh;
+        if (!Injector::instance().load_xml_prospero(pid, tid, have_names ? &names : nullptr, applied, report, ec, eh)) {
             resp.body = err_resp(ec, eh);
             return resp;
         }
-        resp.body = ok_resp("{\"applied_count\":" + std::to_string(applied) + "}");
+        resp.body = ok_resp(report);
+        return resp;
+    }
+    if (req.method == "GET" && req.path == "/patch/xml_list") {
+        pid_t pid = resolve_pid_arg(jbody, req);
+        std::string tid = req.params.count("title_id") ? req.params.at("title_id") : "";
+        ProcInfo g;
+        std::string ver;
+        if (MemEngine::instance().get_process_info(pid, g)) { ver = g.app_ver; if (tid.empty()) tid = g.title_id; }
+        if (req.params.count("app_ver")) ver = req.params.at("app_ver");
+        resp.body = ok_resp(Injector::instance().xml_list_json(tid, ver));
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/patch/xml_enable") {
+        std::string err;
+        if (!Injector::instance().xml_set_enabled(jbody.str("title_id", ""), jbody.str("name", ""),
+                                                  jbody.boolean("enabled", true), err)) {
+            resp.body = err_resp("E_INVALID_ARG", err);
+            return resp;
+        }
+        resp.body = ok_resp("{\"saved\":true}");
         return resp;
     }
 
@@ -1588,13 +1708,31 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         resp.body = ok_resp("{\"sent\":true}");
         return resp;
     }
+    if (req.method == "GET" && req.path == "/daemon/creds") {
+        pid_t me = getpid();
+        uint8_t caps[16] = {0};
+        kernel_get_ucred_caps(me, caps);
+        resp.body = ok_resp("{\"authid\":" + json_str(hex_u64(kernel_get_ucred_authid(me))) +
+                            ",\"caps\":" + json_str(hex_encode(caps, 16)) + "}");
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/daemon/exit") {
+        // Used by a freshly loaded daemon to take over the ports from the previous instance.
+        resp.body = ok_resp("{\"exiting\":true}");
+        kill(getpid(), SIGTERM);
+        return resp;
+    }
+    if (req.method == "GET" && req.path == "/ftp/progress") {
+        resp.body = ok_resp(FtpServer::instance().progress_json());
+        return resp;
+    }
     if (req.method == "GET" && req.path == "/apps/list") {
         resp.body = ok_resp("{\"apps\":" + ConsoleIO::instance().list_installed_apps_json() + "}");
         return resp;
     }
     if (req.method == "POST" && req.path == "/pkg/install") {
         std::string err;
-        bool ok = ConsoleIO::instance().install_pkg(jbody.str("path", ""), err);
+        bool ok = ConsoleIO::instance().install_pkg(jbody.str("path", ""), err, jbody.str("ex_uri", ""), jbody.str("content_id", ""));
         resp.body = ok ? ok_resp("{\"installing\":true}") : err_resp("E_PKG_INSTALL", err);
         return resp;
     }
@@ -1623,6 +1761,14 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         resp.body = ok_resp("{\"opened\":" + std::string(ok ? "true" : "false") +
                             ",\"detail\":" + json_str(det) +
                             ",\"vpad\":" + ConsoleIO::instance().vpad_status_json() + "}");
+        return resp;
+    }
+    if (req.method == "POST" && req.path == "/pad/diag") {
+        resp.body = ok_resp(ConsoleIO::instance().pad_diag_json(static_cast<int>(jbody.i64("seconds", 10)),
+                                                              jbody.boolean("add", true),
+                                                              static_cast<int32_t>(jbody.i64("insert_handle", 0)),
+                                                              static_cast<uint32_t>(jbody.u64("buttons", 0)),
+                                                              static_cast<int>(jbody.i64("hold_ms", 150))));
         return resp;
     }
     if (req.method == "POST" && req.path == "/pad/close") {

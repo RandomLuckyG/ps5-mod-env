@@ -173,16 +173,20 @@ bool VfsSaveManager::backup_save(const std::string& title_id, std::string& backu
     while ((uent = readdir(home)) != nullptr) {
         std::string uid = uent->d_name;
         if (uid == "." || uid == "..") continue;
-        std::string src = "/user/home/" + uid + "/savedata/" + title_id;
-        struct stat st{};
-        if (stat(src.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-            copy_dir_recursive(src, dst_root + "/" + uid, total_files);
+        // PS4 titles save under savedata/, PS5 titles under savedata_prospero/ ("<uid>@prospero" in the snapshot)
+        static const char* kKinds[2][2] = {{"savedata", ""}, {"savedata_prospero", "@prospero"}};
+        for (auto& kind : kKinds) {
+            std::string src = "/user/home/" + uid + "/" + kind[0] + "/" + title_id;
+            struct stat st{};
+            if (stat(src.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+                copy_dir_recursive(src, dst_root + "/" + uid + kind[1], total_files);
+            }
         }
     }
     closedir(home);
 
     if (total_files == 0) {
-        err = "No save files found under /user/home/*/savedata/" + title_id;
+        err = "No save files found under /user/home/*/savedata{,_prospero}/" + title_id;
         return false;
     }
     return true;
@@ -209,7 +213,15 @@ bool VfsSaveManager::restore_save(const std::string& title_id, const std::string
         std::string uid = uent->d_name;
         if (uid == "." || uid == "..") continue;
         std::string src = src_root + "/" + uid;
-        std::string dst = "/user/home/" + uid + "/savedata/" + title_id;
+        std::string kind = "savedata";
+        size_t at = uid.find('@');
+        if (at != std::string::npos) {
+            if (uid.substr(at) != "@prospero") continue;
+            kind = "savedata_prospero";
+            uid = uid.substr(0, at);
+        }
+        if (!is_plain_name(uid)) continue;
+        std::string dst = "/user/home/" + uid + "/" + kind + "/" + title_id;
         copy_dir_recursive(src, dst, total_files);
     }
     closedir(d);

@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1021,6 +1022,8 @@ MCP_TOOLS = [
     {"name": "ps5_assemble_patch", "description": "Generate verified x86-64 patch bytes for presets: nop, ret_true, ret_false, ret_int, ret_float, jmp_short_always, jmp_never.", "inputSchema": {"type": "object", "properties": {"preset": {"type": "string"}, "value": {"type": "number"}, "length": {"type": "integer"}}, "required": ["preset"]}},
     {"name": "ps5_export_ct", "description": "Export a TitleID profile to a Cheat Engine .CT XML table.", "inputSchema": {"type": "object", "properties": {"title_id": {"type": "string"}}, "required": ["title_id"]}},
     {"name": "ps5_import_ct", "description": "Import a Cheat Engine .CT XML table into a TitleID profile.", "inputSchema": {"type": "object", "properties": {"title_id": {"type": "string"}, "ct_xml": {"type": "string"}}, "required": ["title_id", "ct_xml"]}},
+    {"name": "ps5_ftp_transfer", "description": "Upload/download a file over the console FTP; reports bytes, seconds and average MB/s (progress lines go to stderr). direction = put | get.", "inputSchema": {"type": "object", "properties": {"direction": {"type": "string"}, "local": {"type": "string"}, "remote": {"type": "string"}}, "required": ["direction", "local", "remote"]}},
+    {"name": "ps5_ftp_progress", "description": "Live progress of FTP transfers on the console: bytes, percent, MB/s, ETA. Call repeatedly while a transfer runs.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "ps5_apps_list", "description": "List all installed PS5/PS4 games & apps (TitleID, name, version) on the console.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "ps5_console_control", "description": "Full console control: action = launch | kill | suspend | resume | restart | reboot | shutdown | toast.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "title_id": {"type": "string"}, "pid": {"type": "integer"}, "msg": {"type": "string"}}, "required": ["action"]}},
     {"name": "ps5_pkg_install", "description": "Install a .pkg file from /data/ or /mnt/usb0/ (or an extracted TitleDir).", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "title_id": {"type": "string"}, "base_dir": {"type": "string"}}}},
@@ -1150,6 +1153,11 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
     if name == "ps5_console_control":
         act = args.get("action", "toast")
         return client.request_json("POST", f"/console/{act}", body=args)
+    if name == "ps5_ftp_progress":
+        return client.request_json("GET", "/ftp/progress")
+    if name == "ps5_ftp_transfer":
+        return {"ok": True, "code": "E_OK", "data": ftp_transfer(client.host, client.api_key, args.get("direction", "put"),
+                args["local"], args["remote"], quiet=True), "hint": ""}
     if name == "ps5_pkg_install":
         if args.get("title_id"):
             return client.request_json("POST", "/pkg/install_dir", body=args)
@@ -1259,6 +1267,82 @@ def run_mcp_stdio(client: PS5Client) -> None:
 # 8. CLI Entrypoint
 # =============================================================================
 
+def _fmt_bytes(n: float) -> str:
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024 or u == "GB":
+            return f"{n:.1f}{u}"
+        n /= 1024.0
+    return f"{n:.1f}GB"
+
+
+class _Progress:
+    """Progress bar with rate and ETA; prints a plain line every `interval` s so logs stay readable for AI agents."""
+
+    def __init__(self, label: str, total: int, interval: float = 2.0, quiet: bool = False):
+        self.label, self.total, self.interval, self.quiet = label, total, interval, quiet
+        self.t0 = time.time()
+        self.last = 0.0
+        self.done = 0
+
+    def update(self, n: int) -> None:
+        self.done += n
+        now = time.time()
+        if self.quiet or (now - self.last < self.interval and self.done < self.total):
+            return
+        self.last = now
+        el = max(now - self.t0, 1e-6)
+        rate = self.done / el
+        pct = (100.0 * self.done / self.total) if self.total else 0.0
+        eta = (self.total - self.done) / rate if rate > 0 and self.total else 0
+        bar = "#" * int(pct / 5) + "-" * (20 - int(pct / 5))
+        sys.stderr.write(f"[{bar}] {pct:5.1f}% {_fmt_bytes(self.done)}/{_fmt_bytes(self.total)} "
+                         f"{rate / 1048576:.2f} MB/s ETA {int(eta)}s  {self.label}\n")
+        sys.stderr.flush()
+
+    def summary(self) -> Dict[str, Any]:
+        el = max(time.time() - self.t0, 1e-6)
+        return {"bytes": self.done, "seconds": round(el, 1), "avg_mb_s": round(self.done / el / 1048576, 2)}
+
+
+def ftp_transfer(host: str, pin: str, direction: str, local: str, remote: str,
+                 ftp_port: int = 1337, quiet: bool = False) -> Dict[str, Any]:
+    """Upload/download over the daemon FTP with a progress bar. direction = 'put' | 'get'."""
+    import ftplib
+    f = ftplib.FTP()
+    f.connect(host, ftp_port, timeout=20)
+    f.login("ps5", pin)
+    try:
+        if direction == "put":
+            total = os.path.getsize(local)
+            pr = _Progress(remote, total, quiet=quiet)
+            try:
+                f.voidcmd("ALLO %d" % total)
+            except Exception:
+                pass
+            with open(local, "rb") as fh:
+                f.storbinary("STOR " + remote, fh, blocksize=1 << 20, callback=lambda b: pr.update(len(b)))
+            remote_size = f.size(remote)
+            ok = remote_size == total
+            res = pr.summary()
+            res.update({"ok": ok, "remote": remote, "remote_size": remote_size, "local_size": total})
+            return res
+        total = f.size(remote) or 0
+        pr = _Progress(remote, total, quiet=quiet)
+        with open(local, "wb") as fh:
+            def cb(b: bytes) -> None:
+                fh.write(b)
+                pr.update(len(b))
+            f.retrbinary("RETR " + remote, cb, blocksize=1 << 20)
+        res = pr.summary()
+        res.update({"ok": (not total) or res["bytes"] == total, "local": local})
+        return res
+    finally:
+        try:
+            f.quit()
+        except Exception:
+            pass
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="PS5 Mod Env Host CLI & MCP Bridge")
     ap.add_argument("--host", default=os.environ.get("PS5_HOST", "127.0.0.1"))
@@ -1329,6 +1413,14 @@ def main() -> int:
     p_pay.add_argument("path", type=Path)
     p_pay.add_argument("--port", type=int, default=0)
 
+    for nm, hp in (("ftp-put", "Upload PC file -> PS5 over FTP with progress bar"),
+                   ("ftp-get", "Download PS5 file -> PC over FTP with progress bar")):
+        pf = sub.add_parser(nm, help=hp)
+        pf.add_argument("local")
+        pf.add_argument("remote")
+        pf.add_argument("--ftp-port", type=int, default=1337)
+    sub.add_parser("ftp-progress", help="Live progress of FTP transfers running on the console")
+
     p_aob = sub.add_parser("gen-aob", help="Generate unique wildcarded AOB signature from cached eboot.bin")
     p_aob.add_argument("eboot", type=Path)
     p_aob.add_argument("target_rva")
@@ -1396,6 +1488,12 @@ def main() -> int:
         res = client.send_payload(args.path, args.port)
         print(json.dumps(res, indent=2))
         return 0 if res.get("ok") else 1
+    elif args.cmd in ("ftp-put", "ftp-get"):
+        res = ftp_transfer(args.host, client.api_key, args.cmd[4:], args.local, args.remote, args.ftp_port)
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    elif args.cmd == "ftp-progress":
+        print(json.dumps(client.request_json("GET", "/ftp/progress"), indent=2))
     elif args.cmd == "gen-aob":
         print(json.dumps(generate_unique_aob(args.eboot.read_bytes(), int(args.target_rva, 0)), indent=2))
     else:
