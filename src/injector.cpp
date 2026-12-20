@@ -975,7 +975,7 @@ bool Injector::load_xml_prospero(pid_t pid, const std::string& title_id, const s
                 // cave: [Value][E9 rel32 -> site+Size]; site: E9 rel32 -> cave, padded with NOPs to Size
                 uint64_t cave = 0;
                 std::string ec2, eh2;
-                if (!MemEngine::instance().alloc_private_trampoline(pid, 4096, cave, ec2, eh2)) { fail("cave alloc: " + eh2); continue; }
+                if (!MemEngine::instance().alloc_trampoline_near(pid, 4096, site, cave, ec2, eh2)) { fail("cave alloc: " + eh2); continue; }
                 int64_t d1 = static_cast<int64_t>(cave) - static_cast<int64_t>(site + 5);
                 if (d1 > INT32_MAX || d1 < INT32_MIN) { fail("cave out of rel32 range"); continue; }
                 std::vector<uint8_t> cc = cave_code;

@@ -849,7 +849,8 @@ def scaffold_sprx(out_dir: Path, mod_name: str, title_id: str = "PPSA00000") -> 
 // Rules enforced:
 // 1. Zero libc/C++ runtime dependencies (freestanding + Sony libkernel NIDs only)
 // 2. Private mmap scratch page (never carves shared eboot.bin caves). The PS5 kernel
-//    drops PROT_EXEC from mmap(); for executable pages use the daemon's /exec/alloc_cave
+//    drops PROT_EXEC from mmap(). Executable memory for your own code: a static array in this
+//    module (the whole image sits in a private RWX mapping, verified on hardware), or the daemon's /exec/alloc_cave
 // 3. File-backed RO mmap for large assets (preserves PS5 flexibleMemorySize)
 
 #include <stdint.h>

@@ -55,7 +55,19 @@ struct KMemLock {
         return &m;
     }
     KMemLock() { pthread_mutex_lock(mu()); }
-    ~KMemLock() { pthread_mutex_unlock(mu()); }
+    ~KMemLock() { restore_creds(); pthread_mutex_unlock(mu()); }
+
+    // A failed mdbg_copyout leaves the process with the debugger authid (0x4800000000000006 seen on
+    // hardware) and PT_ATTACH then fails with EPERM for good. Put the daemon's own values back.
+    static void restore_creds() {
+        static const uint64_t kAuth = 0x4800000000010003ULL;
+        static const uint8_t kCapsAll[16] = {0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
+        pid_t me = getpid();
+        if (kernel_get_ucred_authid(me) != kAuth) {
+            kernel_set_ucred_authid(me, kAuth);
+            kernel_set_ucred_caps(me, kCapsAll);
+        }
+    }
 };
 static pthread_once_t g_kmem_once = PTHREAD_ONCE_INIT;
 static void kmem_init_once() { (void)KMemLock::mu(); }
@@ -74,6 +86,17 @@ static std::string ptrace_fail_text(const char* what) {
     int e = g_pt_errno ? g_pt_errno : (g_pt_rc > 0 ? g_pt_rc : 0);
     return std::string(what) + " failed: rc=" + std::to_string(g_pt_rc) + " errno=" + std::to_string(g_pt_errno) +
            " (" + (e ? strerror(e) : "no error code") + ")";
+}
+
+// After PT_ATTACH the target must report a stop. Never block forever: a target that does not stop is
+// detached again and the caller reports E_PTRACE_TIMEOUT instead of hanging the daemon (and the game).
+static bool wait_attach_stop(pid_t pid, int& status) {
+    for (int i = 0; i < 2500; ++i) {           // ~5 s
+        if (waitpid(pid, &status, WNOHANG) == pid) return true;
+        if (i == 700) kill(pid, SIGSTOP);       // ask once more after ~1.4 s
+        usleep(2000);
+    }
+    return false;
 }
 
 // Detaches and guarantees the target is left running. PT_DETACH fails if the target
@@ -1004,7 +1027,13 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
     }
 
     int status = 0;
-    waitpid(pid, &status, 0);
+    if (!wait_attach_stop(pid, status)) {
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        kill(pid, SIGCONT);
+        err_code = "E_PTRACE_TIMEOUT";
+        err_hint = "target did not stop after PT_ATTACH; detached again";
+        return false;
+    }
 
     // Mandatory crash-safe RAII cleanup: ALWAYS clear DR0-DR7 & detach cleanly on exit/timeout/error
     struct DrCleanup {
@@ -1204,7 +1233,13 @@ bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
         return false;
     }
     int status = 0;
-    waitpid(pid, &status, 0);
+    if (!wait_attach_stop(pid, status)) {
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        kill(pid, SIGCONT);
+        err_code = "E_PTRACE_TIMEOUT";
+        err_hint = "target did not stop after PT_ATTACH; detached again";
+        return false;
+    }
 
     int num = ps5_ptrace(PT_GETNUMLWPS, pid, nullptr, 0);
     std::vector<lwpid_t> lwps(num > 0 ? static_cast<size_t>(num) : 0);
@@ -1294,6 +1329,11 @@ bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
 
 bool MemEngine::alloc_private_trampoline(pid_t pid, size_t size_bytes, uint64_t& addr_out,
                                          std::string& err_code, std::string& err_hint) {
+    return alloc_trampoline_near(pid, size_bytes, 0, addr_out, err_code, err_hint);
+}
+
+bool MemEngine::alloc_trampoline_near(pid_t pid, size_t size_bytes, uint64_t near_addr, uint64_t& addr_out,
+                                      std::string& err_code, std::string& err_hint) {
     // Hardware Rule #3: ALWAYS allocate a private 16 KB RX mmap trampoline page — NEVER carve shared eboot.bin caves
     size_t page_sz = 16384;
     if (size_bytes < page_sz) size_bytes = page_sz;
@@ -1319,17 +1359,49 @@ bool MemEngine::alloc_private_trampoline(pid_t pid, size_t size_bytes, uint64_t&
         return false;
     }
 
-    uint64_t args[6] = {
-        0,                                      // addr = NULL (private page)
-        static_cast<uint64_t>(size_bytes),      // len = 16 KB aligned
-        PROT_READ | PROT_WRITE | PROT_EXEC,     // prot
-        MAP_PRIVATE | MAP_ANON,                 // flags
-        static_cast<uint64_t>(-1),              // fd = -1
-        0                                       // offset = 0
-    };
     uint64_t ret = 0;
-    if (!remote_call(pid, static_cast<uint64_t>(mmap_addr), args, ret, err_code, err_hint)) {
-        return false;
+    {
+        // near_addr == 0: let the kernel choose. Otherwise offer hints around near_addr and keep the first
+        // page that lands within the rel32 reach (+-1.75 GB); a page that lands elsewhere is unmapped again.
+        static const int64_t kHints[] = {0x20000000, 0x30000000, 0x40000000, 0x60000000, -0x20000000, -0x10000000,
+                                         0x10000000, 0x50000000};
+        intptr_t munmap_addr = near_addr ? kernel_dynlib_dlsym(pid, lk_handle, "munmap") : 0;
+        const int tries = near_addr ? static_cast<int>(sizeof(kHints) / sizeof(kHints[0])) : 1;
+        bool placed = false;
+        for (int t = 0; t < tries && !placed; ++t) {
+            uint64_t hint = 0;
+            if (near_addr) {
+                int64_t hv = static_cast<int64_t>(near_addr) + kHints[t];
+                if (hv < 0x10000) continue;
+                hint = static_cast<uint64_t>(hv) & ~0x3FFFULL;
+            }
+            uint64_t args[6] = {
+                hint,                                   // addr hint (0 = kernel's choice)
+                static_cast<uint64_t>(size_bytes),      // len = 16 KB aligned
+                PROT_READ | PROT_WRITE | PROT_EXEC,     // prot
+                MAP_PRIVATE | MAP_ANON,                 // flags
+                static_cast<uint64_t>(-1),              // fd = -1
+                0                                       // offset = 0
+            };
+            ret = 0;
+            if (!remote_call(pid, static_cast<uint64_t>(mmap_addr), args, ret, err_code, err_hint)) return false;
+            if (ret < 0x10000 || (ret & 0xFFF) != 0) continue;
+            if (!near_addr) { placed = true; break; }
+            int64_t dist = static_cast<int64_t>(ret) - static_cast<int64_t>(near_addr);
+            if (dist > -0x70000000LL && dist < 0x70000000LL) { placed = true; break; }
+            if (munmap_addr > 0) {
+                uint64_t uargs[6] = {ret, static_cast<uint64_t>(size_bytes), 0, 0, 0, 0};
+                uint64_t ur = 0;
+                std::string e1, e2;
+                remote_call(pid, static_cast<uint64_t>(munmap_addr), uargs, ur, e1, e2);
+            }
+            ret = 0;
+        }
+        if (!placed && near_addr) {
+            err_code = "E_NO_NEAR_CAVE";
+            err_hint = "Could not place a code page within 2 GB of " + hex_u64(near_addr);
+            return false;
+        }
     }
     if (ret < 0x10000 || (ret & 0xFFF) != 0) {
         err_code = "E_MMAP_FAILED";
@@ -1560,7 +1632,13 @@ bool MemEngine::debug_regs_json(pid_t pid, std::string& out_json, std::string& e
         err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
     }
     int status = 0;
-    waitpid(pid, &status, 0);
+    if (!wait_attach_stop(pid, status)) {
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        kill(pid, SIGCONT);
+        err_code = "E_PTRACE_TIMEOUT";
+        err_hint = "target did not stop after PT_ATTACH; detached again";
+        return false;
+    }
     struct reg regs{};
     struct fpreg fpregs{};
     bool ok = (ps5_ptrace(PT_GETREGS, pid, reinterpret_cast<caddr_t>(&regs), 0) == 0);
@@ -1581,7 +1659,13 @@ bool MemEngine::debug_step_json(pid_t pid, std::string& out_json, std::string& e
         err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
     }
     int status = 0;
-    waitpid(pid, &status, 0);
+    if (!wait_attach_stop(pid, status)) {
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        kill(pid, SIGCONT);
+        err_code = "E_PTRACE_TIMEOUT";
+        err_hint = "target did not stop after PT_ATTACH; detached again";
+        return false;
+    }
     ps5_ptrace(PT_STEP, pid, reinterpret_cast<caddr_t>(1), 0);
     uint64_t step_deadline = monotonic_ms() + 2000;
     while (waitpid(pid, &status, WNOHANG) != pid) {
@@ -1660,7 +1744,13 @@ bool MemEngine::debug_threads_json(pid_t pid, std::string& out_json, std::string
         err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
     }
     int status = 0;
-    waitpid(pid, &status, 0);
+    if (!wait_attach_stop(pid, status)) {
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        kill(pid, SIGCONT);
+        err_code = "E_PTRACE_TIMEOUT";
+        err_hint = "target did not stop after PT_ATTACH; detached again";
+        return false;
+    }
 
     int num = ps5_ptrace(PT_GETNUMLWPS, pid, nullptr, 0);
     std::vector<lwpid_t> lwps(num > 0 ? static_cast<size_t>(num) : 0);
@@ -1699,7 +1789,13 @@ bool MemEngine::debug_backtrace_json(pid_t pid, int32_t lwpid, size_t max_frames
         err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
     }
     int status = 0;
-    waitpid(pid, &status, 0);
+    if (!wait_attach_stop(pid, status)) {
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        kill(pid, SIGCONT);
+        err_code = "E_PTRACE_TIMEOUT";
+        err_hint = "target did not stop after PT_ATTACH; detached again";
+        return false;
+    }
 
     pid_t target_tid = (lwpid > 0) ? static_cast<pid_t>(lwpid) : pid;
     struct reg regs{};
@@ -1771,7 +1867,13 @@ bool MemEngine::debug_sw_breakpoint(pid_t pid, uint64_t addr, bool is_rva, uint3
         err_code = "E_PTRACE_ATTACH"; err_hint = strerror(errno); return false;
     }
     int status = 0;
-    waitpid(pid, &status, 0);
+    if (!wait_attach_stop(pid, status)) {
+        ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+        kill(pid, SIGCONT);
+        err_code = "E_PTRACE_TIMEOUT";
+        err_hint = "target did not stop after PT_ATTACH; detached again";
+        return false;
+    }
 
     uint8_t orig_byte = 0, int3 = 0xCC;
     std::string rerr, werr;
