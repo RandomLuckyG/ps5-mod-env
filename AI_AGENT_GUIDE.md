@@ -19,11 +19,15 @@ WORKFLOW & PARALLEL EXECUTION:
   - `ps5_ftp_transfer` (put/get) and `ps5_ftp_progress`: move big files (PKGs, dumps) over FTP; `ps5_ftp_progress` reports bytes, percent, MB/s and ETA of a running transfer (about 5 MB/s on this network, so a 500 MB PKG takes about 2 minutes: poll every 10-20 s, do not retry).
   - `ps5_grab_screenshot`: pulls and converts the latest PS5 screenshot (open the virtual pad and press Create to take a fresh one, or ask the user to).
   - `ps5_assemble_patch`, `ps5_patch_probe`, `ps5_gen_aob`, `ps5_convert_patch`: automated patching (XML/JSON/.shn/.mc4/.CT) with `orig_hex` guard & auto-revert probe.
+  - `ps5_xml_patches` (action `list` / `apply`) wraps the XML patch endpoints below. `mask` and `mask_jump32` lines search the live image, so they work only on images under 32 MB (verified on a PS4 title); `mask_jump32` puts its code page within 2 GB of the patch site.
   - XML patch files (PS Patch System / GoldHEN / VI-Patch format, `/data/user/patches/xml_prospero/<TitleID>.xml`): `GET /patch/xml_list?title_id=` lists the patches in the file, `POST /patch/xml_enable {title_id,name,enabled}` saves the selection, `POST /patch/load_xml {title_id,names:[...]}` applies the named patches (`["*"]` = all that match the game version). The file has no enable flag and some patches are alternatives (60 FPS / 40 FPS, 1080p / 720p): never apply everything blindly. `Address` is a link-time virtual address (ImageBase default 0x400000).
   - `ps5_scaffold_sprx`, `ps5_gen_header`, `ps5_verify_sprx`, `ps5_inject_sprx`: freestanding C++17 SPRX mod creation, Sony NID preflight auditing, and live injection.
 
 VIRTUAL CONTROLLER:
-- `ps5_pad_control open` creates the virtual DualSense and the console assigns it to the current user (it may briefly show a user picker, which the daemon answers itself). After that `ps5_pad_send` / `ps5_pad_and_see` work, and the Create button (`buttons: 1`, hold about 1200 ms) takes a screenshot for `ps5_grab_screenshot`. Call `close` when done.
+- `ps5_pad_control open` creates the virtual DualSense and the console assigns it to the current user (it may briefly show a user picker, which the daemon answers itself). After that `ps5_pad_send` / `ps5_pad_and_see` work, and the Create button (`buttons: 1`, hold about 1200 ms) takes a screenshot for `ps5_grab_screenshot`. Call `close` when done. The WebUI has the same controls (Console tab) and a "Take screenshot" button.
+
+PLUGINS (SPRX):
+- A plugin cannot get executable pages from `mmap` (the console drops PROT_EXEC). Use a static array inside the plugin (the whole image is a private RWX mapping, verified on hardware) or the daemon's `/exec/alloc_cave`. Run `ps5_verify_sprx` first.
 
 PS5 HARDWARE & SAFETY GUARDRAILS (ALWAYS RESPECT):
 - Never write outside `/data/` or `/mnt/usb0/`.
@@ -33,6 +37,6 @@ PS5 HARDWARE & SAFETY GUARDRAILS (ALWAYS RESPECT):
 - Screenshot replies carry `fresh` and `age_s`: when `fresh` is false the image is old and may be from another game.
 - Always run `ps5_verify_sprx` before injecting any `.sprx` (zero unresolved libc/C++ imports).
 - Persist discoveries per Title ID via `ps5_profile_update`.
-- Value/AOB scans skip direct-memory (`DEVICE`) regions by default. `include_device: true` scans them too, but a full value scan of a 5 GB title hung the daemon and then the console: only use it on small titles, never as a first step.
+- Scans and reads are deliberately conservative because three things have hung the daemon and the console on real hardware: reading direct-memory (`DEVICE`) pages, a live AOB scan of an executable image over 32 MB, and several memory operations at once. So: value/AOB scans skip direct memory (`include_device: true` opts in, only for small titles); `/scan/aob` skips executable images over 32 MB (give a `start`/`end` window, or search the dump from `dump-eboot` on the host; `include_image: true` is not stable); `/mem/read` refuses device pages unless `allow_device: true`. Run memory tools one at a time, not in parallel. If the daemon stops answering, do not retry in a loop: tell the user (they may need to restart the console).
 - The daemon runs as the process `ps5modenv.elf`. If it stops answering, the console may be off: do not retry in a loop; tell the user.
 ```

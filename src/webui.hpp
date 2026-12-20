@@ -112,8 +112,8 @@ img.shot{width:100%;border-radius:8px;margin-top:12px;display:none}
     </div>
     <div class="card">
       <h2>Screenshot</h2>
-      <p class="hint">Shows the newest screenshot saved on the PS5. Take one with the Share button first.</p>
-      <div class="row"><button onclick="shot()">Load latest</button></div>
+      <p class="hint">"Take screenshot" presses Create on the virtual controller and shows the new picture. "Load latest" only shows the newest one already saved on the PS5.</p>
+      <div class="row"><button class="pri" onclick="takeShot()">Take screenshot</button><button onclick="shot()">Load latest</button></div>
       <img class="shot" id="shotImg" alt="PS5 screenshot"/>
     </div>
     <div class="card">
@@ -128,7 +128,7 @@ img.shot{width:100%;border-radius:8px;margin-top:12px;display:none}
     <div class="card">
       <h2>Find a value</h2>
       <p class="hint">1. Type the number you see in the game and press <b>First scan</b>. 2. Change it in the game. 3. Type the new number and press <b>Next scan</b>. Repeat until only a few addresses are left.</p>
-      <p class="hint" style="color:var(--warn);margin-top:6px">Not scanned yet: the game's direct memory. In many games that is where most values live, so a value may not show up.</p>
+      <p class="hint" style="color:var(--warn);margin-top:6px">The game's direct memory is skipped on purpose (reading it can hang the console). In many games that is where most values live, so a value may not show up.</p>
       <div class="row">
         <select id="sType"><option value="u32">Whole number (u32)</option><option value="i32">Signed (i32)</option><option value="f32">Decimal (f32)</option><option value="u64">Big number (u64)</option></select>
         <input id="sVal" class="grow" placeholder="Value, for example 1500"/>
@@ -184,7 +184,13 @@ img.shot{width:100%;border-radius:8px;margin-top:12px;display:none}
       <h2>New patch</h2>
       <p class="hint">Test reverts by itself after 5 seconds. The patch is refused if the original bytes don't match.</p>
       <div class="row"><input id="pAddr" class="grow" placeholder="Offset (RVA), 0x..."/><input id="pOrig" placeholder="Original bytes"/><input id="pNew" placeholder="New bytes"/></div>
-      <div class="row"><button onclick="patch('probe')">Test 5s</button><button class="pri" onclick="patch('apply')">Apply</button><button onclick="loadXml()">Load XML patches for this game</button></div>
+      <div class="row"><button onclick="patch('probe')">Test 5s</button><button class="pri" onclick="patch('apply')">Apply</button><button onclick="xmlList()">XML patches for this game</button></div>
+    </div>
+    <div class="card" id="xmlCard" hidden>
+      <h2>XML patches</h2>
+      <p class="hint">Tick the patches you want. Some are alternatives (for example 60 FPS and 40 FPS): pick one. Ticked patches are remembered for next time.</p>
+      <div class="scroll" id="xmlList"></div>
+      <div class="row"><button class="pri" onclick="xmlApply()">Apply ticked patches</button></div>
     </div>
     <div class="card">
       <h2>Plugins and files</h2>
@@ -196,6 +202,16 @@ img.shot{width:100%;border-radius:8px;margin-top:12px;display:none}
   </section>
 
   <section id="console">
+    <div class="card">
+      <h2>Virtual controller</h2>
+      <p class="hint">A virtual DualSense the console treats like a real one. Opening it may flash the "who is using this controller" screen for a moment; it answers by itself.</p>
+      <div class="row"><span id="padState" class="grow">Closed</span><button class="pri" onclick="padOpen()">Open</button><button onclick="padClose()">Close</button></div>
+      <div class="row" id="padKeys">
+        <button class="sm" onclick="padKey(0x10)">&#8593;</button><button class="sm" onclick="padKey(0x40)">&#8595;</button><button class="sm" onclick="padKey(0x80)">&#8592;</button><button class="sm" onclick="padKey(0x20)">&#8594;</button>
+        <button class="sm" onclick="padKey(0x4000)">&#10005;</button><button class="sm" onclick="padKey(0x2000)">&#9675;</button><button class="sm" onclick="padKey(0x8000)">&#9633;</button><button class="sm" onclick="padKey(0x1000)">&#9651;</button>
+        <button class="sm" onclick="padKey(0x400)">L1</button><button class="sm" onclick="padKey(0x800)">R1</button><button class="sm" onclick="padKey(0x8)">Options</button><button class="sm" onclick="padKey(0x1,1200)">Create</button>
+      </div>
+    </div>
     <div class="card">
       <h2>Save data</h2>
       <p class="hint">For the running game. A restore overwrites the current save.</p>
@@ -398,10 +414,56 @@ async function patch(kind){
   const r=await api('/patch/'+kind,{addr:$('pAddr').value.trim(),is_rva:true,orig_hex:cleanHex('pOrig'),new_hex:cleanHex('pNew'),probe_ms:kind==='probe'?5000:0});
   if(r.ok){toast(kind==='probe'?'Testing for 5 seconds':'Patch applied');loadActive()}
 }
-async function loadXml(){
+async function xmlList(){
   if(!G)return toast('Start a game first',true);
-  const r=await api('/patch/load_xml',{title_id:G.title_id});
-  if(r.ok){toast(r.data.applied_count+' patches applied');loadActive()}
+  const r=await api('/patch/xml_list?title_id='+encodeURIComponent(G.title_id)+'&pid='+G.pid);
+  if(!r.ok)return;
+  const ps=r.data.patches||[];
+  $('xmlCard').hidden=false;
+  if(!ps.length){$('xmlList').innerHTML='<p class="empty">No XML file for '+esc(G.title_id)+' on the PS5. Upload it to /data/user/patches/xml_prospero/'+esc(G.title_id)+'.xml</p>';return}
+  $('xmlList').innerHTML='<table><tr><th></th><th>Patch</th><th>Note</th></tr>'+ps.map((p,k)=>'<tr><td><input type="checkbox" data-xml="'+k+'"'+(p.enabled?' checked':'')+(p.matches_version?'':' disabled')+'></td><td>'+esc(p.name)+(p.matches_version?'':' <small>(other game version)</small>')+'</td><td>'+esc(p.note)+'</td></tr>').join('')+'</table>';
+  window._xmlPatches=ps;
+}
+async function xmlApply(){
+  if(!G||!window._xmlPatches)return;
+  const names=[];
+  for(const b of document.querySelectorAll('[data-xml]')){
+    const p=window._xmlPatches[+b.dataset.xml];
+    await api('/patch/xml_enable',{title_id:G.title_id,name:p.name,enabled:b.checked},'POST',true);
+    if(b.checked)names.push(p.name);
+  }
+  if(!names.length)return toast('Nothing ticked');
+  const r=await api('/patch/load_xml',{pid:G.pid,title_id:G.title_id,names});
+  if(r.ok){
+    const d=r.data;
+    toast(d.applied+' lines applied'+(d.failed?', '+d.failed+' failed':''),!!d.failed);
+    if((d.conflicts||[]).length)toast(d.conflicts[0],true);
+    loadActive();
+  }
+}
+async function padRefresh(){
+  const r=await api('/pad/status',undefined,'GET',true);
+  if(r&&r.ok)$('padState').textContent=r.data.mode==='os_virtual_pad'?'Open (device '+r.data.device_id+')':'Closed';
+}
+async function padOpen(){
+  $('padState').textContent='Opening...';
+  const r=await api('/pad/open',{});
+  if(r.ok)toast('Virtual controller open');
+  padRefresh();
+}
+async function padClose(){await api('/pad/close',{});padRefresh()}
+async function padKey(mask,hold){
+  const r=await api('/pad/inject',{buttons:mask,hold_ms:hold||120});
+  if(r.ok&&r.data&&r.data.vpad&&r.data.vpad.mode!=='os_virtual_pad')toast('Open the virtual controller first',true);
+}
+async function takeShot(){
+  const st=await api('/pad/status',undefined,'GET',true);
+  if(!st||!st.ok||st.data.mode!=='os_virtual_pad'){
+    const o=await api('/pad/open',{});if(!o.ok)return;
+  }
+  toast('Taking a screenshot...');
+  await api('/pad/inject',{buttons:1,hold_ms:1200});
+  setTimeout(()=>{shot();padRefresh()},3500);
 }
 async function inject(){const r=await api('/sprx/inject',{path:$('sprxPath').value.trim()});if(r.ok){toast('Plugin injected');loadActive()}}
 async function sendPayload(){const r=await api('/payload/send',{path:$('sprxPath').value.trim()});if(r.ok)toast('Payload sent to port '+r.data.port)}
