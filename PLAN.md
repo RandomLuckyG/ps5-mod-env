@@ -550,3 +550,12 @@ Still not run: items 6 (cannot be forced safely), 8, 9, 11-13.
   from the daemon and checking whether the game process may write to it. Until then the SDK file log must be treated as NOT WORKING in a game.
 - Side observation: the first write to the game triggered the automatic save backup (`/data/ps5_mod_env/backups/CUSA14233/<ts>`) and no `backup_warning` was returned.
 - Session stopped at the first failure; item 9 (probe) not run, and no retry.
+
+### Console session, item 8 repeated with `plugin_logs` created by the daemon - PASSED
+
+The daemon now creates `/data/ps5_mod_env/plugin_logs` (mode 0777) at start. After redeploying, `hello.sprx` (manual map) loaded
+(`healthy_500ms`, later `HEALTHY` at +3000 ms, listed by `/sprx/list`), and its log `/data/ps5_mod_env/plugin_logs/hello.log` was written from
+inside the game process: `hello plugin started`, `abi=0x1`, `caps=0xf`, `aob_result=0` with `aob_offset=2` (the `BE EF ?? 22` pattern found at the right
+offset), and `hook_result(expect -3)=0xfffffffffffffffd` (the in-process hook is refused as designed). So the earlier failure was only the missing
+directory: the game process may write files into a directory the daemon creates, but it could not create it. Whether the on-screen notification
+appeared was not observed. The plugin is still loaded in the running game (never unloaded). Item 9 (`probe`) not run.

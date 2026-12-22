@@ -1,3 +1,4 @@
+#include <sys/stat.h>
 #include "common.hpp"
 #include "safety.hpp"
 #include "log_hub.hpp"
@@ -118,6 +119,11 @@ int main(int argc, char* argv[]) {
         if (s >= 0) close(s);
     }
     ps5mod::MemEngine::instance().scan_cleanup_dir();  // leftover scan snapshots from a previous run
+    // Plugins run inside the game process and may not be able to create directories there: make the log folder
+    // from the daemon, writable for the game's user. (Whether a game may write to it is checked on the console.)
+    mkdir("/data/ps5_mod_env", 0755);
+    mkdir("/data/ps5_mod_env/plugin_logs", 0777);
+    chmod("/data/ps5_mod_env/plugin_logs", 0777);
     ps5mod::mods_recover_at_start();  // undo/finish a mod install that a crash interrupted (no-op when there is none)
     ps5mod::MemEngine::instance().start();
     ps5mod::Injector::instance().start();
