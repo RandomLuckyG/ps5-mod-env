@@ -1,9 +1,11 @@
 #include "ftp_server.hpp"
 #include "safety.hpp"
 #include "log_hub.hpp"
+#include "ftp_transfer.hpp"
 
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -11,6 +13,58 @@
 #include <errno.h>
 
 namespace ps5mod {
+
+// ---- atomic upload plumbing (policy lives in ftp_transfer.hpp) ----
+static ftpx::FileOps posix_file_ops() {
+    ftpx::FileOps o;
+    o.create_excl = [](const std::string& p) { return open(p.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644); };
+    o.write = [](int fd, const void* b, size_t n) -> long { return static_cast<long>(write(fd, b, n)); };
+    o.sync = [](int fd) { return fsync(fd); };
+    o.close = [](int fd) { return close(fd); };
+    o.rename = [](const std::string& a, const std::string& b) { return rename(a.c_str(), b.c_str()); };
+    o.unlink = [](const std::string& p) { return unlink(p.c_str()); };
+    o.free_space = [](const std::string& path, uint64_t& out) {
+        size_t sl = path.find_last_of('/');
+        std::string dir = (sl == std::string::npos || sl == 0) ? "/" : path.substr(0, sl);
+        struct statvfs sv{};
+        if (statvfs(dir.c_str(), &sv) != 0) return false;
+        out = static_cast<uint64_t>(sv.f_bavail) * static_cast<uint64_t>(sv.f_frsize);
+        return true;
+    };
+    return o;
+}
+
+static std::string unique_part_token() {
+    static std::atomic<uint32_t> counter{0};
+    char buf[24];
+    uint32_t a = static_cast<uint32_t>(monotonic_ms()) ^ (static_cast<uint32_t>(getpid()) << 16);
+    snprintf(buf, sizeof(buf), "%08x%08x", a, counter.fetch_add(1) * 2654435761u);
+    return buf;
+}
+
+// Removes leftover "<name>.part.<token>" files older than max_age_s in one directory (never recurses).
+static void cleanup_stale_parts(const std::string& dir, time_t max_age_s) {
+    DIR* d = opendir(dir.c_str());
+    if (!d) return;
+    const time_t now = time(nullptr);
+    while (struct dirent* e = readdir(d)) {
+        std::string name = e->d_name;
+        if (!ftpx::is_part_name(name)) continue;
+        std::string full = dir + "/" + name;
+        struct stat st{};
+        if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (now - st.st_mtime >= max_age_s && unlink(full.c_str()) == 0) {
+            LogHub::instance().push("ftp", "INFO", "Removed stale partial upload " + full);
+        }
+    }
+    closedir(d);
+}
+
+static void cleanup_stale_parts_startup() {
+    static const char* kDirs[] = {"/data/ps5_mod_env", "/data/user/patches/xml_prospero",
+                                  "/data/user/patches/xml_orbis", "/data/mods"};
+    for (const char* d : kDirs) cleanup_stale_parts(d, 3600);
+}
 
 static uint64_t xfer_now_ms() {
     struct timespec ts{};
@@ -219,6 +273,8 @@ static std::string resolve_ftp_path(const std::string& cwd, const std::string& a
 }
 
 void FtpServer::handle_client(int ctrl_fd) {
+    static std::atomic<bool> startup_cleaned{false};
+    if (!startup_cleaned.exchange(true)) cleanup_stale_parts_startup();  // first connection after (re)start
     struct timeval tv{30, 0};
     setsockopt(ctrl_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(ctrl_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
@@ -398,28 +454,18 @@ void FtpServer::handle_client(int ctrl_fd) {
             }
             if (rest_offset > 0) { lseek(ffd, rest_offset, SEEK_SET); rest_offset = 0; }
             ftp_send(ctrl_fd, "150 Opening binary data connection\r\n");
-            char buf[32768];
-            ssize_t n;
             struct stat rst{};
             fstat(ffd, &rst);
             uint64_t sent_total = 0;
-            bool rok = true;
             int xs = xfer_begin(p, false, static_cast<uint64_t>(rst.st_size));
-            while ((n = read(ffd, buf, sizeof(buf))) > 0) {
-                ssize_t off = 0;
-                while (off < n) {
-                    ssize_t w = send(dfd, buf + off, static_cast<size_t>(n - off), 0);
-                    if (w <= 0) { rok = false; break; }
-                    off += w;
-                }
-                if (!rok) break;
-                sent_total += static_cast<uint64_t>(n);
-                xfer_update(xs, sent_total);
-            }
-            xfer_end(xs, rok);
+            ftpx::Reply rep = ftpx::send_stream(
+                [&](void* b, size_t n) -> long { return static_cast<long>(read(ffd, b, n)); },
+                [&](const void* b, size_t n) -> long { return static_cast<long>(send(dfd, b, n, 0)); },
+                [&](uint64_t t) { xfer_update(xs, t); }, &sent_total);
+            xfer_end(xs, rep.code == 226);
             close(ffd);
             close(dfd);
-            ftp_send(ctrl_fd, "226 Transfer complete\r\n");
+            ftp_send(ctrl_fd, std::to_string(rep.code) + " " + rep.text + "\r\n");
         } else if (cmd == "STOR") {
             std::string raw_p = resolve_ftp_path(cwd, arg);
             std::string canon, reason;
@@ -430,29 +476,52 @@ void FtpServer::handle_client(int ctrl_fd) {
             }
             int dfd = accept_data();
             if (dfd < 0) { ftp_send(ctrl_fd, "425 Use PASV first\r\n"); continue; }
-            int ffd = open(canon.c_str(), O_WRONLY | O_CREAT | (rest_offset > 0 ? 0 : O_TRUNC), 0644);
-            if (ffd < 0) {
-                close(dfd);
-                ftp_send(ctrl_fd, "550 Cannot open file for write\r\n");
-                continue;
+            // Never replace a good file with a partial upload: write to a unique .part file and rename it into
+            // place only after the transfer was verified. REST (resume) keeps writing in place, by design.
+            {
+                size_t sl = canon.find_last_of('/');
+                cleanup_stale_parts(sl == 0 ? "/" : canon.substr(0, sl), 3600);
             }
-            if (rest_offset > 0) { lseek(ffd, rest_offset, SEEK_SET); rest_offset = 0; }
             ftp_send(ctrl_fd, "150 Ok to send data\r\n");
-            char buf[32768];
-            ssize_t n;
             uint64_t got_total = 0;
-            bool wok = true;
             int xs = xfer_begin(canon, true, alloc_hint);
-            alloc_hint = 0;
-            while ((n = recv(dfd, buf, sizeof(buf), 0)) > 0) {
-                if (write(ffd, buf, static_cast<size_t>(n)) != n) { wok = false; break; }
-                got_total += static_cast<uint64_t>(n);
-                xfer_update(xs, got_total);
+            ftpx::Reply rep;
+            auto rx = [&](void* b, size_t n) -> long { return static_cast<long>(recv(dfd, b, n, 0)); };
+            if (rest_offset > 0) {
+                int ffd = open(canon.c_str(), O_WRONLY | O_CREAT, 0644);
+                if (ffd < 0) {
+                    rep = {550, "Cannot open file for write"};
+                } else {
+                    lseek(ffd, rest_offset, SEEK_SET);
+                    char buf[32768];
+                    long n;
+                    rep = {226, "Transfer complete"};
+                    while ((n = rx(buf, sizeof(buf))) > 0) {
+                        errno = 0;
+                        if (write(ffd, buf, static_cast<size_t>(n)) != n) {
+                            rep = ftpx::is_no_space_errno(errno) ? ftpx::Reply{452, "Disk full"}
+                                                                  : ftpx::Reply{451, "Write error"};
+                            break;
+                        }
+                        got_total += static_cast<uint64_t>(n);
+                        xfer_update(xs, got_total);
+                    }
+                    if (n < 0 && rep.code == 226) rep = {426, "Connection closed; transfer aborted"};
+                    if (rep.code == 226 && fsync(ffd) != 0) rep = {451, "Cannot flush file to disk"};
+                    close(ffd);
+                }
+            } else {
+                rep = ftpx::store_atomic(canon, unique_part_token(), alloc_hint, rx, posix_file_ops(),
+                                         [&](uint64_t b) { xfer_update(xs, b); }, &got_total);
             }
-            xfer_end(xs, wok);
-            close(ffd);
+            alloc_hint = 0;
+            rest_offset = 0;
+            xfer_end(xs, rep.code == 226);
             close(dfd);
-            ftp_send(ctrl_fd, "226 Transfer complete\r\n");
+            if (rep.code != 226) {
+                LogHub::instance().push("ftp", "WARN", "STOR " + canon + " failed: " + std::to_string(rep.code) + " " + rep.text);
+            }
+            ftp_send(ctrl_fd, std::to_string(rep.code) + " " + rep.text + "\r\n");
         } else if (cmd == "DELE") {
             std::string canon, reason;
             if (!SafetyGuard::instance().is_write_path_allowed(resolve_ftp_path(cwd, arg), canon, reason)) {

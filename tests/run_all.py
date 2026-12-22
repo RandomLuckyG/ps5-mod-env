@@ -16,7 +16,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
-CPP_TESTS = ["test_common", "test_path_policy", "test_attempt_limiter"]
+CPP_TESTS = ["test_common", "test_path_policy", "test_attempt_limiter", "test_ftp_transfer"]
+# extra linker flags per test (sockets/threads)
+LINK = {"test_ftp_transfer": (["-static", "-lws2_32"] if os.name == "nt" else ["-pthread"])}
 
 
 def run(cmd, **kw):
@@ -34,7 +36,7 @@ def cpp_tests():
     for name in CPP_TESTS:
         exe = BUILD / (name + (".exe" if os.name == "nt" else ""))
         rc |= run([cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'src'}",
-                   ROOT / "tests" / "cpp" / f"{name}.cpp", "-o", exe])
+                   ROOT / "tests" / "cpp" / f"{name}.cpp", "-o", exe, *LINK.get(name, [])])
         if rc == 0:
             rc |= run([exe])
     return rc

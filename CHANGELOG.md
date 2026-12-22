@@ -11,6 +11,10 @@ versions follow [SemVer](https://semver.org/).
 - GitHub Actions CI (Python tests on Linux/Windows, C++ host tests, lint).
 - `SECURITY.md`, `CONTRIBUTING.md`, `.clang-format`, `.editorconfig`, `pyproject.toml` (ruff config).
 
+### Fixed (stage 1)
+- JSON: a non-empty request body that is not valid JSON now returns `400 E_BAD_JSON` (error offset in the hint) instead of being treated as `{}`. Empty bodies and `/fs` are unchanged. **Not verified on a console.**
+- FTP: `STOR` writes `<file>.part.<token>`, checks free space and the `ALLO` size, fsyncs and renames; any failure returns 426/451/452/550, removes the partial file and keeps the old one. `RETR` read/send errors return 426 instead of 226. Stale `.part` files (>1 h) are removed when the directory is next written and at the first FTP connection after start. `REST` resume still writes in place. Limit: without `ALLO`, a clean early close cannot be told from a finished upload. **Not verified on a console** (`host/tests/ftp_integrity_live.py` is ready).
+
 ### Security
 - HTTP: request bodies over 64 KB are now read only after the PIN in `X-API-Key` is verified. Before, an unauthenticated client could make the daemon buffer up to 32 MB per connection (16 connections) before getting a 401. Built with ps5-payload-sdk and verified on a console: an unauthenticated 10 MB `PUT` is rejected instantly with 401.
 
