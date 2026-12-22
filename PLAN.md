@@ -433,3 +433,20 @@ Note: that run also executed `pacman -Sy` against the clang64 and msys databases
   programs (129 checks) run clean under ASan+UBSan. Linux sanitizer job added to `ci.yml` (never run).
 - 2026-12-22: owner mentioned a new console address in chat; it is intentionally not recorded here.
   Every deploy/live test still needs explicit OK.
+
+## Ordered console checklist (safest first) - end of the autonomous run
+
+Every item needs the owner's approval before it runs. Back up saves first; use an offline game.
+1. Build/deploy the current `stage-8-lua` ELF; `GET /health`, `GET /ai/capabilities`, `python host/tests/test_api_contract.py --live ...` (stage 3 split + stage 1.1 JSON 400).
+2. `GET /mods/list` with an empty `/data/mods`; then a tiny package writing one file under `/data/` and a `validate`/`enable`/`disable` round trip (stage 6).
+3. FTP: `host/tests/ftp_integrity_live.py --yes` (stage 1.2).
+4. Pre-existing-file mod install: original must come back byte for byte on `disable` (stage 6).
+5. Save backup warning path: write to a title with no save data, then low-disk case if practical (stage 1.5).
+6. Scan snapshot: `host/tests/scan_snapshot_live.py` on a small game (stage 1.4).
+7. Plugin loading with a corrupt ELF (rejected before mapping) and `sdk/build/hello.sprx` (stage 1.3 + 4).
+8. `sdk/experiments/probe` inside a small offline game: file log, notification, pad file, pattern search (stage 4).
+9. Supervised read-only research run, kill file ready (stage 7, `docs/AGENT.md`).
+10. Interrupt a mod install on purpose (kill the daemon mid-copy of a large file) and check recovery at restart (stage 6).
+11. Crash mapper with a deliberately bad patch in an offline game (stage 8).
+12. Patch porting on a real old/new dump pair with 3 hand-verified patches (stage 5; host only, needs dumps).
+Not to be attempted before the owner decides: VFS `open()` hook (`docs/VFS_EXPERIMENT.md`), plugin-to-daemon hooks, Lua.
