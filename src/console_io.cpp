@@ -1,4 +1,5 @@
 #include "console_io.hpp"
+#include "capture_policy.hpp"
 #include "net_server.hpp"
 #include "injector.hpp"
 #include "mem_engine.hpp"
@@ -1162,7 +1163,9 @@ bool ConsoleIO::trigger_live_screenshot(std::string& detail_out) {
     return false;
 }
 
-static void delete_gallery_capture_cleanly(const std::string& path) {
+// Removes a screenshot this call created, so repeated captures cannot fill the gallery. Tries the console's content
+// API first (keeps its thumbnail database consistent), then plain unlink, and verifies the file is gone.
+static bool delete_gallery_capture_cleanly(const std::string& path) {
     if (!g_content_delete_by_path) {
         void* cd = dlopen("/system/common/lib/libSceContentDelete.sprx", RTLD_NOW);
         if (cd) {
@@ -1175,9 +1178,11 @@ static void delete_gallery_capture_cleanly(const std::string& path) {
             g_content_delete_by_path = reinterpret_cast<int32_t (*)(const char*)>(dlsym(cd, "sceContentDeleteByPath"));
         }
     }
-    if (g_content_delete_by_path) {
-        g_content_delete_by_path(path.c_str());
-    }
+    struct stat st{};
+    if (g_content_delete_by_path) g_content_delete_by_path(path.c_str());
+    if (stat(path.c_str(), &st) != 0) return true;   // gone
+    unlink(path.c_str());                            // the content API did not remove it: plain delete
+    return stat(path.c_str(), &st) != 0;
 }
 
 bool ConsoleIO::capture_screen(bool hash_only, int crop_x, int crop_y, int crop_w, int crop_h,
@@ -1259,8 +1264,10 @@ bool ConsoleIO::capture_screen(bool hash_only, int crop_x, int crop_y, int crop_
         out.bytes = std::move(data);
     }
     // If we triggered a fresh capture, cleanly delete it from the PS5 gallery so it leaves zero clutter!
-    if (trigger_new && path != prev_path) {
-        delete_gallery_capture_cleanly(path);
+    if (capture_policy::deletable(path, out.fresh)) {
+        bool gone = delete_gallery_capture_cleanly(path);
+        LogHub::instance().push("capture", gone ? "INFO" : "WARN",
+                                (gone ? "deleted the screenshot after reading it: " : "could NOT delete the screenshot: ") + path);
     }
     return true;
 }
