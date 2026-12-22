@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common.hpp"
+#include "attempt_limiter.hpp"
 #include <sys/types.h>
 #include <unordered_set>
 
@@ -26,8 +27,9 @@ public:
     bool set_unsafe_mode(bool enabled);
     bool disable_autoload_flags();
 
-    // Constant-time compare; an empty stored key rejects everything (fail closed)
-    bool check_api_key(const std::string& candidate) const;
+    // Constant-time compare; an empty stored key rejects everything (fail closed).
+    // `client` (peer IP, see peer_address()) keys the lockout, so one noisy host cannot lock out the owner.
+    bool check_api_key(const std::string& candidate, const std::string& client = "") const;
 
     // Filesystem write/delete/rename whitelist (/data/ and /mnt/usb0/ only)
     bool canonicalize_path(const std::string& raw, std::string& out) const;
@@ -53,9 +55,11 @@ private:
 
     mutable pthread_mutex_t mu_ = PTHREAD_MUTEX_INITIALIZER;
     DaemonConfig cfg_;
-    mutable int failed_attempts_ = 0;
-    mutable time_t locked_until_ = 0;
+    mutable AttemptLimiter limiter_;
     std::unordered_set<std::string> backed_up_titles_;
 };
+
+// Dotted-quad address of the peer of a connected socket ("" if unknown / not IPv4).
+std::string peer_address(int fd);
 
 } // namespace ps5mod

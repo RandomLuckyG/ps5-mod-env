@@ -1,8 +1,12 @@
 #include "safety.hpp"
+#include "path_policy.hpp"
 #include "log_hub.hpp"
 #include "vfs_save.hpp"
 
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <time.h>
@@ -43,12 +47,13 @@ static time_t monotonic_seconds() {
     return ts.tv_sec;
 }
 
-// 5 wrong PINs lock all access for 60 s (at most ~7000 guesses a day)
-bool SafetyGuard::check_api_key(const std::string& candidate) const {
+// 5 wrong PINs from one client lock that client for 60 s; 30 wrong PINs from anyone within
+// 10 minutes lock everybody for 60 s (see attempt_limiter.hpp).
+bool SafetyGuard::check_api_key(const std::string& candidate, const std::string& client) const {
     MutexGuard g(&mu_);
     if (candidate.empty()) return false;  // no attempt, not a guess
-    const time_t now = monotonic_seconds();
-    if (now < locked_until_) return false;
+    const int64_t now = static_cast<int64_t>(monotonic_seconds());
+    if (!limiter_.allowed(client, now)) return false;
     const std::string& key = cfg_.api_key;
     if (key.empty()) return false;
     unsigned char diff = candidate.size() == key.size() ? 0 : 1;
@@ -56,15 +61,24 @@ bool SafetyGuard::check_api_key(const std::string& candidate) const {
         diff |= static_cast<unsigned char>(key[i] ^ candidate[i]);
     }
     if (diff == 0) {
-        failed_attempts_ = 0;
+        limiter_.record_success(client);
         return true;
     }
-    if (++failed_attempts_ >= 5) {
-        failed_attempts_ = 0;
-        locked_until_ = now + 60;
-        LogHub::instance().push("safety", "WARN", "5 wrong PINs: access locked for 60 s");
+    if (limiter_.record_failure(client, now)) {
+        LogHub::instance().push("safety", "WARN",
+            "Too many wrong PINs from " + (client.empty() ? std::string("unknown") : client) + ": access locked for 60 s");
     }
     return false;
+}
+
+std::string peer_address(int fd) {
+    struct sockaddr_in sa;
+    socklen_t len = sizeof(sa);
+    memset(&sa, 0, sizeof(sa));
+    if (getpeername(fd, reinterpret_cast<struct sockaddr*>(&sa), &len) != 0 || sa.sin_family != AF_INET) return "";
+    char buf[INET_ADDRSTRLEN] = {0};
+    if (!inet_ntop(AF_INET, &sa.sin_addr, buf, sizeof(buf))) return "";
+    return buf;
 }
 
 SafetyGuard& SafetyGuard::instance() {
@@ -175,75 +189,17 @@ bool SafetyGuard::disable_autoload_flags() {
 }
 
 bool SafetyGuard::canonicalize_path(const std::string& raw, std::string& out) const {
-    if (raw.empty() || raw[0] != '/') return false;
-    // Reject embedded NUL or backslashes
-    for (char c : raw) {
-        if (c == '\0' || c == '\\') return false;
-    }
-    std::vector<std::string> parts;
-    size_t i = 0;
-    while (i < raw.size()) {
-        while (i < raw.size() && raw[i] == '/') ++i;
-        if (i >= raw.size()) break;
-        size_t j = i;
-        while (j < raw.size() && raw[j] != '/') ++j;
-        std::string seg = raw.substr(i, j - i);
-        if (seg == ".") {
-            // skip
-        } else if (seg == "..") {
-            if (parts.empty()) return false; // traversal above root
-            parts.pop_back();
-        } else {
-            parts.push_back(std::move(seg));
-        }
-        i = j;
-    }
-    out = "/";
-    for (size_t k = 0; k < parts.size(); ++k) {
-        if (k > 0) out.push_back('/');
-        out += parts[k];
-    }
-    return true;
-}
-
-static bool has_prefix_dir(const std::string& canon, const char* dir) {
-    size_t dlen = strlen(dir);
-    if (canon.size() < dlen) return false;
-    if (canon.compare(0, dlen, dir) != 0) return false;
-    return canon.size() == dlen || canon[dlen] == '/';
+    return path_policy::canonicalize(raw, out);
 }
 
 bool SafetyGuard::is_write_path_allowed(const std::string& raw, std::string& canon_out,
                                         std::string& err_reason) const {
-    if (!canonicalize_path(raw, canon_out)) {
-        err_reason = "Invalid or non-absolute path";
-        return false;
-    }
-    // Explicitly hard-block system partitions even if someone tries weird symlinks
-    if (has_prefix_dir(canon_out, "/system") ||
-        has_prefix_dir(canon_out, "/system_ex") ||
-        has_prefix_dir(canon_out, "/preinst") ||
-        has_prefix_dir(canon_out, "/preinst2") ||
-        has_prefix_dir(canon_out, "/dev") ||
-        has_prefix_dir(canon_out, "/update")) {
-        err_reason = "System partition is hard-blocked against writes";
-        return false;
-    }
-    // Strict whitelist: ONLY /data/ and /mnt/usb0/
-    if (has_prefix_dir(canon_out, "/data") || has_prefix_dir(canon_out, "/mnt/usb0")) {
-        return true;
-    }
-    err_reason = "Writes are strictly whitelisted to /data/ and /mnt/usb0/";
-    return false;
+    return path_policy::write_allowed(raw, canon_out, err_reason);
 }
 
 bool SafetyGuard::is_read_path_allowed(const std::string& raw, std::string& canon_out,
                                        std::string& err_reason) const {
-    if (!canonicalize_path(raw, canon_out)) {
-        err_reason = "Invalid or non-absolute path";
-        return false;
-    }
-    return true;
+    return path_policy::read_allowed(raw, canon_out, err_reason);
 }
 
 bool SafetyGuard::is_game_process(const std::string& title_id) const {

@@ -11,6 +11,7 @@ struct HttpRequest {
     std::unordered_map<std::string, std::string> headers;
     std::unordered_map<std::string, std::string> params;
     std::string body;
+    std::string peer;  // client IPv4 address, "" if unknown
 };
 
 struct HttpResponse {

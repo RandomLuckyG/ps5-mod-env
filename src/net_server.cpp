@@ -327,6 +327,12 @@ void NetServer::handle_http_client(int fd) {
     size_t hdr_end = std::string::npos;
     size_t content_length = 0;
     constexpr size_t kMaxBody = 32 * 1024 * 1024;
+    // Bodies above this size are only read after the PIN in X-API-Key checks out, so an
+    // unauthenticated client cannot make the daemon buffer tens of MB per connection.
+    constexpr size_t kMaxPreAuthBody = 64 * 1024;
+    std::string key_header;
+    bool preauth_rejected = false;
+    const std::string peer = peer_address(fd);
 
     while (raw.size() < kMaxBody + 64 * 1024) {
         ssize_t n = recv(fd, buf, sizeof(buf), 0);
@@ -342,6 +348,15 @@ void NetServer::handle_http_client(int fd) {
                     size_t nl = hdrs.find("\r\n", p);
                     if (nl == std::string::npos) nl = hdrs.size();
                     std::string line = hdrs.substr(p, nl - p);
+                    if (line.size() > 10) {
+                        std::string lowk = line.substr(0, 10);
+                        for (char& c : lowk) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+                        if (lowk == "x-api-key:") {
+                            key_header = line.substr(10);
+                            while (!key_header.empty() && isspace(static_cast<unsigned char>(key_header.front())))
+                                key_header.erase(0, 1);
+                        }
+                    }
                     if (line.size() > 15) {
                         std::string low = line.substr(0, 15);
                         for (char& c : low) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
@@ -352,6 +367,11 @@ void NetServer::handle_http_client(int fd) {
                     p = nl + 2;
                 }
                 if (content_length > kMaxBody) break;
+                if (content_length > kMaxPreAuthBody &&
+                    !SafetyGuard::instance().check_api_key(key_header, peer)) {
+                    preauth_rejected = true;
+                    break;
+                }
                 if (raw.size() >= hdr_end + 4 + content_length) break;
             }
         } else if (raw.size() >= hdr_end + 4 + content_length) {
@@ -362,6 +382,7 @@ void NetServer::handle_http_client(int fd) {
     if (hdr_end == std::string::npos) return;
 
     HttpRequest req;
+    req.peer = peer;
     size_t first_nl = raw.find("\r\n");
     std::string req_line = raw.substr(0, first_nl);
     size_t sp1 = req_line.find(' ');
@@ -407,7 +428,11 @@ void NetServer::handle_http_client(int fd) {
 
     // Never act on a truncated or oversized body (a partial PUT must not reach disk)
     HttpResponse resp;
-    if (content_length > kMaxBody) {
+    if (preauth_rejected) {
+        resp.status = 401;
+        resp.body = err_resp("E_UNAUTHORIZED",
+            "Bodies over 64 KB need a valid 6-digit PIN in X-API-Key before they are read.");
+    } else if (content_length > kMaxBody) {
         resp.status = 413;
         resp.body = err_resp("E_TOO_LARGE", "Request body exceeds 32 MB; use FTP :1337");
     } else if (req.body.size() != content_length) {
@@ -606,7 +631,7 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     if (key.empty() && req.method == "GET" && req.path.compare(0, 8, "/capture") == 0 && req.params.count("key")) {
         key = req.params.at("key");
     }
-    if (!SafetyGuard::instance().check_api_key(key)) {
+    if (!SafetyGuard::instance().check_api_key(key, req.peer)) {
         resp.status = 401;
         resp.body = err_resp("E_UNAUTHORIZED",
             "Send the 6-digit PIN in X-API-Key (startup notification, or config.json). 5 wrong tries lock access for 60 s.");
@@ -1976,7 +2001,7 @@ void NetServer::handle_bin_client(int fd) {
     while (read_line(cmd_line)) {
         if (cmd_line == "QUIT") break;
         if (!authed) {
-            if (cmd_line.compare(0, 5, "AUTH ") != 0 || !SafetyGuard::instance().check_api_key(cmd_line.substr(5))) break;
+            if (cmd_line.compare(0, 5, "AUTH ") != 0 || !SafetyGuard::instance().check_api_key(cmd_line.substr(5), peer_address(fd))) break;
             authed = true;
         }
         if (cmd_line.compare(0, 4, "AUTH") == 0) {

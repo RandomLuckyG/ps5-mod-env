@@ -276,7 +276,7 @@ void FtpServer::handle_client(int ctrl_fd) {
         if (cmd == "USER") {
             ftp_send(ctrl_fd, "331 Password required (PIN)\r\n");
         } else if (cmd == "PASS") {
-            authed = SafetyGuard::instance().check_api_key(arg);
+            authed = SafetyGuard::instance().check_api_key(arg, peer_address(ctrl_fd));
             if (!authed) {
                 ftp_send(ctrl_fd, "530 Wrong PIN\r\n");
                 break;

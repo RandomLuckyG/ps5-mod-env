@@ -7,7 +7,6 @@ falling back cleanly to llvm-objdump/objdump and Windows WIC .NET PresentationCo
 """
 
 import argparse
-import base64
 import json
 import os
 import re
@@ -116,9 +115,13 @@ class PS5Client:
     def bin_stream_command(self, cmd: str) -> bytes:
         with socket.create_connection((self.host, self.bin_port), timeout=self.timeout) as sock:
             if self.api_key:
-                sock.sendall(f"AUTH {self.api_key}\n".encode("utf-8"))
-                if self._recv_exact(sock, 3) != b"OK\n":
-                    raise ConnectionError("PS5 rejected the API key")
+                sock.sendall(f"AUTH {self.api_key}\n".encode())
+                try:
+                    ack = self._recv_exact(sock, 3)
+                except EOFError:
+                    ack = b""  # the daemon closes the socket on a wrong PIN or while locked out
+                if ack != b"OK\n":
+                    raise ConnectionError("PS5 rejected the API key (wrong PIN, or locked out for 60 s)")
             sock.sendall((cmd.strip() + "\n").encode("utf-8"))
             hdr = self._recv_exact(sock, 8)
             length = struct.unpack("<Q", hdr)[0]
@@ -215,7 +218,7 @@ class PS5Client:
         # Streamed to disk: an image can be hundreds of MB, and a short transfer is an error
         with socket.create_connection((self.host, self.bin_port), timeout=max(self.timeout, 60)) as sock:
             if self.api_key:
-                sock.sendall(f"AUTH {self.api_key}\n".encode("utf-8"))
+                sock.sendall(f"AUTH {self.api_key}\n".encode())
                 if self._recv_exact(sock, 3) != b"OK\n":
                     raise ConnectionError("PS5 rejected the API key")
             sock.sendall((cmd + "\n").encode("utf-8"))
@@ -1332,7 +1335,7 @@ def ftp_transfer(host: str, pin: str, direction: str, local: str, remote: str,
             total = os.path.getsize(local)
             pr = _Progress(remote, total, quiet=quiet)
             try:
-                f.voidcmd("ALLO %d" % total)
+                f.voidcmd(f"ALLO {total}")
             except Exception:
                 pass
             with open(local, "rb") as fh:
