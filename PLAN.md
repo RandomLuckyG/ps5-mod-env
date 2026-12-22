@@ -559,3 +559,14 @@ inside the game process: `hello plugin started`, `abi=0x1`, `caps=0xf`, `aob_res
 offset), and `hook_result(expect -3)=0xfffffffffffffffd` (the in-process hook is refused as designed). So the earlier failure was only the missing
 directory: the game process may write files into a directory the daemon creates, but it could not create it. Whether the on-screen notification
 appeared was not observed. The plugin is still loaded in the running game (never unloaded). Item 9 (`probe`) not run.
+
+### Console session, item 9 (`sdk/experiments/probe` inside Stormboy) - PASSED
+
+Virtual pad opened and a neutral state (no buttons) injected so the state file exists; `probe.sprx` manual-mapped (`healthy_500ms`, `HEALTHY` listed
+with hello). `probe.log`: `1 file log` PASS, `2 notification` PASS (the call returned OK; whether it was visible on screen was not observed),
+`3 virtual pad file` PASS (`pad.buttons=0`), `4 pattern search` PASS, `abi=0x1`, `caps=0xf`, `probe finished`. Game and daemon still up; pad closed.
+Both plugins stay loaded until the game is closed.
+
+Status of the console checklist: 1-5, 7, 8, 9 PASSED. Item 6 (backup-warning failure path) was not forced (only the success path was seen:
+an automatic backup was made on the first write, no warning). Items 11-13 not run. Because item 6 is open, the gate for the VFS experiment
+("tests 1-9 pass") is met except for that one; the owner decides whether to treat it as met.
