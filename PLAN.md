@@ -529,3 +529,12 @@ Deployed the ELF containing `ba73323`, `0587fd2` and `e7086b4` (1,067,128 bytes)
 - Per the session rules: no retry, no redeploy, no reboot. Items 6, 8, 9 were not run. Item 6 (backup-warning path) cannot be forced without breaking the disk.
 - Open: why a chunked refinement over 16.7 M candidates blocks (candidate causes: a blocking kernel read in `read_mem` on an unreadable chunk, or lock held
   while reading; not yet reproduced on PC). The snapshot file under `/data/ps5_mod_env/scan/` stays until the next reset or daemon start.
+
+### Console session, item 7 repeated after a console restart - PASSED
+
+Console restarted by the owner, daemon redeployed (same ELF, 1,067,128 bytes), Stormboy launched through `/console/launch`.
+`scan_snapshot_live.py --cap-mb 64 --yes`: first scan snapshot engine, 67,076,096 of 145,358,848 bytes scanned, truncated, 16,769,024 candidates;
+`unchanged` refinement 16,765,276 (not larger); `snapshot.bin` gone after `/scan/reset`; ALL PASS; daemon and game still up afterwards.
+The earlier failed run (refinement without an answer, daemon unresponsive) was NOT reproduced and its cause is unknown; do not treat the
+refinement as proven for larger caps (512 MB not tried).
+Still not run: items 6 (cannot be forced safely), 8, 9, 11-13.
