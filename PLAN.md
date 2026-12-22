@@ -284,6 +284,27 @@ NOT VERIFIED ON CONSOLE: the full live suite (`python host/tests/test_api_contra
 one request per area (e.g. `/ai/snapshot`, `/fs`, `/proc/list`, `/mem/read`, `/scan/value`, `/hook/list`, `/debug/regs`,
 `/watchpoint/set`, `/exec/call`, `/sprx/list`, `/patch/list`, `/save/list`, `/perf`, `/selftest/run`).
 
+## Stage 4 result (branch `stage-4-sdk`)
+
+Done:
+- `sdk/`: versioned C ABI (`ps5mod.h`, 1.0), static library `libps5mod.a`, `hello` example, `probe` experiment plugin,
+  Makefile for the PS5 payload SDK. Builds clean; both `.sprx` pass the host NID auditor
+  (imports: `open close read write mkdir sceKernelSendNotificationRequest`).
+- Pure logic (log line, log path, pattern parse/search, pad file parse) in `sdk/src/ps5mod_core.h`, tested on PC with
+  65 checks (`tests/cpp/test_sdk_core.cpp`), also under ASan/UBSan.
+- `host/ps5mod/` Python package (`PS5Client`, `verify_sprx`, `convert_screenshot`); `ps5_ai_bridge.py` re-exports them,
+  so the CLI, MCP server and existing tests are unchanged. `pyproject.toml` can build it.
+- `docs/openapi.json` generated from the daemon sources (`tests/gen_openapi.py`), drift-checked by `tests/test_openapi.py`.
+- `docs/SDK_DESIGN.md`: constraints, daemon-mediated hook design and authentication model, console probe experiment.
+Decisions:
+- Hooks are **design only**: `ps5mod_hook_*` return `PS5MOD_E_UNSUPPORTED`, `PS5MOD_CAP_HOOKS` is never set. Owner decision 4
+  asked for the auth design before stage-4 code; the autonomous-run rule replaced stopping, so the design is written
+  (docs/SDK_DESIGN.md) and no hook code exists. Please review it before stage 4 gets a daemon part.
+- No allocation / printf in the plugin library (libkernel-only imports), one log file at a time.
+- OpenAPI lists the fields a handler reads inside its own route block (not the pid helper); no invented descriptions.
+NOT VERIFIED ON CONSOLE: file log from inside a game, notification from a plugin, virtual-pad file read, whether the
+`.sprx` loads at all. Console test: run `sdk/experiments/probe` as described in `docs/SDK_DESIGN.md`.
+
 ## Owner decisions (2026-12-22)
 
 1. Stage 0 committed on `stage-0-foundation`, no push.

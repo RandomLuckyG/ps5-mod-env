@@ -21,6 +21,11 @@ versions follow [SemVer](https://semver.org/).
 
 - Save backup: the automatic first-write backup no longer reports success when it failed. A failed backup is retried (every 60 s at most) instead of being marked done, copy errors (disk full) count as failures, "no save data" is not a failure, and every successful write/patch/inject response carries `backup_warning` while the title is not covered. The write still proceeds (the backup is a safety net, not a gate). **Not verified on a console.**
 
+### Added (stage 4)
+- `sdk/`: plugin SDK 1.0 (C ABI, file log, notification, pattern search, virtual-pad read; hooks declared but unsupported), `hello` example and `probe` experiment plugin. Pure logic unit-tested on PC; **not verified on a console**.
+- `host/ps5mod/` Python package (`PS5Client`, `verify_sprx`, `convert_screenshot`); the CLI/MCP bridge re-exports it unchanged.
+- `docs/openapi.json` generated from the daemon sources with a drift test; `docs/SDK_DESIGN.md`.
+
 ### Security
 - HTTP: request bodies over 64 KB are now read only after the PIN in `X-API-Key` is verified. Before, an unauthenticated client could make the daemon buffer up to 32 MB per connection (16 connections) before getting a 401. Built with ps5-payload-sdk and verified on a console: an unauthenticated 10 MB `PUT` is rejected instantly with 401.
 

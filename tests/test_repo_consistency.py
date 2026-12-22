@@ -23,7 +23,7 @@ class PortsSync(unittest.TestCase):
     def test_default_ports_agree(self):
         http = re.search(r"http_port = (\d+)", read("src/safety.hpp")).group(1)
         binp = re.search(r"bin_port = (\d+)", read("src/safety.hpp")).group(1)
-        bridge = read("host/ps5_ai_bridge.py")
+        bridge = read("host/ps5mod/client.py")
         self.assertIn(f"http_port: int = {http}", bridge)
         self.assertIn(f"bin_port: int = {binp}", bridge)
         readme = read("README.md")

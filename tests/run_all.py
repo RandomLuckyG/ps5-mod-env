@@ -36,7 +36,7 @@ def cpp_tests():
     for name in CPP_TESTS:
         exe = BUILD / (name + (".exe" if os.name == "nt" else ""))
         rc |= run([cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'src'}",
-                   ROOT / "tests" / "cpp" / f"{name}.cpp", "-o", exe, *LINK_ALL])
+                   f"-I{ROOT / 'sdk' / 'include'}", f"-I{ROOT / 'sdk' / 'src'}", ROOT / "tests" / "cpp" / f"{name}.cpp", "-o", exe, *LINK_ALL])
         if rc == 0:
             rc |= run([exe])
     return rc

@@ -40,7 +40,8 @@ def main():
     for src in sorted((ROOT / "tests" / "cpp").glob("*.cpp")):
         exe = OUT / (src.stem + (".exe" if os.name == "nt" else ""))
         cmd = [cxx, "-std=c++17", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-               "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", f"-I{ROOT / 'src'}", str(src), "-o", str(exe),
+               "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", f"-I{ROOT / 'src'}",
+               f"-I{ROOT / 'sdk' / 'include'}", f"-I{ROOT / 'sdk' / 'src'}", str(src), "-o", str(exe),
                *(LINK_NT if os.name == "nt" else LINK_POSIX)]
         print("+", src.name, flush=True)
         if subprocess.call(cmd, env=env) != 0:

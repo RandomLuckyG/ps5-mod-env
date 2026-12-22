@@ -8,3 +8,4 @@ host/profiles/
 .DS_Store
 Thumbs.db
 pkgs/
+sdk/build/
