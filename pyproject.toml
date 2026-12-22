@@ -10,7 +10,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 package-dir = {"" = "host"}
-packages = ["ps5mod", "ps5mod.port"]
+packages = ["ps5mod", "ps5mod.port", "ps5mod.agent"]
 py-modules = ["ps5_ai_bridge"]
 
 [tool.ruff]

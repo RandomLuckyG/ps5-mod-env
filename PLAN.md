@@ -354,6 +354,18 @@ it is gone; (3) same with a pre-existing destination file (original must come ba
 (or reboot) in the middle of enabling a package with a large file, restart, check `GET /mods/list` shows it not installed and
 the original is intact.
 
+## Stage 7 result (branch `stage-7-agent`)
+
+Done: `host/ps5mod/agent/` scripted runner (`python -m ps5mod.agent`), `docs/AGENT.md`. Ops over existing endpoints only
+(pad, screenshot, scan, scan_aob, read, watch, patch_probe, expect, wait, note); hard limits for steps, seconds and writes
+(writes default 0 and need both `allow_writes` in the task and `--max-writes`); kill file; atomic `state.json` + `log.jsonl`;
+cleanup on every exit path; resume from a restart point; an interrupted write step is never retried. 17 tests with a fake
+client (`host/tests/test_agent.py`): endpoint sequence, early stop, limits, kill, failure, exception, cleanup failure,
+resume, write budget persistence.
+Decisions: no LLM driver (the plan said only if the owner wants it); no `mem/write` op at all (only `patch_probe`, which
+reverts by itself and is rolled back at the end); freezes are not offered, so there is nothing to "clear" for them.
+NOT VERIFIED ON CONSOLE: everything. Console test: the supervised experiment in `docs/AGENT.md` (read-only task, kill file ready).
+
 ## Owner decisions (2026-12-22)
 
 1. Stage 0 committed on `stage-0-foundation`, no push.
