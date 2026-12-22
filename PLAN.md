@@ -478,3 +478,15 @@ Roots are resolved the same way, so a console where `/data` is itself a link kee
 (`tests/cpp/test_path_policy.cpp`). **NOT VERIFIED ON CONSOLE**: it depends on `realpath` behaviour of the real `/data` and `/mnt/usb0`; if
 `/data` resolved somewhere unexpected every write would be refused, so test a plain `PUT /fs` into `/data` first after deploying. A symlink
 leaf that points outside can no longer be deleted through the API (stricter than before).
+
+## Console session, second attempt (owner approved deploying without a prior backup) - STOPPED
+
+- Deployed the current ELF once; `/health` answered (version string 1.1.0, ports 9500/9501/1337). PIN accepted on the first authenticated call.
+- `POST /save/backup` for CUSA14233 succeeded (backup dir under `/data/ps5_mod_env/backups/CUSA14233/<ts>`; `/save/list` also shows
+  PPSA03671, PPSA23226, PPSA38500).
+- Downloading that backup over FTP (login with the PIN as password; one extra anonymous login probe was rejected as a wrong PIN) failed on
+  the first file (`sdimg_sce_sdmemory`, 0 bytes received): the control connection hit EOF, and afterwards ports 9500, 9501 and 1337 refused
+  connections while ping and `elfldr` (:9021) still answered. The daemon is gone (crash or exit); the console itself is up.
+- Per the session rules everything stopped there: tests 1-4 were NOT run, no retry, no redeploy, no reboot, Stormboy not launched.
+- Open questions for the next session: did the daemon die because of the FTP RETR of a large save image (new `send_stream` path, stage 1.2),
+  or because of the backup copy itself? The daemon log (klog / `/data/ps5_mod_env` logs) was not collected because the daemon is down.
