@@ -2,15 +2,13 @@
 """
 Automated API Contract & Host Tooling Test Suite for ps5_mod_env.
 
-Runs against an in-process faithful mock of ps5_mod_env.elf (REST 9080 + Binary TCP 9081)
+Runs against an in-process faithful mock of ps5_mod_env.elf (REST + binary TCP on localhost)
 by default, or against a live PS5 when --live --host <ip> --api-key <key> is passed.
 """
 
 import argparse
 import http.server
 import json
-import os
-import socket
 import socketserver
 import struct
 import subprocess
@@ -166,7 +164,7 @@ def start_mock_servers(state: MockPS5State):
             if parsed.path == "/ai/delta":
                 since = int(qs.get("since_id", ["0"])[0])
                 fhash = qs.get("frame_hash", [""])[0]
-                new_logs = [l for l in state.logs if l["id"] > since]
+                new_logs = [entry for entry in state.logs if entry["id"] > since]
                 skipped = (fhash == state.frame_hash)
                 return self._send(200, {"ok": True, "code": "E_OK", "data": {
                     "log_cursor": state.logs[-1]["id"],
@@ -544,7 +542,7 @@ class PS5ContractTests(unittest.TestCase):
             input=msgs, capture_output=True, text=True, timeout=10,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        lines = [json.loads(l) for l in proc.stdout.strip().splitlines()]
+        lines = [json.loads(ln) for ln in proc.stdout.strip().splitlines()]
         self.assertEqual(lines[0]["id"], 1)
         self.assertEqual(lines[1]["id"], 2)
         self.assertGreaterEqual(len(lines[1]["result"]["tools"]), 10)
@@ -552,7 +550,7 @@ class PS5ContractTests(unittest.TestCase):
     def test_12_wrong_api_key_rejected(self):
         bad = bridge.PS5Client(self.HOST, "wrong_key_0000000000000000000000", self.HTTP_PORT, self.BIN_PORT)
         self.assertEqual(bad.request_json("GET", "/ai/capabilities").get("code"), "E_UNAUTHORIZED")
-        with self.assertRaises(Exception):
+        with self.assertRaises(ConnectionError):
             bad.bin_stream_command("DUMP_EBOOT")
 
 

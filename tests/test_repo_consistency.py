@@ -1,0 +1,54 @@
+"""Guards against the docs/build files drifting away from the source of truth."""
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+class VersionSync(unittest.TestCase):
+    def test_versions_match(self):
+        make = re.search(r'PS5_MOD_ENV_VERSION=\\"([\d.]+)\\"', read("Makefile")).group(1)
+        cmake = re.search(r"project\(ps5_mod_env VERSION ([\d.]+)", read("CMakeLists.txt")).group(1)
+        common = re.search(r'#define PS5_MOD_ENV_VERSION "([\d.]+)"', read("src/common.hpp")).group(1)
+        self.assertEqual({make, cmake, common}, {make}, f"Makefile={make} CMake={cmake} common.hpp={common}")
+        self.assertIn(f"## [{make}]", read("CHANGELOG.md"), "CHANGELOG has no entry for the current version")
+
+
+class PortsSync(unittest.TestCase):
+    def test_default_ports_agree(self):
+        http = re.search(r"http_port = (\d+)", read("src/safety.hpp")).group(1)
+        binp = re.search(r"bin_port = (\d+)", read("src/safety.hpp")).group(1)
+        bridge = read("host/ps5_ai_bridge.py")
+        self.assertIn(f"http_port: int = {http}", bridge)
+        self.assertIn(f"bin_port: int = {binp}", bridge)
+        readme = read("README.md")
+        self.assertIn(f":{http}", readme)
+        self.assertIn(f":{binp}", readme)
+
+
+class SourcesListed(unittest.TestCase):
+    def test_every_cpp_is_in_both_build_systems(self):
+        srcs = sorted(p.name for p in (ROOT / "src").glob("*.cpp"))
+        make, cmake = read("Makefile"), read("CMakeLists.txt")
+        for s in srcs:
+            self.assertIn(f"src/{s}", make, f"{s} missing from Makefile")
+            self.assertIn(f"src/{s}", cmake, f"{s} missing from CMakeLists.txt")
+
+
+class NoUnsafeLibc(unittest.TestCase):
+    def test_no_banned_functions(self):
+        banned = re.compile(r"\b(strcpy|strcat|sprintf|vsprintf|gets)\s*\(")
+        for p in (ROOT / "src").glob("*.[ch]pp"):
+            for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                if line.lstrip().startswith("//"):
+                    continue
+                self.assertIsNone(banned.search(line), f"{p.name}:{n}: {line.strip()}")
+
+
+if __name__ == "__main__":
+    unittest.main()

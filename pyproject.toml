@@ -1,0 +1,14 @@
+[project]
+name = "ps5-mod-env-host"
+version = "1.1.0"
+description = "Host-side CLI / MCP bridge and tests for ps5_mod_env"
+requires-python = ">=3.9"
+
+[tool.ruff]
+line-length = 140
+target-version = "py39"
+extend-exclude = ["build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = ["E501", "UP006", "UP035", "UP007", "UP045"]
