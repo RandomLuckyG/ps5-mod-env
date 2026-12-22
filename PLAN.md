@@ -570,3 +570,15 @@ Both plugins stay loaded until the game is closed.
 Status of the console checklist: 1-5, 7, 8, 9 PASSED. Item 6 (backup-warning failure path) was not forced (only the success path was seen:
 an automatic backup was made on the first write, no warning). Items 11-13 not run. Because item 6 is open, the gate for the VFS experiment
 ("tests 1-9 pass") is met except for that one; the owner decides whether to treat it as met.
+
+### Console session, item 6 (backup-warning failure path) - PASSED
+
+Method: new optional config key `backup_root` (only paths inside `/data/ps5_mod_env/` are accepted, commit `5c5c447`), pointed below a regular file,
+so the copy fails without touching real data or the disk. `config.json` was backed up before the edit and restored byte for byte afterwards;
+the blocker file was deleted; the daemon was redeployed with the normal config.
+- First write (`POST /mem/write` into the daemon's private cave): HTTP ok, plus `backup_warning`: "The automatic save backup for CUSA14233 FAILED
+  (4 save file(s) could not be copied ...; 0 were copied). The change went ahead without a backup; back up your saves manually."; log line WARN in `safety`.
+- Second write: warning "failed earlier ... retrying in 60 s. This change is NOT covered by a fresh backup." (the failed title is not marked as done).
+- The real backups folder of CUSA14233 stayed at 14 entries during the test; with the normal config the next first write created a normal backup (15), no warning.
+- `exec/alloc_cave` alone does not trigger a backup (it is not a write to game memory).
+Checklist status: 1-9 all PASSED on the console; 11-13 not run. The VFS-experiment gate ("tests 1-9 pass") is met.
