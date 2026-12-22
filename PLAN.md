@@ -21,14 +21,14 @@ Update the **Status** table and the **Log** at the end after every stage.
 | Stage | Name | State |
 |---|---|---|
 | 0 | Foundation | committed on `stage-0-foundation` (not pushed); **stopped, waiting for owner report** |
-| 1 | Fix bugs | **done on PC** (branch `stage-1-fixes`), NOT VERIFIED ON CONSOLE |
+| 1 | Fix bugs | **done on PC** (branch `stage-1-fixes`); API contract, compat_check and FTP integrity PASSED on console |
 | 2 | Real tests | **done on PC** (branch `stage-2-tests`), NOT VERIFIED ON CONSOLE |
 | 3 | Structure (split dispatch) | **done on PC** (branch `stage-3-structure`), NOT VERIFIED ON CONSOLE |
-| 4 | SDK + Python package + OpenAPI | not started |
-| 5 | Patch porting (host) | not started |
-| 6 | Mod packages + real VFS redirects | not started |
-| 7 | Research agent | not started |
-| 8 | Lua runtime + crash diagnosis | not started |
+| 4 | SDK (v0.1 experimental) + Python package + OpenAPI | **done on PC** (`stage-4-sdk`), NOT VERIFIED ON CONSOLE |
+| 5 | Patch porting (host) | **done on PC** (`stage-5-port`), NOT VERIFIED ON CONSOLE |
+| 6 | Mod packages (VFS: design + experiment only, gated on console tests 1-9) | **done on PC** (`stage-6-packages`); `/mods/*` PASSED on console |
+| 7 | Research agent | **done on PC** (`stage-7-agent`), NOT VERIFIED ON CONSOLE |
+| 8 | Lua (postponed, design only) + crash diagnosis | **done on PC** (`stage-8-lua`), NOT VERIFIED ON CONSOLE |
 
 ### Stage 0: foundation (committed on `stage-0-foundation`, not pushed)
 

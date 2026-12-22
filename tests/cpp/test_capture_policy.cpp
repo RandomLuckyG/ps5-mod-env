@@ -27,6 +27,12 @@ int main() {
     CHECK(!deletable("/user/av_contents/video/x.png", true));                // other content folder
     CHECK(!deletable("/user/av_contents/photoX/x.png", true));               // prefix trick
     CHECK(!deletable("/data/x.png", true) && !deletable("", true) && !deletable("x.png", true));
+    {
+        auto v = ps5mod::capture_policy::sidecars("/user/av_contents/photo/N/C/1/a_b.jxr", true);
+        CHECK(v.size() == 2 && v[0] == "/user/av_contents/photo/N/C/1/a_b.meta" && v[1] == "/user/av_contents/photo/N/C/1/a_b.dat");
+        CHECK(ps5mod::capture_policy::sidecars("/user/av_contents/photo/N/C/1/a_b.jxr", false).empty());
+        CHECK(ps5mod::capture_policy::sidecars("/data/a.jxr", true).empty());
+    }
     printf("%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

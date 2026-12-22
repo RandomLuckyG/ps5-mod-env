@@ -5,6 +5,7 @@
 // console's capture folders. Pure logic, tested on a PC (tests/cpp/test_capture_policy.cpp).
 
 #include <string>
+#include <vector>
 
 namespace ps5mod {
 namespace capture_policy {
@@ -25,6 +26,18 @@ inline bool deletable(const std::string& path, bool created_by_this_call) {
     if (!under) return false;
     if (path.find("..") != std::string::npos || path.find('\0') != std::string::npos || path.find("//") != std::string::npos) return false;
     return ends_with(path, ".jxr") || ends_with(path, ".png") || ends_with(path, ".jpg") || ends_with(path, ".jpeg");
+}
+
+// The console keeps "<stem>.meta" and "<stem>.dat" next to every screenshot. They belong to the screenshot we
+// created, so they go with it (same folder, same stem, only these two extensions; empty if the image is not deletable).
+inline std::vector<std::string> sidecars(const std::string& path, bool created_by_this_call) {
+    std::vector<std::string> out;
+    if (!deletable(path, created_by_this_call)) return out;
+    size_t dot = path.find_last_of('.');
+    std::string stem = path.substr(0, dot);
+    out.push_back(stem + ".meta");
+    out.push_back(stem + ".dat");
+    return out;
 }
 
 }  // namespace capture_policy

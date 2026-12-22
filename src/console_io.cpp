@@ -1266,6 +1266,7 @@ bool ConsoleIO::capture_screen(bool hash_only, int crop_x, int crop_y, int crop_
     // If we triggered a fresh capture, cleanly delete it from the PS5 gallery so it leaves zero clutter!
     if (capture_policy::deletable(path, out.fresh)) {
         bool gone = delete_gallery_capture_cleanly(path);
+        for (const std::string& side : capture_policy::sidecars(path, out.fresh)) unlink(side.c_str());
         LogHub::instance().push("capture", gone ? "INFO" : "WARN",
                                 (gone ? "deleted the screenshot after reading it: " : "could NOT delete the screenshot: ") + path);
     }
