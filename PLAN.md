@@ -305,6 +305,30 @@ Decisions:
 NOT VERIFIED ON CONSOLE: file log from inside a game, notification from a plugin, virtual-pad file read, whether the
 `.sprx` loads at all. Console test: run `sdk/experiments/probe` as described in `docs/SDK_DESIGN.md`.
 
+## Stage 5 result (branch `stage-5-port`)
+
+Done: `host/ps5mod/port/` (`python -m ps5mod.port OLD NEW PATCH.xml --new-app-ver V -o OUT.xml --report R.json`).
+- Evidence ladder per patch line: masked signature (rel32 and RIP-relative disp32 wildcarded) grown from the patch bytes to
+  +-96 bytes while it stays unique at the same place; string cross-reference vote (LEA to a printable string near the site);
+  anchor vote (distinct fixed byte runs). Confidence is stated per line with the evidence list.
+- Statuses: `relocated` (>= 0.8, written to the XML), `candidate` (below the threshold, review by hand, NOT written),
+  `unresolved` (with reason: ambiguous copies, no evidence, conflicting evidence, bad line).
+- Safety: a block with every line relocated gets the new `AppVer`; a block with any line not ported keeps the OLD `AppVer`
+  (the daemon will not apply it to the new version) and the failed lines stay as comments. `mask`/`mask_jump32` lines are
+  only checked (must match exactly once in the new image), never rewritten. Low-information windows (all NOP / zero padding)
+  are never accepted.
+- Synthetic ground truth (`host/tests/synth_image.py`, no real game data): on 3 seeds x 240 unchanged sites,
+  relocated 210-223, **wrong 0**, candidate 6-24, unresolved 3-9; edited instructions are never relocated; identical
+  copies are reported ambiguous. Speed: 0.06 s per site on a 40 MB image (anchor search), the string index is built lazily.
+Decisions: no disassembler dependency (linear heuristic mask; a desync can only loosen a signature, and the patch bytes are
+always compared exactly); function-similarity hashing was replaced by the anchor vote because it needs no instruction
+decoder; call-xref evidence was not built (needs a reliable decoder). Dumps are assumed to start at the image base
+(what `DUMP_EBOOT` returns); `--old-base/--new-base` cover other layouts.
+NOT VERIFIED ON REAL DATA: no real old/new title dumps were available (owner has not provided any). Needed from the owner:
+two versions of one title (dump each with `DUMP_EBOOT` or from the game files), plus 3 patches whose new addresses are known
+from a published patch for the new version; then run the CLI and compare. Console part: none for the tool itself
+(host only); applying a ported XML to the game is the usual `/patch/xml` flow and is NOT VERIFIED.
+
 ## Owner decisions (2026-12-22)
 
 1. Stage 0 committed on `stage-0-foundation`, no push.
