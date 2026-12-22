@@ -1,4 +1,5 @@
 #include "injector.hpp"
+#include "elf_validate.hpp"
 #include <errno.h>
 #include <algorithm>
 #include <map>
@@ -109,128 +110,63 @@ static bool read_file_bytes(const std::string& path, std::vector<uint8_t>& out) 
 // Manual ELF64 mapping fallback with PT_LOAD copy + R_X86_64_RELATIVE / JMP_SLOT resolution
 bool Injector::manual_map_elf(pid_t pid, const std::vector<uint8_t>& elf_bytes,
                               uint64_t& base_out, std::string& err_code, std::string& err_hint) {
+    // 1. Validate everything BEFORE touching the game (see elf_validate.hpp, fuzzed under ASan/UBSan).
+    elfv::Error verr;
     size_t elf_off = 0;
-    // Unwrap FSELF header if present (magic 0x1D3D154F -> locate embedded \x7fELF)
-    if (elf_bytes.size() >= 4 &&
-        elf_bytes[0] == 0x4F && elf_bytes[1] == 0x15 && elf_bytes[2] == 0x3D && elf_bytes[3] == 0x1D) {
-        bool found = false;
-        for (size_t i = 0x20; i + sizeof(Elf64_Ehdr) < elf_bytes.size(); i += 4) {
-            if (elf_bytes[i] == 0x7F && elf_bytes[i + 1] == 'E' &&
-                elf_bytes[i + 2] == 'L' && elf_bytes[i + 3] == 'F') {
-                elf_off = i;
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            err_code = "E_FSELF_PARSE";
-            err_hint = "FSELF container does not contain an uncompressed ELF64 image";
-            return false;
-        }
+    if (!elfv::unwrap_fself(elf_bytes.data(), elf_bytes.size(), &elf_off, verr)) {
+        err_code = verr.code;
+        err_hint = verr.hint;
+        return false;
     }
-
-    if (elf_off + sizeof(Elf64_Ehdr) > elf_bytes.size()) {
-        err_code = "E_ELF_INVALID";
-        err_hint = "File too small for ELF64 header";
+    elfv::Model model;
+    if (!elfv::parse(elf_bytes.data() + elf_off, elf_bytes.size() - elf_off, model, verr)) {
+        err_code = verr.code;
+        err_hint = verr.hint;
         return false;
     }
 
-    const uint8_t* base_ptr = elf_bytes.data() + elf_off;
-    size_t elf_len = elf_bytes.size() - elf_off;
-    auto* eh = reinterpret_cast<const Elf64_Ehdr*>(base_ptr);
-    if (memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0 || eh->e_ident[EI_CLASS] != ELFCLASS64) {
-        err_code = "E_ELF_INVALID";
-        err_hint = "Not a valid ELF64 binary";
-        return false;
-    }
-
-    uint64_t max_vaddr = 0;
-    const Elf64_Phdr* phdrs = reinterpret_cast<const Elf64_Phdr*>(base_ptr + eh->e_phoff);
-    for (uint16_t i = 0; i < eh->e_phnum; ++i) {
-        if (phdrs[i].p_type == PT_LOAD) {
-            uint64_t end = phdrs[i].p_vaddr + phdrs[i].p_memsz;
-            if (end > max_vaddr) max_vaddr = end;
-        }
-    }
-    if (max_vaddr == 0 || max_vaddr > 16ULL * 1024 * 1024) {
-        err_code = "E_ELF_SIZE";
-        err_hint = "Invalid PT_LOAD span for manual mapping";
-        return false;
-    }
-
-    // Allocate private executable region via remote mmap
+    // 2. Allocate the private region in the game. From here until module_start has run, every failure
+    //    releases it again; after module_start has run it is never freed (the plugin may own threads/hooks).
     uint64_t remote_base = 0;
-    size_t map_len = (static_cast<size_t>(max_vaddr) + 0x3FFF) & ~0x3FFFULL;
+    const size_t map_len = model.image.size();
     if (!MemEngine::instance().alloc_private_trampoline(pid, map_len, remote_base, err_code, err_hint)) {
         return false;
     }
-
-    std::vector<uint8_t> image(map_len, 0);
-    for (uint16_t i = 0; i < eh->e_phnum; ++i) {
-        if (phdrs[i].p_type == PT_LOAD && phdrs[i].p_offset + phdrs[i].p_filesz <= elf_len) {
-            memcpy(image.data() + phdrs[i].p_vaddr, base_ptr + phdrs[i].p_offset, phdrs[i].p_filesz);
-        }
-    }
-
-    // Process PT_DYNAMIC relocations (R_X86_64_RELATIVE & JMP_SLOT via libkernel dlsym)
-    uint64_t rela_off = 0, rela_sz = 0, jmprel_off = 0, jmprel_sz = 0;
-    uint64_t symtab_off = 0, strtab_off = 0;
-    for (uint16_t i = 0; i < eh->e_phnum; ++i) {
-        if (phdrs[i].p_type == PT_DYNAMIC && phdrs[i].p_offset + phdrs[i].p_filesz <= elf_len) {
-            auto* dyn = reinterpret_cast<const Elf64_Dyn*>(base_ptr + phdrs[i].p_offset);
-            size_t count = phdrs[i].p_filesz / sizeof(Elf64_Dyn);
-            for (size_t d = 0; d < count && dyn[d].d_tag != DT_NULL; ++d) {
-                switch (dyn[d].d_tag) {
-                    case DT_RELA:     rela_off = dyn[d].d_un.d_ptr; break;
-                    case DT_RELASZ:   rela_sz = dyn[d].d_un.d_val; break;
-                    case DT_JMPREL:   jmprel_off = dyn[d].d_un.d_ptr; break;
-                    case DT_PLTRELSZ: jmprel_sz = dyn[d].d_un.d_val; break;
-                    case DT_SYMTAB:   symtab_off = dyn[d].d_un.d_ptr; break;
-                    case DT_STRTAB:   strtab_off = dyn[d].d_un.d_ptr; break;
-                }
-            }
-        }
-    }
-
-    uint32_t lk_handle = 0;
-    kernel_dynlib_handle(pid, "libkernel.sprx", &lk_handle);
-
-    std::string unresolved;
-    auto apply_rela_table = [&](uint64_t tbl_vaddr, uint64_t tbl_sz) {
-        if (!tbl_vaddr || !tbl_sz || tbl_vaddr + tbl_sz > image.size()) return;
-        auto* rels = reinterpret_cast<const Elf64_Rela*>(image.data() + tbl_vaddr);
-        size_t n = tbl_sz / sizeof(Elf64_Rela);
-        for (size_t i = 0; i < n; ++i) {
-            uint32_t rtype = ELF64_R_TYPE(rels[i].r_info);
-            uint32_t rsym  = ELF64_R_SYM(rels[i].r_info);
-            if (rels[i].r_offset + 8 > image.size()) continue;
-            if (rtype == R_X86_64_RELATIVE) {
-                uint64_t val = remote_base + static_cast<uint64_t>(rels[i].r_addend);
-                memcpy(image.data() + rels[i].r_offset, &val, 8);
-            } else if ((rtype == 7 /* R_X86_64_JMP_SLOT */ || rtype == 6 /* R_X86_64_GLOB_DAT */ ||
-                        rtype == 1 /* R_X86_64_64 */) && symtab_off && strtab_off) {
-                auto* syms = reinterpret_cast<const Elf64_Sym*>(image.data() + symtab_off);
-                const char* name = reinterpret_cast<const char*>(image.data() + strtab_off + syms[rsym].st_name);
-                intptr_t resolved = 0;
-                if (syms[rsym].st_shndx != 0) {  // defined inside the plugin itself
-                    resolved = static_cast<intptr_t>(remote_base + syms[rsym].st_value);
-                } else {
-                    resolved = kernel_dynlib_dlsym(pid, lk_handle, name);
-                    if (resolved <= 0) resolved = kernel_dynlib_resolve(pid, lk_handle, name);
-                }
-                if (resolved > 0) {
-                    uint64_t val = static_cast<uint64_t>(resolved) + static_cast<uint64_t>(rels[i].r_addend);
-                    memcpy(image.data() + rels[i].r_offset, &val, 8);
-                } else {
-                    unresolved += unresolved.empty() ? name : std::string(", ") + name;
-                }
-            }
+    auto release_region = [&]() {
+        std::string ferr;
+        if (!MemEngine::instance().free_private_region(pid, remote_base, map_len, ferr)) {
+            LogHub::instance().push("injector", "WARN", "Could not free plugin region after a failed load: " + ferr);
         }
     };
 
-    apply_rela_table(rela_off, rela_sz);
-    apply_rela_table(jmprel_off, jmprel_sz);
+    // 3. Apply relocations to the local image (offsets and symbol indexes were validated)
+    std::vector<uint8_t>& image = model.image;
+    uint32_t lk_handle = 0;
+    kernel_dynlib_handle(pid, "libkernel.sprx", &lk_handle);
+    std::string unresolved;
+    for (const elfv::Reloc& r : model.relocs) {
+        uint64_t val = 0;
+        if (r.type == elfv::K_R_X86_64_RELATIVE) {
+            val = remote_base + static_cast<uint64_t>(r.addend);
+        } else {
+            const elfv::Sym& sym = model.syms[r.sym];
+            intptr_t resolved = 0;
+            if (sym.defined) {  // defined inside the plugin itself
+                resolved = static_cast<intptr_t>(remote_base + sym.value);
+            } else {
+                resolved = kernel_dynlib_dlsym(pid, lk_handle, sym.name.c_str());
+                if (resolved <= 0) resolved = kernel_dynlib_resolve(pid, lk_handle, sym.name.c_str());
+            }
+            if (resolved <= 0) {
+                unresolved += unresolved.empty() ? sym.name : std::string(", ") + sym.name;
+                continue;
+            }
+            val = static_cast<uint64_t>(resolved) + static_cast<uint64_t>(r.addend);
+        }
+        memcpy(image.data() + r.offset, &val, 8);
+    }
     if (!unresolved.empty()) {  // a null import would crash the game on first use
+        release_region();
         err_code = "E_UNRESOLVED_IMPORT";
         err_hint = "Imports not found in libkernel: " + unresolved;
         return false;
@@ -238,40 +174,16 @@ bool Injector::manual_map_elf(pid_t pid, const std::vector<uint8_t>& elf_bytes,
 
     std::string werr;
     if (!MemEngine::instance().write_mem_raw(pid, remote_base, image.data(), image.size(), werr)) {
+        release_region();
         err_code = "E_MEM_WRITE";
         err_hint = werr;
         return false;
     }
 
-    // Entry point: e_entry, or an exported module_start (shared objects have e_entry == 0)
-    uint64_t entry = eh->e_entry;
-    bool has_entry = entry != 0;  // module_start itself may sit at offset 0
-    if (!has_entry && eh->e_shoff && eh->e_shentsize == sizeof(Elf64_Shdr) &&
-        eh->e_shoff + static_cast<uint64_t>(eh->e_shnum) * sizeof(Elf64_Shdr) <= elf_len) {
-        auto* sh = reinterpret_cast<const Elf64_Shdr*>(base_ptr + eh->e_shoff);
-        for (uint16_t i = 0; i < eh->e_shnum && !has_entry; ++i) {
-            if (sh[i].sh_type != SHT_DYNSYM || sh[i].sh_link >= eh->e_shnum) continue;
-            const Elf64_Shdr& str = sh[sh[i].sh_link];
-            if (sh[i].sh_offset + sh[i].sh_size > elf_len || str.sh_offset + str.sh_size > elf_len) continue;
-            auto* sym = reinterpret_cast<const Elf64_Sym*>(base_ptr + sh[i].sh_offset);
-            for (size_t k = 0; k < sh[i].sh_size / sizeof(Elf64_Sym); ++k) {
-                if (sym[k].st_shndx == 0 || sym[k].st_name + sizeof("module_start") > str.sh_size) continue;
-                if (memcmp(base_ptr + str.sh_offset + sym[k].st_name, "module_start", sizeof("module_start")) == 0) {
-                    entry = sym[k].st_value;
-                    has_entry = true;
-                    break;
-                }
-            }
-        }
-    }
-    if (!has_entry || entry >= map_len) {
-        err_code = "E_NO_ENTRY";
-        err_hint = "Plugin has neither an entry point nor an exported module_start";
-        return false;
-    }
+    // 4. Run module_start. If the call itself fails we cannot know whether it started, so nothing is freed.
     uint64_t args[6] = {0, 0, 0, 0, 0, 0};
     uint64_t ret = 0;
-    if (!MemEngine::instance().remote_call(pid, remote_base + entry, args, ret, err_code, err_hint)) {
+    if (!MemEngine::instance().remote_call(pid, remote_base + model.entry, args, ret, err_code, err_hint)) {
         return false;
     }
     if (static_cast<int32_t>(ret) < 0) {

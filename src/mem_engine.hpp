@@ -147,7 +147,9 @@ public:
 
     bool alloc_private_trampoline(pid_t pid, size_t size_bytes, uint64_t& addr_out,
                                   std::string& err_code, std::string& err_hint);
-    // Same, but the page must land within +-2 GB of near_addr (needed for rel32 jumps from game code)
+    // Unmaps a region previously returned by alloc_private_trampoline (remote munmap).
+    bool free_private_region(pid_t pid, uint64_t addr, size_t size_bytes, std::string& err);
+    // Same as alloc_private_trampoline, but the page must land within +-2 GB of near_addr (needed for rel32 jumps from game code)
     bool alloc_trampoline_near(pid_t pid, size_t size_bytes, uint64_t near_addr, uint64_t& addr_out,
                                std::string& err_code, std::string& err_hint);
     uint64_t find_trap_padding(pid_t pid);

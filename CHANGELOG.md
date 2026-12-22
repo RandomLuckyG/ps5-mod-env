@@ -15,6 +15,8 @@ versions follow [SemVer](https://semver.org/).
 - JSON: a non-empty request body that is not valid JSON now returns `400 E_BAD_JSON` (error offset in the hint) instead of being treated as `{}`. Empty bodies and `/fs` are unchanged. **Not verified on a console.**
 - FTP: `STOR` writes `<file>.part.<token>`, checks free space and the `ALLO` size, fsyncs and renames; any failure returns 426/451/452/550, removes the partial file and keeps the old one. `RETR` read/send errors return 426 instead of 226. Stale `.part` files (>1 h) are removed when the directory is next written and at the first FTP connection after start. `REST` resume still writes in place. Limit: without `ALLO`, a clean early close cannot be told from a finished upload. **Not verified on a console** (`host/tests/ftp_integrity_live.py` is ready).
 
+- Plugin loader: `manual_map_elf` now parses the plugin through `src/elf_validate.hpp` (header, program headers, PT_LOAD ranges incl. `p_filesz > p_memsz` and overflow, dynamic and relocation tables, symbol/string indexes, section headers) **before** allocating in the game, and releases the game allocation when loading fails before `module_start` runs (never after). Tested with a malformed-ELF corpus, every truncation and a 40,000-iteration mutation fuzz under ASan/UBSan. **Not verified on a console.**
+
 ### Security
 - HTTP: request bodies over 64 KB are now read only after the PIN in `X-API-Key` is verified. Before, an unauthenticated client could make the daemon buffer up to 32 MB per connection (16 connections) before getting a 401. Built with ps5-payload-sdk and verified on a console: an unauthenticated 10 MB `PUT` is rejected instantly with 401.
 

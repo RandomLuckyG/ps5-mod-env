@@ -1332,6 +1332,37 @@ bool MemEngine::alloc_private_trampoline(pid_t pid, size_t size_bytes, uint64_t&
     return alloc_trampoline_near(pid, size_bytes, 0, addr_out, err_code, err_hint);
 }
 
+bool MemEngine::free_private_region(pid_t pid, uint64_t addr, size_t size_bytes, std::string& err) {
+    if (addr < 0x10000 || (addr & 0x3FFF) != 0 || size_bytes == 0) {
+        err = "refusing to unmap an address that was not returned by alloc_private_trampoline";
+        return false;
+    }
+    size_bytes = (size_bytes + 16383) & ~static_cast<size_t>(16383);
+    uint32_t lk_handle = 0;
+    if (kernel_dynlib_handle(pid, "libkernel.sprx", &lk_handle) != 0 &&
+        kernel_dynlib_handle(pid, "libkernel_sys.sprx", &lk_handle) != 0) {
+        err = "libkernel handle not found";
+        return false;
+    }
+    intptr_t munmap_addr = kernel_dynlib_dlsym(pid, lk_handle, "munmap");
+    if (munmap_addr <= 0) {
+        err = "munmap not found in target libkernel";
+        return false;
+    }
+    uint64_t args[6] = {addr, static_cast<uint64_t>(size_bytes), 0, 0, 0, 0};
+    uint64_t ret = 0;
+    std::string c, h;
+    if (!remote_call(pid, static_cast<uint64_t>(munmap_addr), args, ret, c, h)) {
+        err = c + ": " + h;
+        return false;
+    }
+    if (static_cast<int32_t>(ret) != 0) {
+        err = "munmap returned " + std::to_string(static_cast<int32_t>(ret));
+        return false;
+    }
+    return true;
+}
+
 bool MemEngine::alloc_trampoline_near(pid_t pid, size_t size_bytes, uint64_t near_addr, uint64_t& addr_out,
                                       std::string& err_code, std::string& err_hint) {
     // Hardware Rule #3: ALWAYS allocate a private 16 KB RX mmap trampoline page — NEVER carve shared eboot.bin caves
