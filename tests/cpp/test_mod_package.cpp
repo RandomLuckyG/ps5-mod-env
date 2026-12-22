@@ -404,6 +404,49 @@ static void test_crash_during_recovery() {
     }
 }
 
+// Regression: a crash in the middle of disable() must not leave a mod that still claims to be enabled.
+static void test_crash_during_disable() {
+    int total = 0;
+    {
+        FakeFs fs;
+        setup(fs);
+        ModManager mm(fs.make());
+        InstallOptions o;
+        o.app_ver = "01.002.001";
+        CHECK(mm.install("alpha", o).ok);
+        int base = fs.ops;
+        CHECK(mm.disable("alpha").ok);
+        total = fs.ops - base;
+    }
+    CHECK(total > 5);
+    for (int k = 1; k <= total; ++k) {
+        FakeFs fs;
+        auto before = setup(fs);
+        {
+            ModManager mm(fs.make());
+            InstallOptions o;
+            o.app_ver = "01.002.001";
+            CHECK(mm.install("alpha", o).ok);
+            fs.crash_at = fs.ops + k;
+            try { mm.disable("alpha"); } catch (const Crash&) {}
+            fs.crash_at = -1;
+        }
+        ModManager again(fs.make());
+        CHECK(again.recover().ok);
+        Journal jj;
+        if (again.load_journal("alpha", jj)) {   // the crash came before anything was undone: still fully enabled
+            CHECK(jj.state == "enabled" && fs.files["/data/user/cfg/game.ini"] == "NEW INI");
+            CHECK(again.disable("alpha").ok);
+        }
+        if (fs.files != before) {
+            fprintf(stderr, "disable crashed at op %d: state differs after recover\n", k);
+            for (const auto& kv : fs.files) if (!before.count(kv.first)) fprintf(stderr, "  extra: %s\n", kv.first.c_str());
+            for (const auto& kv : before) if (!fs.files.count(kv.first) || fs.files[kv.first] != kv.second) fprintf(stderr, "  changed/missing: %s\n", kv.first.c_str());
+        }
+        CHECK(fs.files == before);
+    }
+}
+
 static void test_missing_pieces() {
     FakeFs fs;
     ModManager mm(fs.make());
@@ -461,6 +504,7 @@ int main() {
     test_crash_at_every_operation();
     test_double_fault_then_recover();
     test_crash_during_recovery();
+    test_crash_during_disable();
     test_manifest_fuzz();
     printf("%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

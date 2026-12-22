@@ -234,7 +234,7 @@ struct Range {
     uint64_t start = 0;  // link-time address
 };
 struct Journal {
-    std::string id, version, state;  // state: installing | enabled | rollback_failed
+    std::string id, version, state;  // state: installing | enabled | rolling_back | rollback_failed
     std::vector<JEntry> entries;
     std::vector<Range> ranges;
     std::vector<std::string> vfs, deps;
@@ -476,6 +476,10 @@ public:
                 return r;
             }
         }
+        // Persist "rolling_back" BEFORE the first file is restored. Otherwise a crash half way leaves a journal that still
+        // says "enabled" with some files already restored, and recover() would skip it (half-disabled mod).
+        j.state = "rolling_back";
+        if (!save(j)) return fail("E_MOD_JOURNAL", "cannot write the journal; nothing was changed");
         std::vector<std::string> rb = rollback(j);
         if (!rb.empty()) {
             j.state = "rollback_failed";
