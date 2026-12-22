@@ -1,4 +1,5 @@
 #include "mem_engine.hpp"
+#include "x86_prologue.hpp"
 #include "patch_parse.hpp"
 #include <sys/stat.h>
 #include <dirent.h>
@@ -1667,12 +1668,37 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
     }
 
     if (tramp != 0) {
-        // Build trampoline: original 14 bytes + 14-byte jump back to va + 14
-        uint8_t tramp_code[28];
-        memcpy(tramp_code, orig.data(), 14);
-        encode_abs_jmp14(tramp_code + 14, va + 14);
+        // The trampoline runs the displaced instructions and jumps back. The displaced length must end on an instruction
+        // boundary (14 bytes often cut one in half: the jump back would then land inside it and crash the game), and
+        // none of those instructions may depend on its own address. When the decoder does not know the code it
+        // falls back to the old behaviour (exactly 14 bytes) and logs a warning.
+        size_t stolen = 14;
+        uint8_t window[48];
+        std::string verr;
+        if (read_mem(pid, va, window, sizeof(window), verr)) {
+            size_t n = 0;
+            x86p::Kind k = x86p::stolen_length(window, sizeof(window), 14, n);
+            if (k == x86p::Kind::Ok) {
+                stolen = n;
+            } else if (k == x86p::Kind::PositionDependent) {
+                err_code = "E_HOOK_UNSAFE_PROLOGUE";
+                err_hint = "The first 14 bytes at " + hex_u64(va) + " contain a RIP-relative instruction or a relative jump/call; "
+                           "a trampoline cannot copy it unchanged. Hook a different address, or use mode=ret_int/ret_float.";
+                return false;
+            } else {
+                LogHub::instance().push("daemon", "WARN", "Hook at " + hex_u64(va) +
+                    ": prologue not recognised, assuming the 14 displaced bytes end on an instruction boundary");
+            }
+        }
+        std::vector<uint8_t> tramp_code(stolen + 14);
+        if (stolen <= orig.size()) {
+            memcpy(tramp_code.data(), orig.data(), stolen);
+        } else {
+            memcpy(tramp_code.data(), window, stolen);
+        }
+        encode_abs_jmp14(tramp_code.data() + stolen, va + stolen);
         std::string werr;
-        if (!write_mem_raw(pid, tramp, tramp_code, sizeof(tramp_code), werr)) {
+        if (!write_mem_raw(pid, tramp, tramp_code.data(), tramp_code.size(), werr)) {
             err_code = "E_MEM_WRITE";
             err_hint = werr;
             return false;
