@@ -16,19 +16,21 @@ Update the **Status** table and the **Log** at the end after every stage.
 - No features outside the stage list; suggestions go in "Suggestions" below.
 - README claims only what was verified. Chat in Hebrew, code/comments/docs in English.
 
-## Status
+## Status (updated at the v1.1.1 release, 2026-12-22)
+
+All stages are merged into `main` and released as **v1.1.1**. The list of what is still unverified is at the end of this file ("Final state").
 
 | Stage | Name | State |
 |---|---|---|
-| 0 | Foundation | committed on `stage-0-foundation` (not pushed); **stopped, waiting for owner report** |
+| 0 | Foundation | **released in v1.1.1** (merged to `main`); live contract tests and PIN lockout PASSED on console |
 | 1 | Fix bugs | **done on PC** (branch `stage-1-fixes`); API contract, compat_check and FTP integrity PASSED on console |
-| 2 | Real tests | **done on PC** (branch `stage-2-tests`), NOT VERIFIED ON CONSOLE |
-| 3 | Structure (split dispatch) | **done on PC** (branch `stage-3-structure`), NOT VERIFIED ON CONSOLE |
-| 4 | SDK (v0.1 experimental) + Python package + OpenAPI | **done on PC** (`stage-4-sdk`), NOT VERIFIED ON CONSOLE |
-| 5 | Patch porting (host) | **done on PC** (`stage-5-port`), NOT VERIFIED ON CONSOLE |
-| 6 | Mod packages (VFS: design + experiment only, gated on console tests 1-9) | **done on PC** (`stage-6-packages`); `/mods/*` PASSED on console |
-| 7 | Research agent | **done on PC** (`stage-7-agent`), NOT VERIFIED ON CONSOLE |
-| 8 | Lua (postponed, design only) + crash diagnosis | **done on PC** (`stage-8-lua`), NOT VERIFIED ON CONSOLE |
+| 2 | Real tests | **released in v1.1.1**; host tests and sanitizers on PC (nothing console-specific) |
+| 3 | Structure (split dispatch) | **released in v1.1.1**; live contract suite and `compat_check` (19 PASS + 1 SKIP) PASSED on console |
+| 4 | SDK (v0.1 experimental) + Python package + OpenAPI | **released in v1.1.1**; `hello` and `probe` plugins PASSED inside the game (in-process hooks refused by design) |
+| 5 | Patch porting (host) | **released in v1.1.1**; synthetic pairs only, **no real dump pair tried** |
+| 6 | Mod packages (VFS: experiment only) | **released in v1.1.1**; `/mods/*`, pre-existing-file restore and interrupted install/disable recovery PASSED; VFS not applied |
+| 7 | Research agent | **released in v1.1.1**; fake-client tests only, **never run against the console** |
+| 8 | Lua (postponed, design only) + crash diagnosis | **released in v1.1.1**; crash mapper run on one real crash (no fault address available, lists what was active) |
 
 ### Stage 0: foundation (committed on `stage-0-foundation`, not pushed)
 
@@ -652,3 +654,19 @@ After the crash the game is not running; the hook entry of the dead process stay
 - Still open, each needing a decision: scan with a 512 MB cap (writes 512 MB to the console disk); a VFS redirect to a CHANGED file (game reads different content);
   a fault address in crash reports (the daemon must catch the signal while the process exists); an interruption in the middle of a real large copy; the cause of the first
   snapshot-refinement stall (not reproduced); patch porting on a real dump pair (needs two dumps).
+
+## Final state at v1.1.1 (2026-12-22)
+
+Released: tag `v1.1.1`, ELF 1,067,144 bytes, `main` pushed. Console checklist: items 1-12 ran (item 10, the supervised research run, was never run).
+The older per-session sections above are history; where they differ, the later one is right.
+
+Still to verify on a console (same list as the README):
+1. Snapshot scan with the default 512 MB cap (only 64 MB was run; the single early stall of the refinement step did not repeat and has no known cause).
+2. A VFS redirect to a CHANGED file and whether the game reads it (which version does the game use, `patch0` or base?). Today only a path swap on `open` was shown to be survivable.
+3. A fault address in crash reports: the daemon would have to catch the signal while the process exists (ptrace/handler). Firmware 13.60 logs only the signal.
+4. A daemon killed in the middle of a real, large mod copy (only the on-disk states of an interrupted install and disable were recovered).
+5. Patch porting on a real pair of dumps of two versions of one title (host only).
+6. Whether a plugin's on-screen notification is visible (the call returns OK).
+7. Installing a PS5 (PPSA) PKG; the supervised research run (checklist item 10).
+Not planned (owner decisions): Lua runtime (postponed), plugin-to-daemon hooks (design only), enabling VFS.
+Known leftovers on the console: `.meta`/`.dat` of one old screenshot (outside the write whitelist).
