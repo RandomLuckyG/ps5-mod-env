@@ -612,3 +612,14 @@ unknown instructions keep the old 14-byte behaviour with a WARN in the daemon lo
 Console check on Stormboy (libkernel `open`): the daemon's trampoline held the 20 original bytes + `jmp open+20` (byte-exact), and with the detour
 forwarding into that trampoline, 12 real `open` calls ran through it while the owner loaded data; the old manual path got 0 hits; game and daemon stayed up;
 the hook was removed and the original 20 bytes were back. This was a counter-only hook; the path-swap step of the VFS experiment (step 5) is still not run.
+
+### VFS experiment, step 5 (path swap inside libkernel `open`) - FIRED ONCE, GAME STAYED UP (partly proven)
+
+Recorded paths first (recorder detour, no behaviour change): while loading, the game called `open` with `/app0/Media/level2.resG` and `/app0/Media/sharedassets2.resource`.
+Redirect run: a detour in a private cave compares the path argument (rdi) with `/app0/Media/sharedassets2.resource` and, on equality, replaces rdi with
+`/data/ps5_mod_env/_vfs_test/sharedassets2.resource` (a byte-identical copy of the patch0 file, 4,603,808 bytes, `cmp` verified on the console), runs the 20 displaced
+bytes whole and continues in `open`. First run (owner not loading anything): 0 hits. Second run, owner restarted the level: **1 redirected open** at about 75 s;
+the game kept running; the hook was removed and the 20 original bytes were back.
+NOT proven: that the game read the copy (a mapped/kept-open file would show in `/proc/files`; it did not), and that a CHANGED file is read (the copy was identical on purpose,
+so a wrong guess about patch0 vs base could not be tested safely). What is proven: a hook that swaps the path pointer inside the game's `open` is survivable on this title.
+Test copy on the console deleted; the PC copy of the game file stays in the owner's backup folder outside the repo. The VFS feature is NOT built or enabled; `/vfs/*` remains "recorded only".
