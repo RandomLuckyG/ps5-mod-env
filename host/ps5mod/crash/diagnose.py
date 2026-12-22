@@ -14,6 +14,7 @@ Confidence is a heuristic score in [0, 1], not a probability. Rules (each adds a
   mod      an enabled mod's patch range within 0x20 / 0x400 bytes of the fault RVA        0.80 / 0.30
 """
 import json
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 PROT_R, PROT_W, PROT_X = 1, 2, 4
@@ -127,6 +128,23 @@ def diagnose(crash: Dict[str, Any], ctx: Optional[Dict[str, Any]] = None) -> Dic
                 _add(suspects, "mod", j["id"], 0.80, f"its patch at RVA {hex(r_rva)} is {d} bytes from the fault RVA")
             elif rva and d <= 0x400:
                 _add(suspects, "mod", j["id"], 0.30, f"its patch at RVA {hex(r_rva)} is {d} bytes from the fault RVA")
+    if not rip:
+        # No fault address (the console's kernel log prints only the signal): all we can say is what was active.
+        m = re.search(r"signal:\s*(\d+)\s*\(([A-Z]+)\)", klog)
+        if m:
+            fault["signal"] = f"{m.group(2)} ({m.group(1)})"
+        why = "was active when the game crashed (the report has no fault address: co-occurrence only, not evidence of cause)"
+        for h in ctx.get("hooks", []):
+            if h.get("active", True):
+                _add(suspects, "hook", f"hook {h.get('id')} {h.get('name', '')}".strip(), 0.20, why)
+        for p in ctx.get("patches", []):
+            if p.get("active", True):
+                _add(suspects, "patch", f"patch {p.get('id')} {p.get('name', '')}".strip(), 0.20, why)
+        for pl in ctx.get("plugins", []):
+            _add(suspects, "plugin", pl.get("path", "") or str(pl.get("id")), 0.20, why)
+        for j in ctx.get("mod_journals", []):
+            if j.get("state") == "enabled":
+                _add(suspects, "mod", j["id"], 0.20, why)
     ranked = sorted(suspects.values(), key=lambda s: -s["confidence"])
     if not ranked:
         notes.append("no enabled mod, patch, hook or plugin is near the fault: the crash may be unrelated to the mods")

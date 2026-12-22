@@ -632,3 +632,15 @@ At start `mods_recover_at_start` logged `recover: recovered`; the original file 
 Not covered: a real kill in the middle of a large copy (the PC fault-injection tests cover every step), and the disable-interruption (`rolling_back`) case on the console.
 Test mods (`ztest`, `ztest5`, `ztest11`) and their files were deleted from the console afterwards.
 Item 12 (a deliberately bad patch that crashes the game) was NOT run: it needs an explicit go. Item 13 needs two real dumps.
+
+### Console session, item 12 (bad hook crashes the game; crash mapper) - RAN, FOUND A LIMIT
+
+A deliberately bad hook (`bad_hook_test12` on libkernel `open`, its trampoline page holding `ud2`) was armed; on the next `open` Stormboy died with SIGILL.
+The daemon survived and wrote `/data/ps5_mod_env/crashes/crash_<ts>_CUSA14233.json`.
+Finding: on this firmware the kernel log tail only says `# signal: 4 (SIGILL)`; the report has **no fault address and no registers** (`fault_rip` 0x0), so the mapper
+could not point at the hook by address (the test goal "the report names that hook" was NOT met by address evidence).
+Change (this commit): when the report has no address, `diagnose` now returns the signal and lists everything that was active (hooks, patches, plugins, enabled mods) at
+confidence 0.20 with the evidence "co-occurrence only, not evidence of cause"; with an address nothing changes. Replaying the real crash file with the context taken
+before the crash now yields exactly one suspect, `hook 1 bad_hook_test12` (0.20). Unit tests added. To get real address evidence the daemon would have to catch the signal
+while the process still exists (ptrace/exception handler); not done.
+After the crash the game is not running; the hook entry of the dead process stays in the daemon's list (harmless).

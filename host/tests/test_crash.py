@@ -99,6 +99,25 @@ class Diagnose(unittest.TestCase):
             self.assertEqual(main([str(p)]), 0)
 
 
+class NoFaultAddress(unittest.TestCase):
+    """The console's kernel log prints only '# signal: 4 (SIGILL)': no rip. What was active is then the only thing to report."""
+
+    def test_active_things_are_listed_at_low_confidence_with_the_signal(self):
+        c = {"fault_rip": "0x0", "fault_rva": "0x0", "title_id": "T", "proc_name": "eboot.bin", "klog_tail_50": ["# signal: 4 (SIGILL)"]}
+        ctx = {"hooks": [{"id": 1, "name": "h", "active": True}, {"id": 2, "name": "gone", "active": False}],
+               "plugins": [{"path": "/data/x/p.sprx"}], "patches": [], "mod_journals": [{"id": "m", "state": "enabled", "ranges": []}]}
+        r = diagnose(c, ctx)
+        self.assertEqual(r["fault"]["signal"], "SIGILL (4)")
+        ids = {(s["kind"], s["id"]): s["confidence"] for s in r["suspects"]}
+        self.assertEqual(ids, {("hook", "hook 1 h"): 0.2, ("plugin", "/data/x/p.sprx"): 0.2, ("mod", "m"): 0.2})
+        self.assertTrue(all("co-occurrence only" in s["evidence"][0] for s in r["suspects"]))
+
+    def test_with_a_fault_address_nothing_changes(self):
+        r = diagnose(crash(BASE + 0x1234), {"hooks": [{"id": 1, "name": "h", "active": True}]})
+        self.assertNotIn("signal", r["fault"])
+        self.assertEqual(r["suspects"], [])
+
+
 class FakeClient:
     def request_json(self, method, path, body=None, params=None):
         data = {"/proc/vmmap": vmmap(*GAME), "/patch/list": {"patches": []}, "/hook/list": {"hooks": []}, "/sprx/list": {"modules": []},
