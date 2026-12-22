@@ -596,3 +596,10 @@ Owner approved running it on Stormboy. Findings:
 - Conclusion: installing a correctly built hook on libkernel `open` is survivable, but nothing shows the game calls THIS `open` while idle in a menu, so step 4's
   pass criterion (counter increases) is NOT met and step 5 (redirect) was not attempted. Needs the owner to make the game load data (enter a level) with the hook
   installed, or a different entry point (`openat`, `fopen`, `sceKernelOpen`) may be what the game uses.
+
+### VFS experiment, step 4 repeated while the owner loaded data in the game - PASSED (counter only)
+
+Same counter-only detour (own cave, 20 original bytes executed whole, jump to `open+20`), installed again; the owner loaded data in Stormboy.
+The counter went 0 -> 12 (15 s) -> 24 (70 s) -> 30 (95 s) and the game kept running; the hook was removed by hand at the owner's request and the 20 bytes read
+back identical. So the game does call libkernel `open` while loading, and a correctly built hook on it is survivable. Step 5 (replacing the path pointer) was
+NOT attempted; next gate: the owner's decision. The generic `install_hook` flaw (14 stolen bytes may cut an instruction) is still open.
