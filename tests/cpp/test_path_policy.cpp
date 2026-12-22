@@ -1,6 +1,7 @@
 // Host-side tests for the filesystem write whitelist (src/path_policy.hpp).
 //   g++ -std=c++17 -Isrc tests/cpp/test_path_policy.cpp -o build/test_path_policy && build/test_path_policy
 #include "path_policy.hpp"
+#include <map>
 
 #include <stdio.h>
 
@@ -25,7 +26,45 @@ static std::string C(const std::string& p) {
     return canonicalize(p, c) ? c : "<rejected>";
 }
 
+// Symlink-aware check with a fake resolver (a link table, like the console file system would present).
+static void test_write_allowed_real() {
+    std::map<std::string, std::string> links = {{"/data/evil", "/system/priv"}, {"/data/good", "/data/other"},
+                                                {"/data/a", "/data/b"}, {"/data/b", "/etc"}, {"/mnt/usb0/out", "/system_ex"}};
+    auto res = [&](const std::string& p, std::string& out) {
+        out = p;
+        for (int hop = 0; hop < 8; ++hop) {
+            bool changed = false;
+            for (const auto& kv : links)
+                if (out == kv.first || out.compare(0, kv.first.size() + 1, kv.first + "/") == 0) { out = kv.second + out.substr(kv.first.size()); changed = true; break; }
+            if (!changed) break;
+        }
+        return true;
+    };
+    std::string c, w;
+    CHECK(ps5mod::path_policy::write_allowed_real("/data/x/y.bin", res, c, w));
+    CHECK(ps5mod::path_policy::write_allowed_real("/data/good/y.bin", res, c, w));            // link that stays inside /data
+    CHECK(!ps5mod::path_policy::write_allowed_real("/data/evil/y.bin", res, c, w) && w.find("symlink") != std::string::npos);
+    CHECK(!ps5mod::path_policy::write_allowed_real("/data/evil", res, c, w));                  // the link itself
+    CHECK(!ps5mod::path_policy::write_allowed_real("/data/a/z", res, c, w));                   // chain /data/a -> /data/b -> /etc
+    CHECK(!ps5mod::path_policy::write_allowed_real("/mnt/usb0/out/f", res, c, w));
+    CHECK(!ps5mod::path_policy::write_allowed_real("/system/x", res, c, w));                   // lexical rules still apply first
+    CHECK(!ps5mod::path_policy::write_allowed_real("/data/../etc/x", res, c, w));
+    CHECK(ps5mod::path_policy::write_allowed_real("/data/x", nullptr, c, w));                  // no resolver = lexical only
+    auto fail = [](const std::string&, std::string&) { return false; };
+    CHECK(!ps5mod::path_policy::write_allowed_real("/data/x", fail, c, w));                    // cannot resolve = refuse
+    // a console where /data itself is a link to another mount must keep working
+    std::map<std::string, std::string> mount = {{"/data", "/user/data"}};
+    auto res2 = [&](const std::string& p, std::string& out) {
+        out = p;
+        for (const auto& kv : mount) if (p == kv.first || p.compare(0, kv.first.size() + 1, kv.first + "/") == 0) out = kv.second + p.substr(kv.first.size());
+        return true;
+    };
+    CHECK(ps5mod::path_policy::write_allowed_real("/data/ps5_mod_env/x", res2, c, w));
+    CHECK(c == "/data/ps5_mod_env/x");
+}
+
 int main() {
+    test_write_allowed_real();
     // canonicalization
     CHECK(C("/") == "/");
     CHECK(C("//data///x//") == "/data/x");

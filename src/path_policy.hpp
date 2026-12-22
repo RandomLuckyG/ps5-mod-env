@@ -4,6 +4,7 @@
 // dependency so it can be unit-tested on a development machine
 // (tests/cpp/test_path_policy.cpp).
 
+#include <functional>
 #include <string>
 #include <vector>
 #include <string.h>
@@ -81,6 +82,36 @@ inline bool read_allowed(const std::string& raw, std::string& canon_out, std::st
         return false;
     }
     return true;
+}
+
+// Symlink-aware variant. The lexical check above cannot see that /data/x may be a symlink into /system, so the path is
+// also resolved (deepest existing ancestor, via `resolve`) and the result must still lie under a whitelisted root. The
+// roots are resolved the same way, so a console where /data itself is a link to another mount keeps working.
+using Resolver = std::function<bool(const std::string&, std::string&)>;
+
+inline bool write_allowed_real(const std::string& raw, const Resolver& resolve, std::string& canon_out, std::string& err_reason) {
+    if (!write_allowed(raw, canon_out, err_reason)) return false;
+    if (!resolve) return true;
+    std::string real;
+    if (!resolve(canon_out, real)) {
+        err_reason = "Cannot resolve the path (symlink check failed)";
+        return false;
+    }
+    std::string rc, why;
+    if (has_prefix_dir(real, "/system") || has_prefix_dir(real, "/system_ex") || has_prefix_dir(real, "/preinst") ||
+        has_prefix_dir(real, "/preinst2") || has_prefix_dir(real, "/dev") || has_prefix_dir(real, "/update")) {
+        err_reason = "Path resolves through a symlink into a system partition: " + real;
+        return false;
+    }
+    static const char* kRoots[] = {"/data", "/mnt/usb0"};
+    for (const char* root : kRoots) {
+        if (!has_prefix_dir(canon_out, root)) continue;   // the root this path was admitted under
+        std::string rr;
+        if (!resolve(root, rr)) rr = root;
+        if (has_prefix_dir(real, rr.c_str())) return true;
+    }
+    err_reason = "Path resolves through a symlink outside the whitelist: " + real;
+    return false;
 }
 
 }  // namespace path_policy

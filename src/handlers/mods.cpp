@@ -3,6 +3,7 @@
 #include "handlers.hpp"
 #include "mod_package.hpp"
 #include "log_hub.hpp"
+#include "safety.hpp"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -98,19 +99,7 @@ modpkg::FsOps posix_fs() {
         return ok;
     };
     o.copy = copy_atomic;
-    o.canon = [](const std::string& p, std::string& out) {
-        // resolve the deepest existing ancestor, keep the not-yet-existing remainder
-        std::string head = p, tail;
-        while (true) {
-            char buf[4096];
-            if (realpath(head.c_str(), buf)) { out = std::string(buf) + tail; return true; }
-            size_t s = head.rfind('/');
-            if (s == std::string::npos || head.size() <= 1) return false;
-            tail = head.substr(s) + tail;
-            head = s == 0 ? "/" : head.substr(0, s);
-            if (head == "/" && s == 0) { out = tail; return true; }
-        }
-    };
+    o.canon = resolve_real_path;
     o.remove = [](const std::string& p) { return unlink(p.c_str()) == 0 || errno == ENOENT; };
     o.list = [](const std::string& dir, std::vector<std::string>& names) {
         names.clear();

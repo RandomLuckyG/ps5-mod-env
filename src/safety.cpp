@@ -1,4 +1,5 @@
 #include "safety.hpp"
+#include <stdlib.h>
 #include "path_policy.hpp"
 #include "log_hub.hpp"
 #include "vfs_save.hpp"
@@ -192,9 +193,23 @@ bool SafetyGuard::canonicalize_path(const std::string& raw, std::string& out) co
     return path_policy::canonicalize(raw, out);
 }
 
+// realpath() of the deepest existing ancestor plus the not-yet-existing remainder.
+bool resolve_real_path(const std::string& p, std::string& out) {
+    std::string head = p, tail;
+    for (int guard = 0; guard < 64; ++guard) {
+        char buf[4096];
+        if (realpath(head.c_str(), buf)) { out = std::string(buf) + tail; return true; }
+        size_t s = head.rfind('/');
+        if (s == std::string::npos || head.size() <= 1) return false;
+        tail = head.substr(s) + tail;
+        head = s == 0 ? "/" : head.substr(0, s);
+    }
+    return false;
+}
+
 bool SafetyGuard::is_write_path_allowed(const std::string& raw, std::string& canon_out,
                                         std::string& err_reason) const {
-    return path_policy::write_allowed(raw, canon_out, err_reason);
+    return path_policy::write_allowed_real(raw, resolve_real_path, canon_out, err_reason);
 }
 
 bool SafetyGuard::is_read_path_allowed(const std::string& raw, std::string& canon_out,

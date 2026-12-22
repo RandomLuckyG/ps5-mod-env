@@ -19,6 +19,9 @@ struct DaemonConfig {
     std::string api_key;  // 6-digit PIN required by HTTP, binary stream and FTP
 };
 
+// realpath() of the deepest existing ancestor + the rest (used by the write whitelist and the mod installer)
+bool resolve_real_path(const std::string& p, std::string& out);
+
 class SafetyGuard {
 public:
     static SafetyGuard& instance();

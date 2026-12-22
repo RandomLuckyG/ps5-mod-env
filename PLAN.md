@@ -459,3 +459,22 @@ Owner decisions (2026-12-22, after review):
 - **The VFS `open()` experiment waits until console tests 1-9 above pass** (`docs/VFS_EXPERIMENT.md`).
 - Plugin-to-daemon hooks stay design only.
 - The SDK is version 0.1 (experimental).
+
+## Console session attempt (2026-12-22, owner-approved, run by the assistant)
+
+Result: **stopped before any test; nothing was deployed or changed on the console.**
+- Rollback ELF prepared: the v1.1.0 release was rebuilt from its tag (870,368 bytes, identical in size to `main`) and saved
+  outside the repository for rollback.
+- The console answered ping and `elfldr` (:9021) was open, but the daemon was NOT running (ports 9500, 9501 and 1337 refused). The
+  approved order needs a running daemon to back up the Stormboy saves BEFORE deploying new code, so the session stopped at the
+  precondition. No payload was sent, no retry, no reboot.
+- To continue the owner must either start a daemon (any release) or approve deploying the current ELF without the prior backup.
+
+## Symlink-aware write whitelist (PC only, not deployed)
+
+`SafetyGuard::is_write_path_allowed` (used by PUT/POST/DELETE `/fs`, every FTP write command, VFS targets) now also resolves the path
+(deepest existing ancestor via `realpath`) and requires the result to stay under a whitelisted root and out of system partitions.
+Roots are resolved the same way, so a console where `/data` is itself a link keeps working. Tested with a fake resolver
+(`tests/cpp/test_path_policy.cpp`). **NOT VERIFIED ON CONSOLE**: it depends on `realpath` behaviour of the real `/data` and `/mnt/usb0`; if
+`/data` resolved somewhere unexpected every write would be refused, so test a plain `PUT /fs` into `/data` first after deploying. A symlink
+leaf that points outside can no longer be deleted through the API (stricter than before).
