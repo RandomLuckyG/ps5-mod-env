@@ -220,6 +220,9 @@ struct FsOps {
     std::function<bool(const std::string&, const std::string&, std::string&)> copy;     // atomic, creates parents
     std::function<bool(const std::string&)> remove;                                     // true when gone afterwards
     std::function<bool(const std::string&, std::vector<std::string>&)> list;            // names in a directory
+    // Optional: the path with symlinks resolved (deepest existing ancestor resolved, the rest appended). When set, every
+    // package file and destination is checked after resolution, so a symlink cannot lead a copy out of the whitelist.
+    std::function<bool(const std::string&, std::string&)> canon;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -427,6 +430,8 @@ public:
             if (e.had_original) e.backup = state_root_ + "/backups/" + id + "/" + std::to_string(i);
             if (!save(j)) { errs.push_back("journal write failed"); break; }
             std::string cerr;
+            std::string prob = real_path_problem(plan.copies[i].first, pkg_root_ + "/" + id, e.dest);
+            if (!prob.empty()) { errs.push_back(prob); break; }
             if (e.had_original) {
                 if (!fs_.copy(e.dest, e.backup, cerr)) { errs.push_back("backup of " + e.dest + " failed: " + cerr); break; }
                 e.state = "backed_up";
@@ -538,6 +543,22 @@ private:
         return r;
     }
 
+    // After symlink resolution a destination must still pass the write policy, and a package file must still be
+    // inside its own package folder. Returns "" when fine, else the reason.
+    std::string real_path_problem(const std::string& src, const std::string& pkg_dir, const std::string& dest) const {
+        if (!fs_.canon) return "";
+        std::string rs, rd, rp, canon, why;
+        if (!src.empty()) {
+            if (!fs_.canon(src, rs) || !fs_.canon(pkg_dir, rp)) return "cannot resolve " + src;
+            if (rs.compare(0, rp.size() + 1, rp + "/") != 0) return "package file " + src + " resolves outside its package (" + rs + ")";
+        }
+        if (!dest.empty()) {
+            if (!fs_.canon(dest, rd)) return "cannot resolve " + dest;
+            if (!dest_allowed(rd, canon, why)) return "destination " + dest + " resolves to " + rd + ": " + why;
+        }
+        return "";
+    }
+
     bool save(const Journal& j) { return fs_.write_text(journal_path(j.id), journal_to_json(j)); }
 
     Result make_plan(const std::string& id, const InstallOptions& opt, Plan& plan) const {
@@ -573,6 +594,8 @@ private:
         auto add_copy = [&](const std::string& src_rel, const std::string& dest) {
             if (!dests.insert(dest).second) { errs.push_back("two entries write the same destination: " + dest); return; }
             if (!fs_.exists(base + src_rel)) { errs.push_back("missing file in the package: " + src_rel); return; }
+            std::string prob = real_path_problem(base + src_rel, pkg_root_ + "/" + id, dest);
+            if (!prob.empty()) { errs.push_back(prob); return; }
             plan.copies.push_back({base + src_rel, dest});
         };
         for (const auto& f : m.files) add_copy(f.src, f.dest);

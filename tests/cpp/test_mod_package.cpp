@@ -36,8 +36,15 @@ struct FakeFs {
         if (ops == crash_at) throw Crash();
         return !(ops == fail_at || ops == fail2_at);
     }
+    std::map<std::string, std::string> links;   // path prefix -> target (symlinks)
     FsOps make() {
         FsOps o;
+        o.canon = [this](const std::string& p, std::string& out) {
+            out = p;
+            for (const auto& kv : links)
+                if (p == kv.first || p.compare(0, kv.first.size() + 1, kv.first + "/") == 0) out = kv.second + p.substr(kv.first.size());
+            return true;
+        };
         o.exists = [this](const std::string& p) { return files.count(p) > 0; };
         o.read_text = [this](const std::string& p, std::string& out) {
             auto it = files.find(p);
@@ -480,6 +487,44 @@ static void test_forged_journal_is_not_obeyed() {
     CHECK(fs.files["/data/target"] == "T" && fs.files["/data/secret"] == "S");
 }
 
+// Symlinks must not lead a package out of its folder or a destination out of the whitelist.
+static void test_symlinks_are_resolved() {
+    {   // destination directory is a symlink into the system partition
+        FakeFs fs;
+        make_full_pkg(fs, "alpha");
+        fs.links["/data/user/cfg"] = "/system/priv";
+        auto before = fs.files;
+        ModManager mm(fs.make());
+        InstallOptions o;
+        o.app_ver = "01.002.001";
+        Result r = mm.install("alpha", o);
+        CHECK(!r.ok && r.code == "E_MOD_INVALID");
+        CHECK(fs.files == before);                       // nothing written, no journal left
+    }
+    {   // a package file is a symlink to the daemon's config (PIN)
+        FakeFs fs;
+        make_full_pkg(fs, "alpha");
+        fs.files["/data/ps5_mod_env/config.json"] = "PIN";
+        fs.links["/data/mods/alpha/files/new.bin"] = "/data/ps5_mod_env/config.json";
+        ModManager mm(fs.make());
+        InstallOptions o;
+        o.app_ver = "01.002.001";
+        CHECK(mm.install("alpha", o).code == "E_MOD_INVALID");
+        CHECK(fs.files.count("/data/extra/new.bin") == 0);
+    }
+    {   // harmless link inside the package is fine
+        FakeFs fs;
+        make_full_pkg(fs, "alpha");
+        fs.links["/data/mods/alpha/files"] = "/data/mods/alpha/real_files";
+        fs.files["/data/mods/alpha/real_files/game.ini"] = "NEW INI";
+        fs.files["/data/mods/alpha/real_files/new.bin"] = "NEWBIN";
+        ModManager mm(fs.make());
+        InstallOptions o;
+        o.app_ver = "01.002.001";
+        CHECK(mm.install("alpha", o).ok);
+    }
+}
+
 static void test_missing_pieces() {
     FakeFs fs;
     ModManager mm(fs.make());
@@ -539,6 +584,7 @@ int main() {
     test_crash_during_recovery();
     test_crash_during_disable();
     test_forged_journal_is_not_obeyed();
+    test_symlinks_are_resolved();
     test_manifest_fuzz();
     printf("%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
