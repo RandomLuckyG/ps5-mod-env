@@ -366,6 +366,24 @@ Decisions: no LLM driver (the plan said only if the owner wants it); no `mem/wri
 reverts by itself and is rolled back at the end); freezes are not offered, so there is nothing to "clear" for them.
 NOT VERIFIED ON CONSOLE: everything. Console test: the supervised experiment in `docs/AGENT.md` (read-only task, kill file ready).
 
+## Stage 8 result (branch `stage-8-lua`)
+
+Done:
+- Crash diagnosis (`host/ps5mod/crash/`, `python -m ps5mod.crash crash.json --context ctx.json --symbols profile.json`):
+  maps the daemon's crash report (fault rip/rva) to the module (vmmap), module offset, nearest symbol, region kind (anonymous
+  executable memory = trampoline/cave/plugin), and a ranked list of suspects (plugin mapping, hook trampoline/target, active
+  patch, enabled mod patch ranges, kernel-log mentions), each with its evidence. Output says "evidence only, not a diagnosis".
+  `collect_context(client)` reads the context with GET requests while the game is still up. 10 tests on synthetic crash files.
+- Lua: design and experiment only (`docs/LUA_DESIGN.md`). Runtime must live in the daemon; owner decision recorded as the
+  recommended default (daemon-side, small API, instruction and memory limits); no Lua source vendored, nothing built.
+Decisions: scores are heuristics, not probabilities (documented in the module); mods are matched through their journal ranges
+(stage 6), because patch names in `/patch/list` do not say which mod installed them; install time is not used (journals carry
+no timestamp).
+NOT VERIFIED ON CONSOLE: collect_context against a live daemon, and a real crash report (the format was read from
+`console_io.cpp`, not captured). Console test: with a deliberately bad patch (owner chosen, offline game, save backed up),
+run `collect_context` first, let the game crash, then diagnose the newest `/data/ps5_mod_env/crashes/*.json`: the bad patch should
+be the top suspect. Lua experiment: only after the owner approves vendoring Lua.
+
 ## Owner decisions (2026-12-22)
 
 1. Stage 0 committed on `stage-0-foundation`, no push.

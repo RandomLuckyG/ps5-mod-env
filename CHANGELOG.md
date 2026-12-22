@@ -35,6 +35,9 @@ versions follow [SemVer](https://semver.org/).
 ### Added (stage 7)
 - `python -m ps5mod.agent`: scripted, resumable research runner (limits, kill file, JSONL log, cleanup on every exit). Tested with a fake client only; **never run against a console**.
 
+### Added (stage 8)
+- `python -m ps5mod.crash`: maps a crash report to module, symbol and ranked suspect mods with evidence (synthetic tests only; **not verified on a real crash**). `docs/LUA_DESIGN.md`: Lua runtime design and experiment (nothing built).
+
 ### Security
 - HTTP: request bodies over 64 KB are now read only after the PIN in `X-API-Key` is verified. Before, an unauthenticated client could make the daemon buffer up to 32 MB per connection (16 connections) before getting a 401. Built with ps5-payload-sdk and verified on a console: an unauthenticated 10 MB `PUT` is rejected instantly with 401.
 
