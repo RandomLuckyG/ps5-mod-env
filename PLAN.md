@@ -623,3 +623,12 @@ the game kept running; the hook was removed and the 20 original bytes were back.
 NOT proven: that the game read the copy (a mapped/kept-open file would show in `/proc/files`; it did not), and that a CHANGED file is read (the copy was identical on purpose,
 so a wrong guess about patch0 vs base could not be tested safely). What is proven: a hook that swaps the path pointer inside the game's `open` is survivable on this title.
 Test copy on the console deleted; the PC copy of the game file stays in the owner's backup folder outside the repo. The VFS feature is NOT built or enabled; `/vfs/*` remains "recorded only".
+
+### Console session, item 11 (crash recovery of a mod install) - PASSED in the deterministic form
+
+Killing the daemon at the exact moment of a copy cannot be timed reliably from outside, so the crash was reproduced from its on-disk result: a mod (`ztest11`) was enabled over
+an existing file, then its journal was edited back to state `installing` (the file stays replaced, the journal says the install was interrupted), and the daemon was redeployed.
+At start `mods_recover_at_start` logged `recover: recovered`; the original file content was back byte for byte, the journal was gone and `/mods/list` showed `not_installed`.
+Not covered: a real kill in the middle of a large copy (the PC fault-injection tests cover every step), and the disable-interruption (`rolling_back`) case on the console.
+Test mods (`ztest`, `ztest5`, `ztest11`) and their files were deleted from the console afterwards.
+Item 12 (a deliberately bad patch that crashes the game) was NOT run: it needs an explicit go. Item 13 needs two real dumps.
