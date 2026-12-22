@@ -921,8 +921,17 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
                           ((!scan_cache_.empty() || snap_active) && scan_pid_ == pid && scan_vtype_ == vtype &&
                            mode != "new_exact" && mode != "unknown"));
 
+    // Remembered addresses are only read while they are still inside a scannable mapping (see RangeSet).
+    scansnap::RangeSet still_scannable;
+    if (is_refinement && (snap_active || (!scan_cache_.empty() && scan_pid_ == pid))) {
+        for (const auto& v : get_vm_map(pid)) {
+            if (is_scannable_vma(v, true, include_device) && (v.prot & KVME_PROT_WRITE) && v.end > v.start) still_scannable.add(v.start, v.end - v.start);
+        }
+    }
+
     if (is_refinement && snap_active) {
         scansnap::ReadMem rd = [&](uint64_t addr, void* buf, size_t len) {
+            if (!still_scannable.contains(addr, len)) return false;
             std::string rerr;
             return read_mem(pid, addr, static_cast<uint8_t*>(buf), len, rerr);
         };
@@ -953,6 +962,7 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
         std::vector<uint8_t> cur_bytes(sz);
         for (const auto& prev : scan_cache_) {
             std::string rerr;
+            if (!still_scannable.contains(prev.addr, sz)) continue;
             if (!read_mem(pid, prev.addr, cur_bytes.data(), sz, rerr)) continue;
             double old_v = decode_vt(prev.value.data(), vid);
             double new_v = decode_vt(cur_bytes.data(), vid);

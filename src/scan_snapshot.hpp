@@ -73,6 +73,25 @@ struct Hit {
 };
 
 using ReadMem = std::function<bool(uint64_t addr, void* buf, size_t len)>;
+
+// The address ranges a refinement may still read. Built from the CURRENT memory map before every refinement, so an
+// address remembered from an earlier scan that has since been unmapped or re-mapped as device (GPU/direct) memory is
+// skipped instead of read (reading device memory can hang the console).
+class RangeSet {
+public:
+    void add(uint64_t start, uint64_t len) { if (len) r_.push_back({start, start + len}); sorted_ = false; }
+    bool contains(uint64_t addr, uint64_t len) const {
+        if (!sorted_) { std::sort(r_.begin(), r_.end()); sorted_ = true; }
+        if (len == 0 || addr + len < addr) return false;
+        auto it = std::upper_bound(r_.begin(), r_.end(), std::make_pair(addr, ~0ULL));
+        if (it == r_.begin()) return false;
+        --it;
+        return addr >= it->first && addr + len <= it->second;
+    }
+private:
+    mutable std::vector<std::pair<uint64_t, uint64_t>> r_;
+    mutable bool sorted_ = true;
+};
 using Region = std::pair<uint64_t, uint64_t>;  // start, length
 
 class Snapshot {

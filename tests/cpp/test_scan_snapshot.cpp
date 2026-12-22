@@ -155,7 +155,21 @@ static void test_unwritable_path() {
     CHECK(!s.build({{0x1000, 4096}}, [](uint64_t, void*, size_t) { return true; }, err) && !err.empty());
 }
 
+static void test_range_set() {
+    ps5mod::scansnap::RangeSet r;
+    CHECK(!r.contains(0x1000, 4));                 // empty set allows nothing
+    r.add(0x2000, 0x100);
+    r.add(0x1000, 0x100);
+    r.add(0x3000, 0);                              // empty range ignored
+    CHECK(r.contains(0x1000, 4) && r.contains(0x10fc, 4) && r.contains(0x2000, 0x100));
+    CHECK(!r.contains(0x10fd, 4));                 // straddles the end
+    CHECK(!r.contains(0x0fff, 2) && !r.contains(0x1100, 1) && !r.contains(0x3000, 1));
+    CHECK(!r.contains(0x1000, 0) && !r.contains(~0ULL - 1, 8));  // zero length and wrap-around
+    CHECK(!r.contains(0x10ff, 0x1001));            // spanning a gap
+}
+
 int main() {
+    test_range_set();
     test_basic_flow();
     test_modes();
     test_cap_and_truncation();
