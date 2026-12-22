@@ -603,3 +603,12 @@ Same counter-only detour (own cave, 20 original bytes executed whole, jump to `o
 The counter went 0 -> 12 (15 s) -> 24 (70 s) -> 30 (95 s) and the game kept running; the hook was removed by hand at the owner's request and the 20 bytes read
 back identical. So the game does call libkernel `open` while loading, and a correctly built hook on it is survivable. Step 5 (replacing the path pointer) was
 NOT attempted; next gate: the owner's decision. The generic `install_hook` flaw (14 stolen bytes may cut an instruction) is still open.
+
+### `install_hook` instruction-boundary fix (`682605b`) - VERIFIED ON CONSOLE
+
+New `src/x86_prologue.hpp` (small x86-64 length decoder, unit-tested incl. the real libkernel `open` prologue): the trampoline now displaces whole
+instructions and jumps back to `va + displaced`; RIP-relative operands and relative jumps/calls in the displaced bytes are refused (`E_HOOK_UNSAFE_PROLOGUE`);
+unknown instructions keep the old 14-byte behaviour with a WARN in the daemon log.
+Console check on Stormboy (libkernel `open`): the daemon's trampoline held the 20 original bytes + `jmp open+20` (byte-exact), and with the detour
+forwarding into that trampoline, 12 real `open` calls ran through it while the owner loaded data; the old manual path got 0 hits; game and daemon stayed up;
+the hook was removed and the original 20 bytes were back. This was a counter-only hook; the path-swap step of the VFS experiment (step 5) is still not run.
