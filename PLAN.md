@@ -23,7 +23,7 @@ Update the **Status** table and the **Log** at the end after every stage.
 | 0 | Foundation | committed on `stage-0-foundation` (not pushed); **stopped, waiting for owner report** |
 | 1 | Fix bugs | **done on PC** (branch `stage-1-fixes`), NOT VERIFIED ON CONSOLE |
 | 2 | Real tests | **done on PC** (branch `stage-2-tests`), NOT VERIFIED ON CONSOLE |
-| 3 | Structure (split dispatch) | not started |
+| 3 | Structure (split dispatch) | **done on PC** (branch `stage-3-structure`), NOT VERIFIED ON CONSOLE |
 | 4 | SDK + Python package + OpenAPI | not started |
 | 5 | Patch porting (host) | not started |
 | 6 | Mod packages + real VFS redirects | not started |
@@ -272,6 +272,17 @@ Decisions: the old-vs-new byte-for-byte XML comparison was dropped because the c
 old copy no longer exists next to the new one; the 33-patch VI-Patch file is not in the repo (no real data).
 NOT VERIFIED ON CONSOLE: load an XML patch (`POST /patch/load_xml`) on a title and confirm the same patches
 are listed/applied as before (`GET /patch/xml_list`), and an AOB scan (`POST /scan/aob`) still finds a known pattern.
+
+## Stage 3 result (branch `stage-3-structure`)
+
+Done: `dispatch()` split into `src/handlers/*.cpp` behind `handle_<area>(req, jbody, resp)` functions called in the
+original order; shared helpers in `handlers/util.cpp`; Makefile/CMake updated (objects in `build/obj/handlers/`);
+`tests/routes.manifest` generated *before* the split and identical after; `tests/test_routes_manifest.py` guards
+manifest vs sources vs README. The SDK build is clean (no warnings).
+Decision: pure move, no behaviour change, no cleanup of the handlers' internals (that would not be verifiable here).
+NOT VERIFIED ON CONSOLE: the full live suite (`python host/tests/test_api_contract.py --live ...`), the WebUI tabs, and
+one request per area (e.g. `/ai/snapshot`, `/fs`, `/proc/list`, `/mem/read`, `/scan/value`, `/hook/list`, `/debug/regs`,
+`/watchpoint/set`, `/exec/call`, `/sprx/list`, `/patch/list`, `/save/list`, `/perf`, `/selftest/run`).
 
 ## Owner decisions (2026-12-22)
 

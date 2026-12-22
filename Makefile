@@ -19,7 +19,23 @@ SRCS := \
 	src/console_io.cpp \
 	src/selftest.cpp \
 	src/ftp_server.cpp \
-	src/net_server.cpp
+	src/net_server.cpp \
+	src/handlers/util.cpp \
+	src/handlers/ai.cpp \
+	src/handlers/fs.cpp \
+	src/handlers/logs.cpp \
+	src/handlers/proc.cpp \
+	src/handlers/mem.cpp \
+	src/handlers/scan.cpp \
+	src/handlers/hooks.cpp \
+	src/handlers/debug.cpp \
+	src/handlers/watch.cpp \
+	src/handlers/exec.cpp \
+	src/handlers/sprx.cpp \
+	src/handlers/patch.cpp \
+	src/handlers/vfs_save.cpp \
+	src/handlers/console.cpp \
+	src/handlers/selftest.cpp
 
 OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SRCS))
 
@@ -35,7 +51,8 @@ all: $(TARGET)
 $(TARGET_DIR) $(OBJ_DIR):
 	@mkdir -p $@
 
-$(OBJ_DIR)/%.o: src/%.cpp $(wildcard src/*.hpp) | $(OBJ_DIR)
+$(OBJ_DIR)/%.o: src/%.cpp $(wildcard src/*.hpp) $(wildcard src/handlers/*.hpp) | $(OBJ_DIR)
+	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
 $(TARGET_DBG): $(OBJS) | $(TARGET_DIR)

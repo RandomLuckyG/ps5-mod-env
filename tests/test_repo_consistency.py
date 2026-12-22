@@ -33,7 +33,7 @@ class PortsSync(unittest.TestCase):
 
 class SourcesListed(unittest.TestCase):
     def test_every_cpp_is_in_both_build_systems(self):
-        srcs = sorted(p.name for p in (ROOT / "src").glob("*.cpp"))
+        srcs = sorted(p.relative_to(ROOT / "src").as_posix() for p in (ROOT / "src").rglob("*.cpp"))
         make, cmake = read("Makefile"), read("CMakeLists.txt")
         for s in srcs:
             self.assertIn(f"src/{s}", make, f"{s} missing from Makefile")
@@ -43,7 +43,7 @@ class SourcesListed(unittest.TestCase):
 class NoUnsafeLibc(unittest.TestCase):
     def test_no_banned_functions(self):
         banned = re.compile(r"\b(strcpy|strcat|sprintf|vsprintf|gets)\s*\(")
-        for p in (ROOT / "src").glob("*.[ch]pp"):
+        for p in (ROOT / "src").rglob("*.[ch]pp"):
             for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
                 if line.lstrip().startswith("//"):
                     continue
