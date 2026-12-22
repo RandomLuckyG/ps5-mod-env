@@ -38,3 +38,20 @@ jobs:
         run: |
           sudo apt-get install -y clang-format >/dev/null
           clang-format --dry-run src/path_policy.hpp tests/cpp/*.cpp
+
+  sanitizers:
+    name: C++ tests under ASan + UBSan (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run every tests/cpp/*.cpp with sanitizers
+        run: |
+          set -e
+          mkdir -p build/san
+          for f in tests/cpp/*.cpp; do
+            n=$(basename "$f" .cpp)
+            clang++ -std=c++17 -g -O1 -Wall -Wextra -Werror \
+              -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
+              -Isrc "$f" -o "build/san/$n"
+            "build/san/$n"
+          done

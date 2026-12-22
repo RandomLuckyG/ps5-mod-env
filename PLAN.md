@@ -63,8 +63,8 @@ part before the full implementation.
 ### Stage 1 - Fix bugs (branch `stage-1-fixes`, approved)
 
 Order (owner decision): **1.1 JSON 400, 1.2 FTP, 1.3 ELF, 1.4 snapshot scan, 1.5 save-backup warning.**
-One commit or more per fix, each with tests. The ELF corpus runs under ASan/UBSan **in WSL before
-any console test** of that fix. Every deploy and every live test needs the owner's explicit OK first
+One commit or more per fix, each with tests. The ELF corpus runs under ASan/UBSan **(MSYS2 CLANG64, see
+"Sanitizer toolchain") before any console test** of that fix. Every deploy and every live test needs the owner's explicit OK first
 (owner backs up saves before).
 
 **1.1 400 on malformed JSON.** If the body is non-empty and not valid JSON for a JSON endpoint,
@@ -82,7 +82,8 @@ accepted. First check that every bundled client (WebUI, bridge, `compat_check.py
   next written (never outside the write whitelist).
 - `REST` > 0 resumes in place (documented exception, no `.part`).
 - RETR: detect `read()` errors and `send()` errors, reply `426`.
-- Extract the transfer loops into functions on plain fds (testable with `socketpair` in WSL/CI).
+- Extract the transfer loops into functions on plain fds. Tests use **loopback TCP sockets** (works on
+  Windows/MSYS2 and Linux), not `socketpair`.
 - Tests: (a) **with ALLO**, control connection kept open to read the final reply: success -> 226 and
   file complete; drop mid-upload -> non-2xx reply, old file intact, no `.part` left; (b) **without
   ALLO**: a drop is indistinguishable from EOF; test it separately and document the limit
@@ -97,7 +98,9 @@ validates **before** allocating in the game and builds `image` only from validat
   write error, bad entry), free the game allocation (remote `munmap`). **After `module_start` has
   run, never free it** (the plugin may have threads or hooks pointing into it).
 - Tests: crafted-malformed-ELF corpus plus random mutation of a good plugin; run under **ASan +
-  UBSan in WSL** during this fix, before any console test. Console: hello plugin still loads, a
+  UBSan (CLANG64)** during this fix, before any console test. The validator tests define the ELF
+  structs themselves (`elf_validate.hpp` carries its own `Elf64_*` definitions) and must not include
+  `<elf.h>`, which Windows does not have. Console: hello plugin still loads, a
   corrupt copy is rejected with `E_ELF_INVALID` and the game's memory map is unchanged.
 
 **1.4 Snapshot scan with disk spill.**
@@ -132,7 +135,7 @@ net, not a gate; the owner can say if it must block instead).
 - Move XML patch parsing (`xml_*` in `injector.cpp`), AOB pattern parsing/matching, ELF validation
   and path/JSON (already done) into headers that compile on a PC; test them with ASan + UBSan.
 - GitHub Actions: C++ host tests with sanitizers, Python tests, `ruff`.
-- Risks: (a) ASan/UBSan do **not** work on this Windows machine natively (MSYS2 lacks the runtime libs); owner decision: **no push, use WSL** (see "WSL setup");
+- Risks: (a) ASan/UBSan do not work with the UCRT64 toolchain on this machine (missing runtime libs) but do with CLANG64; owner decision: **no push, no WSL; sanitizers run in MSYS2 CLANG64** (see "Sanitizer toolchain"); the Linux sanitizer CI job is kept in `ci.yml` for later;
   (b) refactors move code the console runs, so each move needs the live suite afterwards.
 - Experiment: do one parser (XML) end to end, run the 33-patch VI-Patch XML through both the old
   and the extracted code and compare results byte for byte.
@@ -218,7 +221,8 @@ net, not a gate; the owner can say if it must block instead).
 ## Owner decisions (2026-12-22)
 
 1. Stage 0 committed on `stage-0-foundation`, no push.
-2. No push. Sanitizers run in WSL.
+2. No push. WSL/Ubuntu is **not** to be installed; sanitizers run in MSYS2 CLANG64 (PC tests only,
+   the PS5 build and its toolchain are not touched). Proof required first: done, see Log.
 3. Firmware and test games were left blank by the owner: **unknown, ask before relying on them**.
    Ask before **every** deploy or live test; the owner backs up saves first.
 4. Daemon-mediated hooks are an accepted direction. **The plugin-to-daemon auth design must be
@@ -226,27 +230,26 @@ net, not a gate; the owner can say if it must block instead).
 5. Only stages 0 and 1 are approved. Stop after each and wait for the owner's report.
 6. No private IP or PIN may appear in any committed file (use `<PS5_IP>`, never the PIN).
 
-## WSL setup (not installed on this machine at the time of writing)
+## Sanitizer toolchain (MSYS2 CLANG64, PC tests only)
 
-Run in an **administrator** PowerShell, then reboot:
+Installed 2026-12-22: `mingw-w64-clang-x86_64-clang` + `mingw-w64-clang-x86_64-compiler-rt`
+(clang 23.1.8) in `C:\msys64\clang64`. The PS5 build still uses `/opt/ps5-payload-sdk` from the
+MSYS2 shell and is unaffected.
 
-```powershell
-wsl --install -d Ubuntu
-```
-
-After the reboot, open "Ubuntu", create a user, then:
+Build/run (from a CLANG64 shell, or `MSYSTEM=CLANG64 C:\msys64\usr\bin\bash.exe -lc "..."`):
 
 ```bash
-sudo apt update && sudo apt install -y g++ clang make python3
-cd /mnt/c/Users/<you>/ps5-mod-env
-python3 tests/run_all.py                      # normal host tests
-# sanitizer build, e.g.:
-g++ -std=c++17 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/cpp/test_common.cpp -o /tmp/t && /tmp/t
+clang++ -std=c++17 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined \
+        -fno-sanitize-recover=all -fno-omit-frame-pointer -Isrc tests/cpp/test_common.cpp -o build/san/t.exe && build/san/t.exe
 ```
 
-Tip: build in the Linux file system (copy or `git clone` to `~/`), builds on `/mnt/c` are slow.
+Install notes (what happened here): the default MSYS2 mirrors redirected to hosts that did not resolve
+and `pacman`'s own downloader ran at ~70 KB/s. Worked: a temporary `pacman.conf` (outside the repo)
+with `Server = https://mirrors.dotsrc.org/msys2/mingw/clang64/` and
+`XferCommand = /usr/bin/curl -L -C - -f --retry 3 -o %o %u`, used via `pacman --config <file> -S --needed ...`.
+Note: that run also executed `pacman -Sy` against the clang64 and msys databases only.
 
-## Suggestions (not in scope, not planned)
+## ## Suggestions (not in scope, not planned)
 
 - Show the PIN notification first and repeat it (it was misread once); persistent notification-center
   entry needs an undocumented API, experiment only with approval.
@@ -258,3 +261,9 @@ Tip: build in the Linux file system (copy or `git clone` to `~/`), builds on `/m
 - 2026-12-22: PLAN.md written after reading `src/`, `host/`, `companion/`, README.
 - 2026-12-22: owner approved stages 0 and 1; stage 0 committed on `stage-0-foundation` (local only).
   Stopped for the owner's stage 0 report.
+- 2026-12-22: owner rejected WSL; installed MSYS2 CLANG64 clang + compiler-rt. **Proof passed**: a
+  deliberate heap overflow is reported by ASan (`heap-buffer-overflow`, WRITE of size 4, 0 bytes after a
+  16-byte region, with allocation stack) and a signed overflow by UBSan; the 3 existing host C++ test
+  programs (129 checks) run clean under ASan+UBSan. Linux sanitizer job added to `ci.yml` (never run).
+- 2026-12-22: owner mentioned a new console address in chat; it is intentionally not recorded here.
+  Every deploy/live test still needs explicit OK.
