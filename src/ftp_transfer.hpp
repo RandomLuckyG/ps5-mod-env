@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace ps5mod {
 namespace ftpx {
@@ -82,10 +83,13 @@ inline Reply store_atomic(const std::string& final_path, const std::string& toke
         return Reply{code, text};
     };
 
-    char buf[32768];
+    // Heap, not stack: the console's client threads have a small stack and a 32 KB array on top of the
+    // caller's frame has to be assumed fatal there.
+    std::vector<char> bufv(32768);
+    char* const buf = bufv.data();
     uint64_t got = 0;
     for (;;) {
-        long n = recv(buf, sizeof(buf));
+        long n = recv(buf, bufv.size());
         if (n < 0) return fail(426, "Connection closed; transfer aborted, existing file untouched");
         if (n == 0) break;
         size_t off = 0;
@@ -120,10 +124,13 @@ inline Reply store_atomic(const std::string& final_path, const std::string& toke
 // Copies a source to the data connection. A read or send error is an aborted transfer (426), never 226.
 inline Reply send_stream(const RecvFn& read, const SendFn& send, const ProgressFn& progress, uint64_t* bytes_out) {
     if (bytes_out) *bytes_out = 0;
-    char buf[32768];
+    // Heap, not stack: the console's client threads have a small stack and a 32 KB array on top of the
+    // caller's frame has to be assumed fatal there.
+    std::vector<char> bufv(32768);
+    char* const buf = bufv.data();
     uint64_t total = 0;
     for (;;) {
-        long n = read(buf, sizeof(buf));
+        long n = read(buf, bufv.size());
         if (n < 0) return {426, "Read error on the source file; transfer aborted"};
         if (n == 0) break;
         size_t off = 0;

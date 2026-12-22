@@ -224,6 +224,35 @@ static void test_real() {
     fs::remove_all(dir);
 }
 
+// The console's client threads have a small stack: the transfer loops must not put a 32 KB buffer on it.
+// The callbacks run inside the loops, so the distance between the caller and a callback's local is the
+// stack the loop uses (stack grows down on every platform we run on).
+static void test_stack_use() {
+    char marker = 0;
+    long used_store = 0, used_send = 0;
+    FileOps ops;
+    ops.create_excl = [](const std::string&) { return 5; };
+    ops.write = [](int, const void*, size_t n) -> long { return static_cast<long>(n); };
+    ops.sync = [](int) { return 0; };
+    ops.close = [](int) { return 0; };
+    ops.rename = [](const std::string&, const std::string&) { return 0; };
+    ops.unlink = [](const std::string&) { return 0; };
+    int calls = 0;
+    store_atomic("/x/f", "t", 0, [&](void*, size_t) -> long {
+        char here = 0;
+        used_store = static_cast<long>(&marker - &here);
+        return calls++ ? 0 : 10;
+    }, ops, nullptr, nullptr);
+    calls = 0;
+    send_stream([&](void*, size_t) -> long {
+        char here = 0;
+        used_send = static_cast<long>(&marker - &here);
+        return calls++ ? 0 : 10;
+    }, [](const void*, size_t n) -> long { return static_cast<long>(n); }, nullptr, nullptr);
+    CHECK(used_store < 8192 && used_store > -8192);
+    CHECK(used_send < 8192 && used_send > -8192);
+}
+
 int main() {
 #ifdef _WIN32
     WSADATA w;
@@ -232,6 +261,7 @@ int main() {
     test_names();
     test_policy();
     test_real();
+    test_stack_use();
     printf("%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

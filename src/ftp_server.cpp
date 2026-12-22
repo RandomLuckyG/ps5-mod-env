@@ -2,6 +2,7 @@
 #include "safety.hpp"
 #include "log_hub.hpp"
 #include "ftp_transfer.hpp"
+#include <vector>
 
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -244,6 +245,7 @@ void FtpServer::accept_loop() {
         pthread_attr_t attr;
         pthread_attr_init(&attr);
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        pthread_attr_setstacksize(&attr, 1024 * 1024);   // explicit: do not depend on the platform default
         auto* ca = new FtpClientArg{this, cfd};
         if (pthread_create(&tid, &attr, client_thread_fn, ca) != 0) {
             delete ca;
@@ -493,10 +495,11 @@ void FtpServer::handle_client(int ctrl_fd) {
                     rep = {550, "Cannot open file for write"};
                 } else {
                     lseek(ffd, rest_offset, SEEK_SET);
-                    char buf[32768];
+                    std::vector<char> bufv(32768);   // heap: see ftp_transfer.hpp
+                    char* const buf = bufv.data();
                     long n;
                     rep = {226, "Transfer complete"};
-                    while ((n = rx(buf, sizeof(buf))) > 0) {
+                    while ((n = rx(buf, bufv.size())) > 0) {
                         errno = 0;
                         if (write(ffd, buf, static_cast<size_t>(n)) != n) {
                             rep = ftpx::is_no_space_errno(errno) ? ftpx::Reply{452, "Disk full"}
