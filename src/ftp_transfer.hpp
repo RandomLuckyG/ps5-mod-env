@@ -60,7 +60,7 @@ inline bool is_no_space_errno(int e) {
 
 // Receives into <final>.part.<token> and replaces <final> only after everything checked out.
 //  alloc_hint: size announced by ALLO (0 = unknown). When known, the free space is checked up front and
-//  the received size must match exactly. Without it a dropped connection that ends with a clean close is
+//  the upload must not be shorter than announced. Without it a dropped connection that ends with a clean close is
 //  indistinguishable from a finished upload (stream mode): that limit is documented and tested.
 inline Reply store_atomic(const std::string& final_path, const std::string& token, uint64_t alloc_hint,
                           const RecvFn& recv, const FileOps& ops, const ProgressFn& progress,
@@ -102,8 +102,8 @@ inline Reply store_atomic(const std::string& final_path, const std::string& toke
         if (bytes_out) *bytes_out = got;
         if (progress) progress(got);
     }
-    if (alloc_hint > 0 && got != alloc_hint) {
-        return fail(426, "Upload size does not match ALLO; transfer aborted, existing file untouched");
+    if (alloc_hint > 0 && got < alloc_hint) {   // RFC 959: ALLO is a reservation; a longer upload is fine
+        return fail(426, "Upload is shorter than the announced ALLO size; transfer aborted, existing file untouched");
     }
     if (ops.sync(fd) != 0) return fail(451, "Cannot flush file to disk; existing file untouched");
     if (ops.close(fd) != 0) {

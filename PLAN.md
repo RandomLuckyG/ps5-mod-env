@@ -21,8 +21,8 @@ Update the **Status** table and the **Log** at the end after every stage.
 | Stage | Name | State |
 |---|---|---|
 | 0 | Foundation | committed on `stage-0-foundation` (not pushed); **stopped, waiting for owner report** |
-| 1 | Fix bugs | approved, **not started** (starts only after the stage 0 report) |
-| 2 | Real tests | not approved yet (part already done in stage 0) |
+| 1 | Fix bugs | **done on PC** (branch `stage-1-fixes`), NOT VERIFIED ON CONSOLE |
+| 2 | Real tests | in progress |
 | 3 | Structure (split dispatch) | not started |
 | 4 | SDK + Python package + OpenAPI | not started |
 | 5 | Patch porting (host) | not started |
@@ -217,6 +217,49 @@ net, not a gate; the owner can say if it must block instead).
   boundary. Decision needed from the owner at the start of the stage.
 - Experiment: tiny Lua script that reads one address and logs it, hot-reloaded twice; crash
   mapping: induce a crash with a deliberately bad patch and check the report names that patch.
+
+## Autonomous run (owner message, 2026-12-22): rules in force
+
+Work through the stages without waiting for approval; one local branch per stage created from the
+previous one; PC tests + sanitizers + PS5 ELF build must pass before moving on; **never touch the
+console** (no deploy, no connection): everything that needs it is marked NOT VERIFIED ON CONSOLE and
+risky features stay off by default; features that depend on an unproven console experiment get a
+design + experiment only. Never: push, release, merge to main, rewrite history, delete outside the repo,
+remove PIN / write whitelist / game-process lock / device-memory guard, or break the API.
+
+## Stage 1 result (branch `stage-1-fixes`)
+
+Done: 1.1 JSON 400, 1.2 FTP atomic uploads, 1.3 ELF validation, 1.4 disk-backed snapshot scan,
+1.5 backup warning. All with host tests (also under ASan/UBSan in CLANG64); the daemon builds with the SDK.
+
+Decisions made autonomously:
+- 1.1: whitespace-only bodies count as empty. Reject only bodies that are non-empty and invalid JSON.
+- 1.2: `ALLO` is a *reservation* (RFC 959): an upload **shorter** than `ALLO` is rejected (426), a longer one
+  is accepted. REST resume keeps writing in place. Stale `.part.*` older than 1 h are removed when the
+  directory is next written and at the first FTP connection after start (only in `/data/ps5_mod_env`,
+  `/data/user/patches/xml_*`, `/data/mods`, non-recursive).
+- 1.3: validator rejects non-x86-64 and big-endian ELF, symbol relocations without DT_SYMTAB/DT_STRTAB, and
+  relocation targets outside the image (these were silently skipped before). Unknown relocation types are
+  still ignored and counted. The game allocation is freed (remote `munmap`) on every failure before
+  `module_start`; if `module_start` was called (even if it returned an error) or the call itself failed,
+  it is never freed.
+- 1.4: snapshot cap default 512 MB (`snapshot_cap_mb`, hard max 2 GB, 256 MB free space always reserved);
+  the candidate bitmap stays in RAM (1 bit per element); at <= 500,000 survivors the scan continues as an
+  in-memory list and the file is deleted. Exact/range first scans keep the 500,000 list cap but now report
+  `truncated`. Old `decode_vt` in `mem_engine.cpp` is left as is (a second copy lives in the header).
+- 1.5: the write still proceeds when the backup failed (safety net, not a gate); retry at most every 60 s;
+  "no save files" is not a failure; copy errors are. Warning appears as `backup_warning` in the response.
+
+NOT VERIFIED ON CONSOLE (stage 1), safest first:
+1. Build + deploy + `python host/tests/test_api_contract.py --live ...` still 11 pass (new test_13 checks 400).
+2. `curl -d 'garbage'` to any POST endpoint -> 400 `E_BAD_JSON`; empty body still works; WebUI tabs still work.
+3. `python host/tests/ftp_integrity_live.py --host <PS5_IP> --pin <PIN> --yes` (writes only in `/data/ps5_mod_env/_ftp_test`).
+4. Load a known-good plugin (hello world) and a corrupted copy: good loads, corrupt gets `E_ELF_INVALID`/`E_ELF_SIZE`.
+   Then an import that does not exist: `E_UNRESOLVED_IMPORT` and the game's VM map shows no leftover RWX region.
+5. `python host/tests/scan_snapshot_live.py --host <PS5_IP> --pin <PIN> --cap-mb 64 --yes` on a small title
+   (back up saves first). Then 512 MB. Watch `/perf` and the game; check `/data/ps5_mod_env/scan/` is empty after reset and after a daemon restart.
+6. Backup warning: with a game running, first write after making the backup fail (e.g. fill the disk or
+   remove write permission) returns `backup_warning`.
 
 ## Owner decisions (2026-12-22)
 

@@ -109,7 +109,7 @@ static void test_policy() {
     { Fake f; Reply r = store_atomic("/d/a", "0123abcd", 6000, recv_n(5000), f.ops(), nullptr, nullptr);
       CHECK(r.code == 426 && f.unlinked && !f.renamed); }                       // short upload vs ALLO
     { Fake f; Reply r = store_atomic("/d/a", "0123abcd", 4000, recv_n(5000), f.ops(), nullptr, nullptr);
-      CHECK(r.code == 426 && !f.renamed); }                                      // long upload vs ALLO
+      CHECK(r.code == 226 && f.renamed); }                                        // longer than ALLO is accepted (RFC 959 reservation)
     { Fake f; int calls = 0;
       RecvFn bad = [&](void* b, size_t) -> long { if (calls++ == 0) { memset(b, 1, 10); return 10; } return -1; };
       Reply r = store_atomic("/d/a", "0123abcd", 0, bad, f.ops(), nullptr, nullptr);
