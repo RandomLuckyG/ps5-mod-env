@@ -519,3 +519,13 @@ Deployed the ELF containing `ba73323`, `0587fd2` and `e7086b4` (1,067,128 bytes)
   its folder; it is outside the write whitelist so it was left alone. PASS.
 - Not run (not approved): items 6-9, 11-13 (snapshot scan, plugins, crash tests).
 - Test files left on the console: `/data/mods/ztest`, `/data/mods/ztest5`, `/data/ztest_mod`, `/data/ztest5_mod` (all mods disabled).
+
+### Console session, item 7 (snapshot scan, cap 64 MB on Stormboy) - STOPPED, FAILED
+
+- First `unknown` scan: OK (engine `snapshot`, scanned 67,092,480 of 145,358,848 scannable bytes, truncated=true, 16,773,120 cached candidates, cap respected).
+- The following `unchanged` refinement returned no usable answer; the test then also reported `snapshot.bin` (67 MB) still present after `/scan/reset`.
+- Afterwards `/health`, ports 9500/9501/1337/9021 and ping answered, but every authenticated call (e.g. `GET /proc/active`) timed out after 20 s, also 90 s
+  later: the daemon looks stuck inside the refinement (holding the scan or process lock). State of the game is unknown (it could not be queried).
+- Per the session rules: no retry, no redeploy, no reboot. Items 6, 8, 9 were not run. Item 6 (backup-warning path) cannot be forced without breaking the disk.
+- Open: why a chunked refinement over 16.7 M candidates blocks (candidate causes: a blocking kernel read in `read_mem` on an unreadable chunk, or lock held
+  while reading; not yet reproduced on PC). The snapshot file under `/data/ps5_mod_env/scan/` stays until the next reset or daemon start.
