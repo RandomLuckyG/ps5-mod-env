@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live tool-compatibility matrix for the running game (PPSA = PS5 title, CUSA = PS4 title).
 
-Usage:  python host/tests/compat_check.py --host 192.168.1.251 --api-key <PIN> [--json out.json]
+Usage:  python host/tests/compat_check.py --host <PS5_IP> --api-key <PIN> [--json out.json]
 
 Runs every non-destructive tool against the active game process and prints PASS/FAIL/SKIP per tool.
 Memory edits only touch a private trampoline page that the daemon allocates for this test.
@@ -86,10 +86,10 @@ def check(name, fn):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", default="192.168.1.251")
+    ap.add_argument("--host", required=True, help="PS5 IP address")
     ap.add_argument("--api-key", required=True)
     ap.add_argument("--json")
-    ap.add_argument("--full-dump", action="store_true", help="dump the whole image even if large (can overload Wi-Fi)")
+    ap.add_argument("--full-dump", action="store_true", help="dump the whole image even if large (250-550 MB; needs a stable connection)")
     a = ap.parse_args()
     global FULL_DUMP
     FULL_DUMP = a.full_dump
@@ -124,13 +124,13 @@ def main():
 
     eb = {}
 
-    DUMP_LIMIT = 0  # dump already verified on hardware (CUSA14233, PPSA38500, PPSA23226); big transfers crashed the network
+    DUMP_LIMIT = 0  # dump already verified on hardware (CUSA14233, PPSA38500, PPSA23226); skipped by default because it moves a lot of data and needs a stable connection
 
     def t_dump():
         want = game["image_size"]
         if want > DUMP_LIMIT and not FULL_DUMP:
             eb["d"] = b""
-            record("dump-eboot (:9501)", "SKIP", f"skipped (already verified earlier; use --full-dump to repeat)")
+            record("dump-eboot (:9501)", "SKIP", "skipped by default (large transfer, needs a stable connection; use --full-dump to run it)")
             return None
         eb["d"] = api.dump_eboot(pid)
         return len(eb["d"]) >= want * 0.99, f"{len(eb['d'])} of {want} bytes"

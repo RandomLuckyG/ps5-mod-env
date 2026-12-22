@@ -16,7 +16,7 @@ WORKFLOW & PARALLEL EXECUTION:
   - `ps5_scan_pointers` / `ps5_scan_pointer_chain`: finds static `eboot.bin+RVA` pointer chains.
   - `ps5_debug_threads`, `ps5_debug_backtrace`, `ps5_debug_breakpoint`, `ps5_debug_control`: full live game debugger.
   - `ps5_apps_list`, `ps5_console_control`, `ps5_pkg_install`, `ps5_send_payload`: full console lifecycle & multi-port payload deployment (`9021`/`9020`/`9022`/`9023`). `ps5_pkg_install` takes a path under `/data/` or `/mnt/usb0/` and installs through the console's own installer; watch `[PlayGoCore]` / `BGFT Task` lines in the klog for the result.
-  - `ps5_ftp_transfer` (put/get) and `ps5_ftp_progress`: move big files (PKGs, dumps) over FTP; `ps5_ftp_progress` reports bytes, percent, MB/s and ETA of a running transfer (about 5 MB/s on this network, so a 500 MB PKG takes about 2 minutes: poll every 10-20 s, do not retry).
+  - `ps5_ftp_transfer` (put/get) and `ps5_ftp_progress`: move big files (PKGs, dumps) over FTP; `ps5_ftp_progress` reports bytes, percent, MB/s and ETA of a running transfer (large files take a while: poll every 10-20 s, do not retry).
   - `ps5_grab_screenshot`: pulls and converts the latest PS5 screenshot (open the virtual pad and press Create to take a fresh one, or ask the user to).
   - `ps5_assemble_patch`, `ps5_patch_probe`, `ps5_gen_aob`, `ps5_convert_patch`: automated patching (XML/JSON/.shn/.mc4/.CT) with `orig_hex` guard & auto-revert probe.
   - `ps5_xml_patches` (action `list` / `apply`) wraps the XML patch endpoints below. `mask` and `mask_jump32` lines search the live image, so they work only on images under 32 MB (verified on a PS4 title); `mask_jump32` puts its code page within 2 GB of the patch site.

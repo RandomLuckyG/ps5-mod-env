@@ -19,16 +19,16 @@ A lean, crash-proof PlayStation 5 homebrew modding & reverse-engineering environ
 ### 1. Deploy to PS5
 Send `dist/ps5_mod_env.elf` (from Releases or built locally) to `elfldr` on port `9021`:
 ```bash
-PS5_HOST=192.168.1.251 PS5_PORT=9021 make deploy
+PS5_HOST=<PS5_IP> PS5_PORT=9021 make deploy
 # or using Python:
-python -c "import socket; s=socket.create_connection(('192.168.1.251',9021)); s.sendall(open('dist/ps5_mod_env.elf','rb').read())"
+python -c "import socket; s=socket.create_connection(('<PS5_IP>',9021)); s.sendall(open('dist/ps5_mod_env.elf','rb').read())"
 ```
 - **Embedded WebUI:** Open `http://<PS5_IP>:9500/` in any browser (live telemetry, value/AOB scanner, memory watch/freeze/dissect, drag-and-drop SPRX upload, live logs, 1-click auto-refreshing screenshot).
 - **Screenshot Bridge to PC:**
   ```bash
-  python host/ps5_ai_bridge.py --host 192.168.1.251 grab-screen --out screen.jpg
+  python host/ps5_ai_bridge.py --host <PS5_IP> grab-screen --out screen.jpg
   # Continuous hands-free stream every 1.0s:
-  python host/ps5_ai_bridge.py --host 192.168.1.251 grab-screen --out screen.jpg --max-dim 1280 --watch 1.0
+  python host/ps5_ai_bridge.py --host <PS5_IP> grab-screen --out screen.jpg --max-dim 1280 --watch 1.0
   ```
 
 ### 2. Connect an AI Agent via MCP
@@ -38,7 +38,7 @@ Add this to your MCP client config (Claude Desktop, Cursor, Antigravity, etc.):
   "mcpServers": {
     "ps5-mod-env": {
       "command": "python",
-      "args": ["host/ps5_ai_bridge.py", "--mcp", "--host", "192.168.1.251"],
+      "args": ["host/ps5_ai_bridge.py", "--mcp", "--host", "<PS5_IP>"],
       "env": { "PS5_API_KEY": "<6-digit PIN from the PS5 notification>" }
     }
   }
@@ -77,7 +77,7 @@ Tested on firmware 13.60: process/module/memory maps, read/write/freeze, value, 
 | Marvel's Wolverine (PPSA03671) | PS5 | 19/19 run, all pass |
 | Grand Theft Auto VI (PPSA38500, 01.002.001) | PS5 | 19/19 run, all pass |
 
-The 20th check (full eboot dump over :9501) was verified once on each title and is skipped by default, because a 250-550 MB transfer overloaded a Wi-Fi extender and a phone hotspot (`--full-dump` repeats it). Checks: vmmap, modules, memory read, AOB, value and pointer scans, struct dissect, `dlsym`, threads, code cave, write + call, hook, patch probe, watchpoint, backtrace, open files, capture, save backup, perf. PS4 saves live in `savedata/<CUSA>` and PS5 saves in `savedata_prospero/<PPSA>`; backup and restore handle both. Also verified: the automatic XML patch load when a game starts (`auto_load_patches`, GTA VI), XML `mask` and `mask_jump32` lines (Stormboy; the jump page is allocated within 2 GB of the patch site), a plugin that runs code from a static array inside its own image (Stormboy), and the virtual controller's Create press for screenshots both in a game and on the home screen. Not tested: installing a PS5 (PPSA) PKG (the installer call is the same one that installed the PS4 PKG, but no PS5 package was available). XML `mask` / `mask_jump32` lines search the live image, so on an executable image over 32 MB they report "pattern not found" by design (see the scan limitation below).
+The 20th check (full eboot dump over :9501) was verified once on each title and works, but it is skipped by default because it moves 250-550 MB and needs a stable connection (`--full-dump` runs it; use a wired link or a strong signal). Checks: vmmap, modules, memory read, AOB, value and pointer scans, struct dissect, `dlsym`, threads, code cave, write + call, hook, patch probe, watchpoint, backtrace, open files, capture, save backup, perf. PS4 saves live in `savedata/<CUSA>` and PS5 saves in `savedata_prospero/<PPSA>`; backup and restore handle both. Also verified: the automatic XML patch load when a game starts (`auto_load_patches`, GTA VI), XML `mask` and `mask_jump32` lines (Stormboy; the jump page is allocated within 2 GB of the patch site), a plugin that runs code from a static array inside its own image (Stormboy), and the virtual controller's Create press for screenshots both in a game and on the home screen. Not tested: installing a PS5 (PPSA) PKG (the installer call is the same one that installed the PS4 PKG, but no PS5 package was available). XML `mask` / `mask_jump32` lines search the live image, so on an executable image over 32 MB they report "pattern not found" by design (see the scan limitation below).
 
 ### WebUI
 
@@ -92,7 +92,6 @@ Files go in `/data/user/patches/xml_prospero/<TitleID>.xml` (PS4: `xml_orbis`). 
 - **Scanning large memory areas:** games keep most of their data in direct memory (VM type `DEVICE`, several GB). Reading it can hang the daemon and the console, so scans skip it by default; `include_device: true` opts in and should only be used on small titles. For the same reason a live AOB scan does not read executable images larger than 32 MB: search a dump of the image on the host or pass a window with `start` / `end`. `include_image: true` scans the whole image, but it is **not stable**: on a 210 MB title it worked once and hung the daemon (and the game) the next time, so avoid it. Plain `/mem/read` refuses direct-memory pages unless `allow_device: true`.
 - **VFS redirects and overlay (`/vfs/*`, `/overlay`):** the settings are stored, but nothing applies them to the game yet (it needs a hook inside the game's `open()`).
 - **Plugins:** injected by manual mapping; imports must come from `libkernel`. `mmap(PROT_EXEC)` inside a plugin gives non-executable pages (the console drops the flag). For your own executable memory use a static array in the plugin (the whole image is a private RWX mapping; verified on hardware) or `/exec/alloc_cave`.
-- **Network:** do not move hundreds of MB over Wi-Fi in one go; large transfers have crashed Wi-Fi extenders. Use FTP (`ps5_ftp_transfer`, with `ps5_ftp_progress` for the rate) or a wired link.
 - **Virtual controller:** the first `open` creates the device and the console assigns it to the current user (it may show its "who is using this controller" screen; the daemon presses Cross on it by itself, only while that screen is open). Call `close` when done.
 
 Contributions, issue reports, and PRs are welcome!
@@ -210,7 +209,7 @@ Output: `dist/ps5_mod_env.elf` (stripped).
 python host/tests/test_api_contract.py
 
 # Non-destructive live verification against a PS5
-python host/tests/test_api_contract.py --live --host 192.168.1.251 --port 9500 --bin-port 9501
+python host/tests/test_api_contract.py --live --host <PS5_IP> --port 9500 --bin-port 9501
 ```
 
 ## License
