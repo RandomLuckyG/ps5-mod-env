@@ -447,6 +447,39 @@ static void test_crash_during_disable() {
     }
 }
 
+// A forged journal (it is an ordinary file under /data) must not make rollback delete or overwrite paths outside the whitelist.
+static void test_forged_journal_is_not_obeyed() {
+    const char* bad_dests[] = {"/system/important.bin", "/data/ps5_mod_env/config.json", "/data/mods/other/mod.json", "/etc/passwd", "/data/../system/x"};
+    for (const char* bad : bad_dests) {
+        FakeFs fs;
+        fs.files[bad] = "PRECIOUS";
+        fs.files["/data/ps5_mod_env/mods/backups/evil/0"] = "ATTACKER";
+        Journal j;
+        j.id = "evil"; j.version = "1"; j.state = "enabled";
+        JEntry e; e.dest = bad; e.state = "written"; e.had_original = false;
+        j.entries.push_back(e);
+        JEntry e2; e2.dest = bad; e2.state = "written"; e2.had_original = true; e2.backup = "/data/ps5_mod_env/mods/backups/evil/0";
+        j.entries.push_back(e2);
+        fs.files["/data/ps5_mod_env/mods/journal/evil.json"] = journal_to_json(j);
+        ModManager mm(fs.make());
+        Result r = mm.disable("evil");
+        CHECK(!r.ok && r.code == "E_MOD_ROLLBACK_INCOMPLETE");
+        CHECK(fs.files[bad] == "PRECIOUS");                     // neither removed nor overwritten
+    }
+    // backup path pointing somewhere else is refused too
+    FakeFs fs;
+    fs.files["/data/target"] = "T";
+    fs.files["/data/secret"] = "S";
+    Journal j;
+    j.id = "evil"; j.state = "enabled";
+    JEntry e; e.dest = "/data/target"; e.state = "written"; e.had_original = true; e.backup = "/data/secret";
+    j.entries.push_back(e);
+    fs.files["/data/ps5_mod_env/mods/journal/evil.json"] = journal_to_json(j);
+    ModManager mm(fs.make());
+    CHECK(!mm.disable("evil").ok);
+    CHECK(fs.files["/data/target"] == "T" && fs.files["/data/secret"] == "S");
+}
+
 static void test_missing_pieces() {
     FakeFs fs;
     ModManager mm(fs.make());
@@ -505,6 +538,7 @@ int main() {
     test_double_fault_then_recover();
     test_crash_during_recovery();
     test_crash_during_disable();
+    test_forged_journal_is_not_obeyed();
     test_manifest_fuzz();
     printf("%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

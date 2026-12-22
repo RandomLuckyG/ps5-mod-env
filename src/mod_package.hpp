@@ -616,6 +616,14 @@ private:
         return r;
     }
 
+    bool entry_paths_sane(const std::string& id, const JEntry& e) const {
+        std::string canon, why;
+        if (!dest_allowed(e.dest, canon, why) || canon != e.dest) return false;
+        if (e.backup.empty()) return !e.had_original;
+        std::string pre = state_root_ + "/backups/" + id + "/";
+        return e.backup.compare(0, pre.size(), pre) == 0 && e.backup.find("..") == std::string::npos && e.backup.find('/', pre.size()) == std::string::npos;
+    }
+
     // Undo a journal, newest entry first. Keeps going after an error. Returns the errors; empty = fully restored
     // and the journal and backups are removed. Write-ahead: "restored" is persisted BEFORE the backup is deleted,
     // so an interrupted rollback can always be repeated (restoring twice is harmless, losing a backup is not).
@@ -625,6 +633,12 @@ private:
             JEntry& e = j.entries[k];
             std::string cerr;
             bool restored = false;
+            // The journal is a plain file under /data, so anyone who can write there could forge it. Never act on an entry
+            // whose paths this manager could not have produced: the daemon's write whitelist applies to rollback too.
+            if (!entry_paths_sane(j.id, e)) {
+                errs.push_back("journal entry rejected (paths outside what this manager writes): " + e.dest);
+                continue;
+            }
             if (e.state == "writing" || e.state == "written") {
                 if (e.had_original) {
                     if (!fs_.exists(e.backup)) errs.push_back("backup missing for " + e.dest + " (original lost)");
