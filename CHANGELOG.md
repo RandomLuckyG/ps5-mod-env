@@ -30,6 +30,9 @@ versions follow [SemVer](https://semver.org/).
 ### Fixed
 - Host bridge: a wrong PIN on the binary stream now raises a clear "PS5 rejected the API key" error instead of a bare `EOFError`.
 
+### Changed (stage 2)
+- XML patch parsing and AOB pattern parsing/matching moved verbatim from `injector.cpp`/`mem_engine.cpp` into `src/patch_parse.hpp` (new `xml_split_blocks`, `aob_match_at`), covered by `tests/cpp/test_patch_parse.cpp` incl. every truncation and 20,000 random mutations under ASan/UBSan. `tests/run_all.py` now runs every `tests/cpp/test_*.cpp`; `tests/run_sanitized.py` runs them under ASan+UBSan. **Not verified on a console** (the daemon builds with the SDK).
+
 ### Changed
 - Path whitelist logic moved from `safety.cpp` into the dependency-free `src/path_policy.hpp` (behaviour unchanged).
 

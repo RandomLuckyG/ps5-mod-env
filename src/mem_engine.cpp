@@ -1,4 +1,5 @@
 #include "mem_engine.hpp"
+#include "patch_parse.hpp"
 #include <sys/stat.h>
 #include <dirent.h>
 #include <sys/statvfs.h>
@@ -831,14 +832,7 @@ bool MemEngine::scan_exact(pid_t pid, const std::vector<uint8_t>& pattern, const
             if (!read_mem(pid, cur, buf.data(), to_read, rerr)) continue;
             size_t limit = to_read - pattern.size() + 1;
             for (size_t i = 0; i < limit && out.size() < max_results; ++i) {
-                bool match = true;
-                for (size_t j = 0; j < pattern.size(); ++j) {
-                    if (mask[j] && buf[i + j] != pattern[j]) {
-                        match = false;
-                        break;
-                    }
-                }
-                if (match) {
+                if (patchp::aob_match_at(buf.data(), i, pattern, mask)) {
                     ScanResult sr;
                     sr.addr = cur + i;
                     sr.rva = (base && sr.addr >= base) ? (sr.addr - base) : 0;

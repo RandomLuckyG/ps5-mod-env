@@ -22,7 +22,7 @@ Update the **Status** table and the **Log** at the end after every stage.
 |---|---|---|
 | 0 | Foundation | committed on `stage-0-foundation` (not pushed); **stopped, waiting for owner report** |
 | 1 | Fix bugs | **done on PC** (branch `stage-1-fixes`), NOT VERIFIED ON CONSOLE |
-| 2 | Real tests | in progress |
+| 2 | Real tests | **done on PC** (branch `stage-2-tests`), NOT VERIFIED ON CONSOLE |
 | 3 | Structure (split dispatch) | not started |
 | 4 | SDK + Python package + OpenAPI | not started |
 | 5 | Patch porting (host) | not started |
@@ -260,6 +260,18 @@ NOT VERIFIED ON CONSOLE (stage 1), safest first:
    (back up saves first). Then 512 MB. Watch `/perf` and the game; check `/data/ps5_mod_env/scan/` is empty after reset and after a daemon restart.
 6. Backup warning: with a game running, first write after making the backup fail (e.g. fill the disk or
    remove write permission) returns `backup_warning`.
+
+## Stage 2 result (branch `stage-2-tests`)
+
+Done: `src/patch_parse.hpp` (AOB parse/match, XML helpers, `xml_split_blocks`) moved verbatim out of
+`injector.cpp`/`mem_engine.cpp`; `tests/cpp/test_patch_parse.cpp` (56 checks + truncation/mutation fuzz);
+all host tests (`tests/cpp/*`) run under ASan+UBSan via `python tests/run_sanitized.py` (MSYS2 CLANG64) and
+normally via `python tests/run_all.py`; CI runs both (never executed: no push). ELF + path + JSON + FTP policy +
+scan snapshot + attempt limiter + backup policy were already extracted in stages 0-1.
+Decisions: the old-vs-new byte-for-byte XML comparison was dropped because the code was moved verbatim and the
+old copy no longer exists next to the new one; the 33-patch VI-Patch file is not in the repo (no real data).
+NOT VERIFIED ON CONSOLE: load an XML patch (`POST /patch/load_xml`) on a title and confirm the same patches
+are listed/applied as before (`GET /patch/xml_list`), and an AOB scan (`POST /scan/aob`) still finds a known pattern.
 
 ## Owner decisions (2026-12-22)
 

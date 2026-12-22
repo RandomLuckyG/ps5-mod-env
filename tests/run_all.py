@@ -16,9 +16,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
-CPP_TESTS = ["test_common", "test_path_policy", "test_attempt_limiter", "test_ftp_transfer"]
-# extra linker flags per test (sockets/threads)
-LINK = {"test_ftp_transfer": (["-static", "-lws2_32"] if os.name == "nt" else ["-pthread"])}
+CPP_TESTS = sorted(p.stem for p in (ROOT / "tests" / "cpp").glob("test_*.cpp"))  # every host test
+# static on Windows so the tests do not depend on MinGW DLLs being on PATH (sockets, threads, filesystem)
+LINK_ALL = ["-static", "-lws2_32"] if os.name == "nt" else ["-pthread"]
 
 
 def run(cmd, **kw):
@@ -36,7 +36,7 @@ def cpp_tests():
     for name in CPP_TESTS:
         exe = BUILD / (name + (".exe" if os.name == "nt" else ""))
         rc |= run([cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", f"-I{ROOT / 'src'}",
-                   ROOT / "tests" / "cpp" / f"{name}.cpp", "-o", exe, *LINK.get(name, [])])
+                   ROOT / "tests" / "cpp" / f"{name}.cpp", "-o", exe, *LINK_ALL])
         if rc == 0:
             rc |= run([exe])
     return rc
