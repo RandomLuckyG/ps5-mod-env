@@ -14,7 +14,7 @@ A lean, crash-proof PlayStation 5 homebrew modding & reverse-engineering environ
 
 ## Quick Start (30 Seconds)
 
-> **PIN:** on first start the daemon generates a 6-digit PIN, shows it in a PS5 notification and stores it in `/data/ps5_mod_env/config.json`. Pass it to the bridge with `--api-key` or the `PS5_API_KEY` environment variable, enter it when the WebUI asks, and use it as the FTP password. Five wrong attempts lock access for 60 seconds. If you missed the notification, the PIN is also in `/data/ps5_mod_env/pin.log`.
+> **PIN:** on first start the daemon generates a 6-digit PIN, shows it in a PS5 notification and stores it in `/data/ps5_mod_env/config.json`. Pass it to the bridge with `--api-key` or the `PS5_API_KEY` environment variable, enter it when the WebUI asks, and use it as the FTP password. Five wrong attempts from one address lock that address for 60 seconds. If you missed the notification, the PIN is also in `/data/ps5_mod_env/pin.log`.
 
 ### 1. Deploy to PS5
 Send `dist/ps5_mod_env.elf` (from Releases or built locally) to `elfldr` on port `9021`:
@@ -60,7 +60,7 @@ Every request needs a per-console PIN. If you used an earlier pre-release build,
 
 The daemon also rejects requests whose `Host` is not an IP address / LAN name or whose `Origin` is another site, and sends no CORS headers. `PUT /fs` rejects incomplete bodies and writes atomically; files over 32 MB must be transferred over FTP.
 
-Traffic is not encrypted: use it on a network you trust. Five wrong PINs in a row lock all access for 60 seconds. To rotate the PIN, delete `api_key` from `/data/ps5_mod_env/config.json` and reload the daemon.
+Traffic is not encrypted: use it on a network you trust. Five wrong PINs from one address lock that address for 60 seconds (30 wrong PINs from any addresses within 10 minutes lock everyone for 60 seconds). To rotate the PIN, delete `api_key` from `/data/ps5_mod_env/config.json` and reload the daemon.
 
 ## ✅ Verified on hardware (v1.1.0)
 
@@ -205,12 +205,17 @@ Output: `dist/ps5_mod_env.elf` (stripped).
 ## Running Automated Tests
 
 ```bash
-# Offline mock-daemon contract + host RE/NID/MCP test suite
-python host/tests/test_api_contract.py
+# Everything that needs no console: C++ host unit tests (JSON parser, hex/base64,
+# filesystem write whitelist) + offline mock-daemon contract suite + repo consistency checks
+python tests/run_all.py
 
 # Non-destructive live verification against a PS5
 python host/tests/test_api_contract.py --live --host <PS5_IP> --port 9500 --bin-port 9501
+python host/tests/compat_check.py --host <PS5_IP> --api-key <PIN>
 ```
+
+CI (GitHub Actions) runs the offline suite on Linux and Windows plus `ruff`. The daemon itself is built locally with
+the PS5 SDK (see above); see [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

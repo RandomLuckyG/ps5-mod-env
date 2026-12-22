@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this project. Format follows [Keep a Changelog](https://keepachangelog.com/);
+versions follow [SemVer](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- Host-side C++ unit tests (`tests/cpp/`) for the JSON parser, hex/base64 helpers and the filesystem write whitelist; no PS5 SDK required.
+- `tests/run_all.py` runs every offline test; `tests/test_repo_consistency.py` keeps versions, ports and source lists in sync.
+- GitHub Actions CI (Python tests on Linux/Windows, C++ host tests, lint).
+- `SECURITY.md`, `CONTRIBUTING.md`, `.clang-format`, `.editorconfig`, `pyproject.toml` (ruff config).
+
+### Security
+- HTTP: request bodies over 64 KB are now read only after the PIN in `X-API-Key` is verified. Before, an unauthenticated client could make the daemon buffer up to 32 MB per connection (16 connections) before getting a 401. Built with ps5-payload-sdk and verified on a console: an unauthenticated 10 MB `PUT` is rejected instantly with 401.
+
+### Changed (security)
+- PIN lockout is now per client IP (`src/attempt_limiter.hpp`, unit-tested; lock and unlock verified on a console) with a global ceiling of 30 wrong PINs / 10 min. Before, anyone on the LAN could keep the owner permanently locked out.
+
+### Fixed
+- Host bridge: a wrong PIN on the binary stream now raises a clear "PS5 rejected the API key" error instead of a bare `EOFError`.
+
+### Changed
+- Path whitelist logic moved from `safety.cpp` into the dependency-free `src/path_policy.hpp` (behaviour unchanged).
+
+## [1.1.0] - 2026-12-20
+- WebUI: virtual controller, screenshot button, XML patch picker; AI tools and guide.
+- Hardened scans and ptrace, `mask_jump32` near-cave, documented plugin RWX arena.
+- Verified PS4/PS5 compatibility, real XML patch engine, working virtual pad.
+
+## [1.0.0] - 2026-12-19
+- New WebUI; per-console 6-digit PIN with lockout on HTTP, binary stream and FTP.
+- Path traversal rejected in save and XML patch Title IDs; whole-eboot dump; remote call, debugger detach, plugin injection and game launch fixes.

@@ -1,0 +1,30 @@
+# Contributing
+
+Thanks for helping. This is a small project; the rules are short.
+
+## Quick checks before a PR
+
+```bash
+python tests/run_all.py        # C++ host tests + Python suite + consistency checks (no PS5 / SDK needed)
+python -m pip install ruff && ruff check .
+```
+
+CI runs the same two commands.
+
+## Where code goes
+
+| Area | Location | How to test |
+|---|---|---|
+| Pure helpers (JSON, hex/base64, path policy) | `src/common.hpp`, `src/path_policy.hpp` | `tests/cpp/` (host, no SDK) |
+| Daemon (needs `ps5-payload-sdk`) | `src/*.cpp` | `make`, then `host/tests/test_api_contract.py --live` / `compat_check.py` on a console |
+| Host CLI / MCP bridge | `host/ps5_ai_bridge.py` | `host/tests/test_api_contract.py` (offline mock) |
+
+Prefer putting new logic in dependency-free headers so it can be unit-tested on a PC.
+
+## Rules
+
+- A new `src/*.cpp` must be added to **both** `Makefile` and `CMakeLists.txt` (a test enforces it).
+- Bump the version in `Makefile`, `CMakeLists.txt` and `src/common.hpp` together and add a `CHANGELOG.md` entry (a test enforces it).
+- No `strcpy`/`sprintf`/`strcat`/`gets` (a test enforces it); the daemon builds with `-fno-exceptions -fno-rtti`.
+- Anything that writes to the console filesystem must go through the `SafetyGuard` path checks.
+- Don't claim "verified on hardware" in the README unless you ran it on a console; say the firmware.

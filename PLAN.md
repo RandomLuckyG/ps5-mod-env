@@ -1,0 +1,260 @@
+# PLAN: PS5 modding platform and SDK (offline, single-player games)
+
+Living document. A new session should read this file first, then `git log` and `git status`.
+Update the **Status** table and the **Log** at the end after every stage.
+
+## Ground rules (from the project owner)
+
+- One stage at a time, thin end-to-end version first. After each stage: short summary plus a
+  checklist of what the owner must test on the console. Continue only after the owner reports.
+- One branch per stage (`stage-N-<name>`), small commits, tests with each commit.
+  **No push, no release without asking.**
+- Never claim something works on a PS5 unless the owner (or I, on the console, with the owner's
+  go-ahead) actually ran it. Failed experiments are reported, never faked or stubbed.
+- Keep: PIN, per-client lockout, write whitelist, game-process lock, device-memory guard.
+  Keep the REST API backward compatible (new fields and endpoints only).
+- No features outside the stage list; suggestions go in "Suggestions" below.
+- README claims only what was verified. Chat in Hebrew, code/comments/docs in English.
+
+## Status
+
+| Stage | Name | State |
+|---|---|---|
+| 0 | Foundation | committed on `stage-0-foundation` (not pushed); **stopped, waiting for owner report** |
+| 1 | Fix bugs | approved, **not started** (starts only after the stage 0 report) |
+| 2 | Real tests | not approved yet (part already done in stage 0) |
+| 3 | Structure (split dispatch) | not started |
+| 4 | SDK + Python package + OpenAPI | not started |
+| 5 | Patch porting (host) | not started |
+| 6 | Mod packages + real VFS redirects | not started |
+| 7 | Research agent | not started |
+| 8 | Lua runtime + crash diagnosis | not started |
+
+### Stage 0: foundation (committed on `stage-0-foundation`, not pushed)
+
+Verified here (PC): C++ host tests (JSON/hex/base64, path policy, attempt limiter), Python mock
+suite, repo-consistency tests, `ruff`. Verified on the console (<PS5_IP>, firmware not
+recorded: owner left it blank): daemon builds with the SDK without warnings; `test_api_contract.py --live` 11 passed /
+2 skipped; unauthenticated 10 MB `PUT` rejected with 401 before the body is read; authenticated
+300 KB `PUT` works; 5 wrong PINs lock the client, the correct PIN works again after ~60 s.
+**Not verified:** per-IP isolation (needs a second host); the GitHub Actions workflow has never run
+(needs a push); `compat_check.py` (needs a running game).
+Files: `.github/workflows/ci.yml`, `src/path_policy.hpp`, `src/attempt_limiter.hpp`, `tests/`,
+`SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `.clang-format`, `.editorconfig`,
+`pyproject.toml`, edits in `net_server.*`, `safety.*`, `ftp_server.cpp`, `ps5_ai_bridge.py`, README.
+
+## Verification of the reported issues (against the code, not the report)
+
+| # | Claim | Verdict | Notes |
+|---|---|---|---|
+| 1 | FTP STOR/RETR reply 226 even on failure | **Correct** | `ftp_server.cpp` ~422 and ~455 send `226` unconditionally; `wok`/`rok` are only passed to `xfer_end`. STOR opens the final path with `O_TRUNC` and writes in place, so a dropped upload destroys the old file. Extra findings: RETR ignores `read()` errors (`n<0` ends the loop like EOF); STOR cannot tell a client abort from a clean EOF (stream mode) except through the `ALLO` size hint the host client already sends; `REST` resume must keep writing in place. |
+| 2 | `scan_value` "unknown" stops at 500,000 candidates (~2 MB of u32) | **Correct, with two corrections** | `kCacheCap = 500000` (`mem_engine.cpp` ~898). 2 MB is the *address coverage* (500k x 4 B); RAM cost is much higher because each `ScanResult` holds a `std::vector` (roughly 100 B per candidate, ~50 MB at the cap). The cut is silent (no flag), and it is in address order, so later regions are never scanned. Refinement does one `read_mem` per candidate (slow for large sets). |
+| 3 | `manual_map_elf` does not validate offsets/sizes/indexes | **Correct, and worse** | Unchecked: `e_phoff`/`e_phnum`/`e_phentsize` vs file size; `p_vaddr+p_memsz` overflow; `p_filesz > p_memsz` (the `memcpy` into `image` can write past the buffer, only `p_offset+p_filesz` is checked and that can wrap); dynamic-table size; `rela` `tbl_vaddr+tbl_sz` wrap; `syms[rsym]` index and `symtab_off` not bounded by `image.size()` (OOB read); `strtab_off+st_name` not bounded or NUL-terminated (OOB read / unterminated `std::string`); `r_offset+8` wraps; section-header offset math can wrap. Also: the private RWX region is allocated in the game *before* parsing is finished and is never freed on failure (leak). |
+| 4 | `dispatch` does not return 400 on malformed JSON | **Correct** | `net_server.cpp` ~641: `parse_json(req.body, jbody)`, result ignored; 136 handler uses of `jbody` then see an empty object. Only `/fs` is exempt (raw body). Compatibility: reject only when the body is non-empty and not valid JSON; keep accepting empty bodies. |
+| - | "Offline tests never run the C++ code" | **Outdated** | Stage 0 added host C++ tests for JSON, hex/base64, path policy, attempt limiter. XML, AOB and ELF parsing are still embedded in daemon files (XML lives as `static` functions in `injector.cpp`). |
+| - | "VFS redirects are only stored" | **Correct** | `vfs_save.cpp` stores entries; nothing outside `net_server.cpp` reads them. README already says so. |
+| - | No Lua runtime, no SDK headers, `PS5Client` not packaged | **Correct** | Confirmed by search. |
+
+## Stages
+
+Each stage lists: deliverables, risks, and the **smallest experiment** that proves the riskiest
+part before the full implementation.
+
+### Stage 1 - Fix bugs (branch `stage-1-fixes`, approved)
+
+Order (owner decision): **1.1 JSON 400, 1.2 FTP, 1.3 ELF, 1.4 snapshot scan, 1.5 save-backup warning.**
+One commit or more per fix, each with tests. The ELF corpus runs under ASan/UBSan **in WSL before
+any console test** of that fix. Every deploy and every live test needs the owner's explicit OK first
+(owner backs up saves before).
+
+**1.1 400 on malformed JSON.** If the body is non-empty and not valid JSON for a JSON endpoint,
+return `400 E_BAD_JSON` with the parse position. `/fs` (raw body) stays exempt; empty body stays
+accepted. First check that every bundled client (WebUI, bridge, `compat_check.py`) sends valid JSON.
+- Tests: host test for the parser's error position; mock-suite test for 400; live: `curl -d garbage` -> 400, live suite unchanged.
+
+**1.2 FTP integrity.**
+- STOR writes to a unique `<name>.part.<random>` in the target directory, `fsync`, verifies the size
+  against the `ALLO` hint when one was sent, then `rename()`s. On any error: unlink the `.part`,
+  keep the old file, reply `426`/`451`/`452`/`552` as appropriate, never `226`.
+- Check free space (`statvfs`) against `ALLO` before starting; reply `452` when it does not fit;
+  handle `ENOSPC` during the write.
+- Stale `.part.*` files older than a threshold are removed at startup and when the same directory is
+  next written (never outside the write whitelist).
+- `REST` > 0 resumes in place (documented exception, no `.part`).
+- RETR: detect `read()` errors and `send()` errors, reply `426`.
+- Extract the transfer loops into functions on plain fds (testable with `socketpair` in WSL/CI).
+- Tests: (a) **with ALLO**, control connection kept open to read the final reply: success -> 226 and
+  file complete; drop mid-upload -> non-2xx reply, old file intact, no `.part` left; (b) **without
+  ALLO**: a drop is indistinguishable from EOF; test it separately and document the limit
+  (a shortened file can replace the old one); (c) disk full; (d) stale `.part` cleanup.
+- Console experiment: `ftplib` upload 50 MB, kill the data socket at 50 %.
+
+**1.3 ELF validation.** New `src/elf_validate.hpp` (pure, no SDK): header, phdr table, every
+`PT_LOAD` (overflow-safe, `filesz <= memsz`, inside file, inside the 16 MB cap), dynamic table,
+relocation tables, symbol and string indexes (NUL-terminated), section headers. `manual_map_elf`
+validates **before** allocating in the game and builds `image` only from validated ranges.
+- Cleanup rule (owner decision): if anything fails **before `module_start` runs** (unresolved import,
+  write error, bad entry), free the game allocation (remote `munmap`). **After `module_start` has
+  run, never free it** (the plugin may have threads or hooks pointing into it).
+- Tests: crafted-malformed-ELF corpus plus random mutation of a good plugin; run under **ASan +
+  UBSan in WSL** during this fix, before any console test. Console: hello plugin still loads, a
+  corrupt copy is rejected with `E_ELF_INVALID` and the game's memory map is unchanged.
+
+**1.4 Snapshot scan with disk spill.**
+- `unknown` scans snapshot all scannable regions into a temp file under `/data/ps5_mod_env/scan/`
+  (RAM use stays at a few chunk buffers). Refinements compare the file against live memory **in
+  chunks**, keeping a candidate bitset or list capped separately.
+- Before starting: check free space (`statvfs`) and apply a **disk cap** (default 512 MB, configurable,
+  hard maximum). If the cap is reached, stop, keep what was written and report truncation.
+- The file is deleted on `scan_reset`, on a new scan for another pid/type, at daemon exit, and
+  **on next startup** (stale files).
+- Response always carries `truncated`, `scanned_bytes`, `scannable_bytes`, `cap_bytes`,
+  `candidates`. Device-memory guard and `include_device` semantics unchanged; `max_results` keeps
+  working; the old 500,000 cap on exact/range scans stays as a documented separate limit unless the
+  owner asks to change it.
+- Risks: writing hundreds of MB to the console disk while a game runs (I/O stalls, SSD wear);
+  scans of big regions have hung the daemon before (README). Defaults stay conservative.
+- Experiment (needs owner OK): small title, `unknown` scan with a 64 MB cap, then 512 MB; watch
+  `/perf` and the game; confirm numbers, truncation and cleanup; verify file removal after reset
+  and after a daemon restart.
+
+**1.5 Save-backup warning.** `SafetyGuard::ensure_first_write_backup` returns `true` even when the
+backup failed, marks the title as backed up (so it is never retried) and its callers
+(`injector.cpp` ~317, `mem_engine.cpp` ~689) ignore the result. Fix: return the real result, do not
+mark failed titles as done, and return a visible `backup_warning` field in the response of the
+first write / patch / injection (the write still proceeds, since `auto_save_backup` is a safety
+net, not a gate; the owner can say if it must block instead).
+- Tests: host-testable policy split (decision logic separate from the filesystem); live: force a
+  failure (read-only target) and check the warning appears.
+
+### Stage 2 - Real tests (branch `stage-2-tests`)
+
+- Move XML patch parsing (`xml_*` in `injector.cpp`), AOB pattern parsing/matching, ELF validation
+  and path/JSON (already done) into headers that compile on a PC; test them with ASan + UBSan.
+- GitHub Actions: C++ host tests with sanitizers, Python tests, `ruff`.
+- Risks: (a) ASan/UBSan do **not** work on this Windows machine natively (MSYS2 lacks the runtime libs); owner decision: **no push, use WSL** (see "WSL setup");
+  (b) refactors move code the console runs, so each move needs the live suite afterwards.
+- Experiment: do one parser (XML) end to end, run the 33-patch VI-Patch XML through both the old
+  and the extracted code and compare results byte for byte.
+
+### Stage 3 - Structure (branch `stage-3-structure`)
+
+- Split `dispatch()` into one file per area (`handlers/fs.cpp`, `mem.cpp`, `scan.cpp`, `debug.cpp`,
+  `patch.cpp`, `sprx.cpp`, `console.cpp`, `vfs.cpp`, ...) behind a route table.
+- Backward compatibility guard: generate a route manifest (method + path + auth rule) from the
+  current code *before* the split, commit it as `tests/routes.manifest`, and assert the same
+  manifest after the split plus the full live suite.
+- Risk: mechanical but large; subtle behavior drift (order of checks, early returns).
+- Experiment: move only `/fs` and `/logs` first, diff the manifest, run live suite.
+
+### Stage 4 - SDK (branch `stage-4-sdk`)
+
+- `sdk/include/ps5mod.h` with `PS5MOD_ABI_VERSION`, static lib (logging via the existing UDP
+  `:9502` ingest, notifications, pad input, AOB scan, hooks), plugin build template, hello world.
+- `host/ps5mod/` installable Python package (`pyproject.toml`), CLI + MCP use it; OpenAPI 3 spec
+  for the REST API, generated from the route manifest and checked against the mock in tests.
+- Risks (the main ones in the whole plan):
+  - Plugins may only import `libkernel` symbols (NID auditor) and `mmap(PROT_EXEC)` gives
+    non-executable pages (README). In-process inline hooks therefore cannot patch game `.text`
+    (execute-only). Hooks in the SDK most likely have to ask the daemon (`/hook/install`) over
+    localhost. That needs a plugin-to-daemon auth design (PIN must not be baked into plugins).
+  - In-process AOB scan can only read readable pages.
+  - Pad input from a plugin has to go through `scePad*` hooks, which depends on the hook point above.
+- Experiment (before writing the library): hello-world plugin that (1) logs through UDP, (2) shows
+  a notification, (3) asks the daemon for a `ret_int` hook on one known function and (4) reads pad
+  state. Report which of the four work.
+
+### Stage 5 - Patch porting, host side (branch `stage-5-port`)
+
+- `host/ps5mod/port/`: input = old eboot dump, new eboot dump, XML patch. For each patch:
+  masked signature of the old site (relocation-aware mask), string/call xrefs, function similarity
+  (normalized instruction hashing), then unique-match in the new dump. Output new XML plus a
+  report with confidence, evidence and "not relocated" entries. Never guess silently: below a
+  threshold the patch is listed as unresolved.
+- Risks: needs two real versions of the same title (owner must provide dumps; 250-550 MB each);
+  false positives are worse than misses; compiler changes between versions.
+- Experiment: synthetic pair (small x86-64 binary built twice with changes) with known ground
+  truth for precision/recall, then one real title/two versions with 3 hand-verified patches.
+
+### Stage 6 - Mod packages and real VFS (branch `stage-6-packages`)
+
+- Manifest (`mod.json`): title ID, game versions, patches, plugin, files, dependencies.
+  install / enable / disable / conflict detection (overlapping patch ranges, same VFS path, same
+  hook) / full rollback via a journal, in REST and WebUI. Files stay inside the write whitelist.
+- VFS redirects that actually redirect: needs an `open()` interception inside the game.
+- Risks: the interception is the riskiest item in the plan (hook point in libkernel, which calls
+  go through it: `open`, `openat`, `stat`, `fopen`->`open`, async I/O variants; threading; game
+  anti-tamper; can crash the game). Rollback must always be able to restore the original state.
+- Experiment: redirect one known file read for one offline game using the existing hook mechanism
+  and a tiny plugin; verify with the file-access log (`/proc/files`) and by changing the content.
+  If this fails, packages ship without VFS and README says so.
+
+### Stage 7 - Research agent (branch `stage-7-agent`)
+
+- Host-side resumable loop over virtual pad, screenshots, value/AOB scans, watchpoints, patch
+  probes. State file per run, JSONL experiment log, hard step/time limits, restore on failure
+  (patch rollback, pad close, freeze clear). Uses only existing endpoints; all guards stay.
+- Risks: pad assignment screen, game stalls during scans, non-determinism; the agent must never
+  loop on writes to memory. A model-in-the-loop part depends on an external LLM; the first version
+  is a scripted deterministic runner with the same logging and limits (the LLM driver is a thin
+  layer on top, only if the owner wants it).
+- Experiment: one scripted task ("find the value that changes when pressing X") on a game the
+  owner chooses, supervised, with kill switch.
+
+### Stage 8 - Lua and crash diagnosis (branch `stage-8-lua`)
+
+- Lua 5.4 runtime with hot reload and a small safe API (memory read/write via daemon guards, log,
+  notify, timers, pad, hooks). No `io`/`os`/`load` from files outside the mods directory;
+  instruction-count and memory limits.
+- Crash mapper: from `/data/ps5_mod_env/crashes/*.json` map fault address to module (vmmap),
+  symbol (profile symbols / exports), and rank the likely mod (patches/hooks/plugins whose address
+  ranges or install time match). Output evidence, not a verdict.
+- Risks: Lua needs libc, but plugins (SPRX) may not import libc, so the runtime must live in the
+  daemon (full SDK libc) and act on the game remotely: slower, and every call crosses the process
+  boundary. Decision needed from the owner at the start of the stage.
+- Experiment: tiny Lua script that reads one address and logs it, hot-reloaded twice; crash
+  mapping: induce a crash with a deliberately bad patch and check the report names that patch.
+
+## Owner decisions (2026-12-22)
+
+1. Stage 0 committed on `stage-0-foundation`, no push.
+2. No push. Sanitizers run in WSL.
+3. Firmware and test games were left blank by the owner: **unknown, ask before relying on them**.
+   Ask before **every** deploy or live test; the owner backs up saves first.
+4. Daemon-mediated hooks are an accepted direction. **The plugin-to-daemon auth design must be
+   brought to the owner for approval before any stage 4 code.**
+5. Only stages 0 and 1 are approved. Stop after each and wait for the owner's report.
+6. No private IP or PIN may appear in any committed file (use `<PS5_IP>`, never the PIN).
+
+## WSL setup (not installed on this machine at the time of writing)
+
+Run in an **administrator** PowerShell, then reboot:
+
+```powershell
+wsl --install -d Ubuntu
+```
+
+After the reboot, open "Ubuntu", create a user, then:
+
+```bash
+sudo apt update && sudo apt install -y g++ clang make python3
+cd /mnt/c/Users/<you>/ps5-mod-env
+python3 tests/run_all.py                      # normal host tests
+# sanitizer build, e.g.:
+g++ -std=c++17 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc tests/cpp/test_common.cpp -o /tmp/t && /tmp/t
+```
+
+Tip: build in the Linux file system (copy or `git clone` to `~/`), builds on `/mnt/c` are slow.
+
+## Suggestions (not in scope, not planned)
+
+- Show the PIN notification first and repeat it (it was misread once); persistent notification-center
+  entry needs an undocumented API, experiment only with approval.
+- Split `ps5_ai_bridge.py` (1.5k lines) into modules, which stage 4 partly does anyway.
+- TLS or an HMAC challenge for the HTTP/bin/FTP channels (traffic is plaintext today).
+
+## Log
+
+- 2026-12-22: PLAN.md written after reading `src/`, `host/`, `companion/`, README.
+- 2026-12-22: owner approved stages 0 and 1; stage 0 committed on `stage-0-foundation` (local only).
+  Stopped for the owner's stage 0 report.
