@@ -509,3 +509,13 @@ still running after every test below.
 - Screenshot clean-up (`ba73323`) is NOT VERIFIED ON CONSOLE: the deployed ELF contains it, but no `/capture` call was made.
 - HTTP 1-3 tests ran on the ELF of the first deploy; the final ELF (fixed FTP) was deployed afterwards and only test 4 and `/health`,
   `/proc/active`, `/perf`, `/logs` were run on it.
+
+### Console session, continued (owner: "run everything yourself") - PASSED
+
+Deployed the ELF containing `ba73323`, `0587fd2` and `e7086b4` (1,067,128 bytes); Stormboy still running (pid 119).
+- Checklist item 5 (mod over a pre-existing file): original 22 bytes with NUL and 0xFF; `enable` replaced it; `disable` restored it **byte for byte** (`cmp` identical). PASS.
+- Screenshot clean-up: with the virtual pad open, `GET /capture?trigger=1` produced a fresh screenshot (`fresh:true`) and the screenshot folder was empty
+  afterwards (image, `.meta` and `.dat` all gone). The `.meta`/`.dat` pair of an earlier capture (made with the previous ELF) is still in
+  its folder; it is outside the write whitelist so it was left alone. PASS.
+- Not run (not approved): items 6-9, 11-13 (snapshot scan, plugins, crash tests).
+- Test files left on the console: `/data/mods/ztest`, `/data/mods/ztest5`, `/data/ztest_mod`, `/data/ztest5_mod` (all mods disabled).
