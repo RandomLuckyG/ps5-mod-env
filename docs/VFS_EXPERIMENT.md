@@ -2,6 +2,8 @@
 
 **Gate (owner, 2026-12-22): this experiment waits until console tests 1-9 in PLAN.md pass.**
 
+**Gate status (2026-12-22): met.** Console tests 1-9 all passed (PLAN.md). The experiment itself is still NOT run: step 4 onwards can crash the game, so it needs the owner's explicit go for that one step.
+
 Goal: make a game read `/app0/<file>` from `/data/mods/<id>/<file>`. Today `/vfs/*` only stores the table
 (README, "Known Limitations"). Mod packages record `vfs` entries but never apply them.
 
