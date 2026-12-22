@@ -115,6 +115,17 @@ static void test_json_depth_bomb() {
     CHECK(!parse_json(deepobj, v));
 }
 
+static void test_json_error_position() {
+    JsonVal v;
+    size_t pos = 999;
+    CHECK(!parse_json_pos("{\"a\": }", v, &pos));
+    CHECK(pos >= 5 && pos <= 8);
+    CHECK(parse_json_pos("{\"a\":1}", v, &pos));
+    CHECK(!parse_json_pos("garbage", v, &pos) && pos == 0);
+    CHECK(!parse_json_pos("{\"a\":1} trailing", v, nullptr));  // nullptr is allowed
+    CHECK(!parse_json_pos("{\"a\":1}x", v, &pos) && pos >= 7);
+}
+
 static void test_response_envelope() {
     JsonVal v;
     CHECK(parse_json(ok_resp("{\"x\":1}", "hi"), v));
@@ -131,6 +142,7 @@ int main() {
     test_json_parse();
     test_json_reject_malformed();
     test_json_depth_bomb();
+    test_json_error_position();
     test_response_envelope();
     printf("%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

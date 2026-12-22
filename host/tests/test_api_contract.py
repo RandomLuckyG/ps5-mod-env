@@ -17,7 +17,9 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -546,6 +548,20 @@ class PS5ContractTests(unittest.TestCase):
         self.assertEqual(lines[0]["id"], 1)
         self.assertEqual(lines[1]["id"], 2)
         self.assertGreaterEqual(len(lines[1]["result"]["tools"]), 10)
+
+    def test_13_malformed_json_returns_400(self):
+        """Live only: the C++ daemon must reject a non-empty body that is not JSON (the mock never runs the C++)."""
+        if not self.LIVE_MODE:
+            self.skipTest("needs the real daemon")
+        hdr = {"X-API-Key": self.API_KEY, "Content-Type": "application/json"}
+        url = f"http://{self.HOST}:{self.HTTP_PORT}/scan/reset"
+        req = urllib.request.Request(url, data=b"{not json", headers=hdr, method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(cm.exception.code, 400)
+        self.assertEqual(json.loads(cm.exception.read())["code"], "E_BAD_JSON")
+        ok = urllib.request.Request(url, data=b"", headers=hdr, method="POST")  # empty body stays valid
+        self.assertEqual(urllib.request.urlopen(ok, timeout=10).status, 200)
 
     def test_12_wrong_api_key_rejected(self):
         bad = bridge.PS5Client(self.HOST, "wrong_key_0000000000000000000000", self.HTTP_PORT, self.BIN_PORT)

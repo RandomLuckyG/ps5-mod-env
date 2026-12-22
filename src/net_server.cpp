@@ -638,8 +638,15 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         return resp;
     }
     JsonVal jbody;
-    if (!req.body.empty() && req.path != "/fs") {
-        parse_json(req.body, jbody);
+    if (!req.body.empty() && req.path != "/fs" &&
+        req.body.find_first_not_of(" \t\r\n") != std::string::npos) {
+        size_t bad_at = 0;
+        if (!parse_json_pos(req.body, jbody, &bad_at)) {
+            resp.status = 400;
+            resp.body = err_resp("E_BAD_JSON", "Request body is not valid JSON (error near byte " +
+                                 std::to_string(bad_at) + "); send an empty body or a JSON object");
+            return resp;
+        }
     }
 
     // === AI CONTROL PLANE ===

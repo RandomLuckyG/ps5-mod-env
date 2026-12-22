@@ -278,6 +278,9 @@ public:
         return pos_ == s_.size();
     }
 
+    // Byte offset where parsing stopped (meaningful after parse() returned false).
+    size_t error_pos() const { return pos_; }
+
 private:
     const std::string& s_;
     size_t pos_;
@@ -416,9 +419,19 @@ private:
     }
 };
 
+// Same as parse_json(); on failure *err_pos is the byte offset near the error.
+inline bool parse_json_pos(const std::string& s, JsonVal& out, size_t* err_pos);
+
 inline bool parse_json(const std::string& s, JsonVal& out) {
     JsonParser p(s);
     return p.parse(out);
+}
+
+inline bool parse_json_pos(const std::string& s, JsonVal& out, size_t* err_pos) {
+    JsonParser p(s);
+    if (p.parse(out)) return true;
+    if (err_pos) *err_pos = p.error_pos();
+    return false;
 }
 
 // Spaced PS5 notification helper (avoids SceShellUI toast collisions)
