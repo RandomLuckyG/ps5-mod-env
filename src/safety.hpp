@@ -13,6 +13,7 @@ struct DaemonConfig {
     uint16_t http_port = 9500;
     uint16_t bin_port = 9501;
     bool auto_save_backup = true;
+    std::string backup_root;   // empty = default; see effective_backup_root()
     bool auto_load_patches = false;
     bool auto_load_plugins = false;
     int32_t default_user_id = -1;

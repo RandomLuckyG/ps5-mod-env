@@ -1,4 +1,5 @@
 #include "vfs_save.hpp"
+#include "backup_policy.hpp"
 #include <ctype.h>
 #include "safety.hpp"
 #include "log_hub.hpp"
@@ -150,6 +151,9 @@ static bool is_plain_name(const std::string& n) {
     return true;
 }
 
+static std::string g_backup_root = "/data/ps5_mod_env/backups";
+void VfsSaveManager::set_backup_root(const std::string& root) { g_backup_root = effective_backup_root(root); }
+
 bool VfsSaveManager::backup_save(const std::string& title_id, std::string& backup_dir_out, std::string& err) {
     if (title_id.empty()) {
         err = "Empty Title ID";
@@ -161,7 +165,7 @@ bool VfsSaveManager::backup_save(const std::string& title_id, std::string& backu
     }
     char ts_buf[32];
     snprintf(ts_buf, sizeof(ts_buf), "%llu", static_cast<unsigned long long>(unix_ms()));
-    std::string dst_root = "/data/ps5_mod_env/backups/" + title_id + "/" + ts_buf;
+    std::string dst_root = g_backup_root + "/" + title_id + "/" + ts_buf;
     mkpath(dst_root);
     backup_dir_out = dst_root;
     g_copy_failures = 0;

@@ -14,7 +14,21 @@ static int g_checks = 0, g_fails = 0;
         }                                                                   \
     } while (0)
 
+static void test_backup_root() {
+    const std::string def = "/data/ps5_mod_env/backups";
+    CHECK(effective_backup_root("") == def);
+    CHECK(effective_backup_root("/data/ps5_mod_env/_blocked/x") == "/data/ps5_mod_env/_blocked/x");
+    CHECK(effective_backup_root("/data/other") == def);                       // outside our folder
+    CHECK(effective_backup_root("/user/home") == def);
+    CHECK(effective_backup_root("/data/ps5_mod_env/../x") == def);            // traversal
+    CHECK(effective_backup_root("/data/ps5_mod_env//x") == def);
+    CHECK(effective_backup_root("/data/ps5_mod_env/x/") == def);
+    CHECK(effective_backup_root("/data/ps5_mod_env/") == def);
+    CHECK(effective_backup_root("/data/ps5_mod_envX/x") == def);
+}
+
 int main() {
+    test_backup_root();
     BackupTracker t;
     CHECK(t.next("PPSA01", 100) == BackupAction::Attempt);          // first write: try
     t.record("PPSA01", BackupOutcome::Failed, 100, "disk full");

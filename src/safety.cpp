@@ -125,6 +125,8 @@ bool SafetyGuard::load_or_create_config() {
             cfg_.http_port = static_cast<uint16_t>(root.i64("http_port", 9500));
             cfg_.bin_port = static_cast<uint16_t>(root.i64("bin_port", 9501));
             cfg_.auto_save_backup = root.boolean("auto_save_backup", true);
+            cfg_.backup_root = root.str("backup_root");
+            VfsSaveManager::set_backup_root(cfg_.backup_root);
             cfg_.auto_load_patches = root.boolean("auto_load_patches", false);
             cfg_.auto_load_plugins = root.boolean("auto_load_plugins", false);
             cfg_.default_user_id = static_cast<int32_t>(root.i64("default_user_id", -1));
@@ -163,6 +165,7 @@ bool SafetyGuard::save_config() const {
         "  \"http_port\": " + std::to_string(cfg_.http_port) + ",\n"
         "  \"bin_port\": " + std::to_string(cfg_.bin_port) + ",\n"
         "  \"auto_save_backup\": " + std::string(cfg_.auto_save_backup ? "true" : "false") + ",\n"
+        + (cfg_.backup_root.empty() ? std::string() : "  \"backup_root\": \"" + cfg_.backup_root + "\",\n") +
         "  \"auto_load_patches\": " + std::string(cfg_.auto_load_patches ? "true" : "false") + ",\n"
         "  \"auto_load_plugins\": " + std::string(cfg_.auto_load_plugins ? "true" : "false") + ",\n"
         "  \"default_user_id\": " + std::to_string(cfg_.default_user_id) + ",\n"

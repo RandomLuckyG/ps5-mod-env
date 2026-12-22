@@ -14,6 +14,19 @@
 
 namespace ps5mod {
 
+// Where save backups go. Normally the fixed default. A config value ("backup_root") can point somewhere else INSIDE
+// /data/ps5_mod_env/ so the failure path of the automatic backup can be tested on a console without touching real data
+// or the disk (point it below a regular file). Anything else falls back to the default.
+inline std::string effective_backup_root(const std::string& configured) {
+    static const char* kDefault = "/data/ps5_mod_env/backups";
+    static const std::string kPrefix = "/data/ps5_mod_env/";
+    if (configured.size() <= kPrefix.size() || configured.compare(0, kPrefix.size(), kPrefix) != 0) return kDefault;
+    if (configured.find("..") != std::string::npos || configured.find("//") != std::string::npos ||
+        configured.back() == '/')
+        return kDefault;
+    return configured;
+}
+
 enum class BackupOutcome { Ok, NothingToBackup, Failed };
 enum class BackupAction { AlreadyDone, Attempt, WaitRetry };
 
