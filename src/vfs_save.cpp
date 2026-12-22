@@ -23,6 +23,9 @@ static void mkpath(const std::string& path) {
     if (!cur.empty()) mkdir(cur.c_str(), 0755);
 }
 
+// Files that could not be copied during the current backup/restore (disk full, I/O error) on this thread
+static thread_local size_t g_copy_failures = 0;
+
 static bool copy_file_simple(const std::string& src, const std::string& dst) {
     int in_fd = open(src.c_str(), O_RDONLY);
     if (in_fd < 0) return false;
@@ -60,7 +63,7 @@ bool VfsSaveManager::copy_dir_recursive(const std::string& src, const std::strin
         if (S_ISDIR(st.st_mode)) {
             copy_dir_recursive(sp, dp, files_copied);
         } else if (S_ISREG(st.st_mode)) {
-            if (copy_file_simple(sp, dp)) ++files_copied;
+            if (copy_file_simple(sp, dp)) ++files_copied; else ++g_copy_failures;
         }
     }
     closedir(d);
@@ -161,6 +164,7 @@ bool VfsSaveManager::backup_save(const std::string& title_id, std::string& backu
     std::string dst_root = "/data/ps5_mod_env/backups/" + title_id + "/" + ts_buf;
     mkpath(dst_root);
     backup_dir_out = dst_root;
+    g_copy_failures = 0;
 
     // Scan /user/home/<uid>/savedata/<TitleID>
     DIR* home = opendir("/user/home");
@@ -185,8 +189,13 @@ bool VfsSaveManager::backup_save(const std::string& title_id, std::string& backu
     }
     closedir(home);
 
+    if (g_copy_failures > 0) {
+        err = std::to_string(g_copy_failures) + " save file(s) could not be copied (disk full or I/O error); " +
+              std::to_string(total_files) + " were copied";
+        return false;
+    }
     if (total_files == 0) {
-        err = "No save files found under /user/home/*/savedata{,_prospero}/" + title_id;
+        err = std::string(kNoSaveFilesMsg) + " under /user/home/*/savedata{,_prospero}/" + title_id;
         return false;
     }
     return true;

@@ -250,34 +250,65 @@ bool SafetyGuard::check_process_write_allowed(pid_t pid, const std::string& comm
 
 bool SafetyGuard::has_session_backup(const std::string& title_id) const {
     MutexGuard g(&mu_);
-    return backed_up_titles_.find(title_id) != backed_up_titles_.end();
+    return backups_.is_done(title_id);
 }
 
+static thread_local std::string tl_backup_warning;
+
+std::string SafetyGuard::take_backup_warning() {
+    std::string w;
+    w.swap(tl_backup_warning);
+    return w;
+}
+
+// Returns true when the title is covered by a backup (made now, earlier, or there is no save data).
+// Returns false when it is NOT covered: the caller still proceeds (the backup is a safety net, not a gate),
+// but a warning is stored for the API response and in the log.
 bool SafetyGuard::ensure_first_write_backup(const std::string& title_id, std::string& backup_path_out) {
+    tl_backup_warning.clear();
     if (title_id.empty() || !is_game_process(title_id)) return true;
+    const int64_t now = static_cast<int64_t>(monotonic_seconds());
     {
         MutexGuard g(&mu_);
         if (!cfg_.auto_save_backup) return true;
-        if (backed_up_titles_.find(title_id) != backed_up_titles_.end()) {
-            backup_path_out = std::string(kBackupRoot) + "/" + title_id;
-            return true;
+        switch (backups_.next(title_id, now)) {
+            case BackupAction::AlreadyDone:
+                backup_path_out = std::string(kBackupRoot) + "/" + title_id;
+                return true;
+            case BackupAction::WaitRetry:
+                tl_backup_warning = "The automatic save backup for " + title_id + " failed earlier (" +
+                                    backups_.last_error(title_id) + "); retrying in " +
+                                    std::to_string(backups_.retry_in(title_id, now)) +
+                                    " s. This change is NOT covered by a fresh backup.";
+                return false;
+            case BackupAction::Attempt:
+                break;
         }
     }
 
     std::string out_dir;
     std::string err;
     bool ok = VfsSaveManager::instance().backup_save(title_id, out_dir, err);
+    BackupOutcome outcome = ok ? BackupOutcome::Ok
+                               : (err.compare(0, strlen(kNoSaveFilesMsg), kNoSaveFilesMsg) == 0 ? BackupOutcome::NothingToBackup
+                                                                                                 : BackupOutcome::Failed);
     {
         MutexGuard g(&mu_);
-        backed_up_titles_.insert(title_id);
+        backups_.record(title_id, outcome, now, err);
     }
     backup_path_out = out_dir;
-    if (ok) {
+    if (outcome == BackupOutcome::Ok) {
         LogHub::instance().push("safety", "INFO", "Auto first-write save backup created for " + title_id + " -> " + out_dir);
-    } else {
-        LogHub::instance().push("safety", "WARN", "Auto first-write save backup skipped/partial for " + title_id + ": " + err);
+        return true;
     }
-    return true;
+    if (outcome == BackupOutcome::NothingToBackup) {
+        LogHub::instance().push("safety", "INFO", "No save data to back up for " + title_id);
+        return true;
+    }
+    LogHub::instance().push("safety", "WARN", "Auto first-write save backup FAILED for " + title_id + ": " + err);
+    tl_backup_warning = "The automatic save backup for " + title_id + " FAILED (" + err +
+                        "). The change went ahead without a backup; back up your saves manually.";
+    return false;
 }
 
 } // namespace ps5mod

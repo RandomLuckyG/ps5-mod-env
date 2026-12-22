@@ -439,7 +439,11 @@ void NetServer::handle_http_client(int fd) {
         resp.status = 400;
         resp.body = err_resp("E_INCOMPLETE_BODY", "Body shorter than Content-Length; nothing was written");
     } else {
+        SafetyGuard::take_backup_warning();   // drop anything left over on this thread
         resp = dispatch(req);
+        // A failed automatic save backup must be visible to the caller (new field, existing fields untouched)
+        const std::string bw = SafetyGuard::take_backup_warning();
+        if (!bw.empty() && resp.status == 200) json_append_field(resp.body, "backup_warning", json_str(bw));
     }
     const char* status_text = "OK";
     if (resp.status == 400) status_text = "Bad Request";

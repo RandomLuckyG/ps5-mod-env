@@ -126,6 +126,20 @@ static void test_json_error_position() {
     CHECK(!parse_json_pos("{\"a\":1}x", v, &pos) && pos >= 7);
 }
 
+static void test_append_field() {
+    std::string o = ok_resp("{\"x\":1}");
+    CHECK(json_append_field(o, "backup_warning", json_str("disk \"full\"")));
+    JsonVal v;
+    CHECK(parse_json(o, v) && v.boolean("ok") && v.str("backup_warning") == "disk \"full\"");
+    CHECK(v.get("data") && v.get("data")->i64("x") == 1);   // existing members untouched
+    std::string e = "{}";
+    CHECK(json_append_field(e, "a", "1") && e == "{\"a\":1}");
+    std::string notobj = "[1]";
+    CHECK(!json_append_field(notobj, "a", "1") && notobj == "[1]");
+    std::string empty;
+    CHECK(!json_append_field(empty, "a", "1"));
+}
+
 static void test_response_envelope() {
     JsonVal v;
     CHECK(parse_json(ok_resp("{\"x\":1}", "hi"), v));
@@ -143,6 +157,7 @@ int main() {
     test_json_reject_malformed();
     test_json_depth_bomb();
     test_json_error_position();
+    test_append_field();
     test_response_envelope();
     printf("%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

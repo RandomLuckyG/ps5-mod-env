@@ -19,6 +19,8 @@ versions follow [SemVer](https://semver.org/).
 
 - Scans: `mode=unknown` now snapshots all scannable memory into a temp file under `/data/ps5_mod_env/scan/` (disk cap 512 MB by default via `snapshot_cap_mb`, hard max 2 GB, 256 MB of free space always kept), refines it in chunks against live memory, and switches to the in-memory list once <= 500,000 candidates remain. Exact/range scans keep the 500,000-candidate list. `/scan/value` now reports `truncated`, `engine`, `scanned_bytes`, `scannable_bytes`, `cap_bytes`. The file is deleted on reset, a new scan, shutdown and at the next start. Device-memory guard unchanged. **Not verified on a console** (`host/tests/scan_snapshot_live.py` is ready).
 
+- Save backup: the automatic first-write backup no longer reports success when it failed. A failed backup is retried (every 60 s at most) instead of being marked done, copy errors (disk full) count as failures, "no save data" is not a failure, and every successful write/patch/inject response carries `backup_warning` while the title is not covered. The write still proceeds (the backup is a safety net, not a gate). **Not verified on a console.**
+
 ### Security
 - HTTP: request bodies over 64 KB are now read only after the PIN in `X-API-Key` is verified. Before, an unauthenticated client could make the daemon buffer up to 32 MB per connection (16 connections) before getting a 401. Built with ps5-payload-sdk and verified on a console: an unauthenticated 10 MB `PUT` is rejected instantly with 401.
 

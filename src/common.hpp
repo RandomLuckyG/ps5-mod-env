@@ -434,6 +434,15 @@ inline bool parse_json_pos(const std::string& s, JsonVal& out, size_t* err_pos) 
     return false;
 }
 
+// Adds "key":value as the last member of a JSON object string (value must already be valid JSON).
+// Returns false and leaves obj untouched when obj is not a "{...}" string.
+inline bool json_append_field(std::string& obj, const std::string& key, const std::string& json_value) {
+    if (obj.size() < 2 || obj.front() != '{' || obj.back() != '}') return false;
+    const bool empty = obj.find_first_not_of(" \t\r\n", 1) == obj.size() - 1;
+    obj.insert(obj.size() - 1, std::string(empty ? "" : ",") + json_str(key) + ":" + json_value);
+    return true;
+}
+
 // Spaced PS5 notification helper (avoids SceShellUI toast collisions)
 inline void notify_toast(const std::string& msg) {
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;

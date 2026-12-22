@@ -2,6 +2,7 @@
 
 #include "common.hpp"
 #include "attempt_limiter.hpp"
+#include "backup_policy.hpp"
 #include <sys/types.h>
 #include <unordered_set>
 
@@ -46,6 +47,9 @@ public:
     // Automatic first-write save backup per Title ID per session
     bool ensure_first_write_backup(const std::string& title_id, std::string& backup_path_out);
     bool has_session_backup(const std::string& title_id) const;
+    // Warning produced by the last ensure_first_write_backup() on THIS thread (cleared by the call).
+    // The HTTP layer adds it to the response as "backup_warning".
+    static std::string take_backup_warning();
 
 private:
     SafetyGuard() = default;
@@ -56,7 +60,7 @@ private:
     mutable pthread_mutex_t mu_ = PTHREAD_MUTEX_INITIALIZER;
     DaemonConfig cfg_;
     mutable AttemptLimiter limiter_;
-    std::unordered_set<std::string> backed_up_titles_;
+    BackupTracker backups_;
 };
 
 // Dotted-quad address of the peer of a connected socket ("" if unknown / not IPv4).

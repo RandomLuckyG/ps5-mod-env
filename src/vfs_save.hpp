@@ -12,6 +12,9 @@ struct VfsRedirect {
     bool enabled = true;
 };
 
+// backup_save() reports this (prefix of err) when the title simply has no save data: not a failure.
+constexpr const char* kNoSaveFilesMsg = "No save files found";
+
 class VfsSaveManager {
 public:
     static VfsSaveManager& instance();
