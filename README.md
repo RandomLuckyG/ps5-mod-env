@@ -2,7 +2,7 @@
 
 A lean, crash-proof PlayStation 5 homebrew modding & reverse-engineering environment built for **both human modders and autonomous AI coding agents** (via MCP / REST / CLI / WebUI).
 
-- **PS5 Daemon (`dist/ps5_mod_env.elf`):** All-in-one standalone stripped C++17 ELF built with `ps5-payload-sdk` (`-Os`, 1.07 MB in the current build; the v1.1.0 release was 870 KB), loaded via `elfldr` (`:9021`) alongside `kstuff`. Protected by a per-console **6-digit PIN** on HTTP `:9500` (REST API + embedded WebUI), raw TCP binary stream `:9501`, and **built-in high-speed FTP server `:1337`** (auto-fallback `:2121`) — no external `ftpsrv` required.
+- **PS5 Daemon (`dist/ps5_mod_env.elf`):** All-in-one standalone stripped C++17 ELF built with `ps5-payload-sdk` (`-Os`, about 1.07 MB in the current build; the v1.1.0 release was 870 KB), loaded via `elfldr` (`:9021`) alongside `kstuff`. Protected by a per-console **6-digit PIN** on HTTP `:9500` (REST API + embedded WebUI), raw TCP binary stream `:9501`, and **built-in high-speed FTP server `:1337`** (auto-fallback `:2121`) — no external `ftpsrv` required.
 - **Host CLI & MCP Server (`host/ps5_ai_bridge.py`):** Zero-required-dependency Python 3 bridge that offloads heavy reverse engineering (x86-64 disassembly, ASCII/UTF-16 string & `LEA [rip+disp32]` XREF search, Ghidra/IDA symbol maps, `XML`/`JSON`/`.shn`/`.mc4`/Cheat Engine `.CT` conversion, x86-64 patch assembly presets, `.jxr` HDR → JPEG/PNG conversion, Sony NID preflight auditing, `game_offsets.hpp` & freestanding SPRX scaffolding) to the PC.
 - **PS5 → PC Screenshot Bridge:** Streams the latest captured PS5 screenshot over TCP :9501 and converts HDR .jxr captures to JPEG/PNG on the host (note: currently requires triggering a capture via the PS5 Share menu first; fully hands-free capture is in progress).
 
@@ -62,7 +62,7 @@ The daemon also rejects requests whose `Host` is not an IP address / LAN name or
 
 Traffic is not encrypted: use it on a network you trust. Five wrong PINs from one address lock that address for 60 seconds (30 wrong PINs from any addresses within 10 minutes lock everyone for 60 seconds). To rotate the PIN, delete `api_key` from `/data/ps5_mod_env/config.json` and reload the daemon.
 
-## ✅ Verified on hardware (v1.1.0)
+## ✅ Verified on hardware (v1.1.0 baseline, extended in v1.1.1)
 
 Tested on firmware 13.60: process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, XML patch loading, hooks, plugin injection, suspend/resume/restart, save backup and restore, sending payloads, console reboot and shutdown, the virtual controller (including hands-free screenshots), FTP, WebUI and the MCP bridge. A **PS4 PKG (base + update) was installed from the host** with `ps5_pkg_install` and then launched.
 
@@ -96,13 +96,27 @@ A package is a folder `/data/mods/<id>/` with a `mod.json` (schema in `docs/MOD_
 ## ⚠️ Known Limitations
 
 - **Scanning large memory areas:** games keep most of their data in direct memory (VM type `DEVICE`, several GB). Reading it can hang the daemon and the console, so scans skip it by default; `include_device: true` opts in and should only be used on small titles. For the same reason a live AOB scan does not read executable images larger than 32 MB: search a dump of the image on the host or pass a window with `start` / `end`. `include_image: true` scans the whole image, but it is **not stable**: on a 210 MB title it worked once and hung the daemon (and the game) the next time, so avoid it. Plain `/mem/read` refuses direct-memory pages unless `allow_device: true`.
-- **VFS redirects and overlay (`/vfs/*`, `/overlay`):** the settings are stored, but nothing applies them to the game yet (it needs a hook inside the game's `open()`).
+- **VFS redirects and overlay (`/vfs/*`, `/overlay`):** the settings are stored, but nothing applies them to the game yet. A detour inside the game's `open()` that swaps the path pointer was run once on one title without crashing it (`docs/VFS_EXPERIMENT.md`, `PLAN.md`); that a game then reads a *different* file was not shown, so this stays off.
+- **Crash reports have no fault address on firmware 13.60:** the kernel log only says which signal killed the game, so the crash mapper (`python -m ps5mod.crash`) can only list the hooks, patches, plugins and mods that were active (confidence 0.20, "co-occurrence only"). Real address evidence needs the daemon to catch the signal while the process still exists (not built).
+- **Snapshot scans are verified up to a 64 MB cap** (`snapshot_cap_mb`); the default of 512 MB was not run on a console. One early run stalled in the refinement step and did not repeat; its cause is unknown.
+- **Plugin file logs** work only because the daemon creates `/data/ps5_mod_env/plugin_logs` at start (a game process cannot create it). In-process hooks from a plugin are refused by design.
+- **Hooks:** the trampoline displaces whole instructions and refuses RIP-relative or relative-branch prologues (`E_HOOK_UNSAFE_PROLOGUE`); an instruction the small decoder does not know falls back to the old 14-byte copy with a warning in the log.
 - **Plugins:** injected by manual mapping; imports must come from `libkernel`. `mmap(PROT_EXEC)` inside a plugin gives non-executable pages (the console drops the flag). For your own executable memory use a static array in the plugin (the whole image is a private RWX mapping; verified on hardware) or `/exec/alloc_cave`.
 - **Virtual controller:** the first `open` creates the device and the console assigns it to the current user (it may show its "who is using this controller" screen; the daemon presses Cross on it by itself, only while that screen is open). Call `close` when done.
 
 Contributions, issue reports, and PRs are welcome!
 
 
+
+### Still to verify on a console (owner decisions needed)
+
+1. Snapshot scan with the default 512 MB cap (writes 512 MB to the console disk while a game runs).
+2. A VFS redirect to a *changed* file, and whether the game reads it (needs to know which file version the game really uses, `patch0` or base).
+3. A fault address in crash reports (daemon-side signal capture).
+4. A daemon killed in the middle of a real, large mod copy (the interrupted-install and interrupted-disable states were recovered in their deterministic form).
+5. Patch porting (`host/ps5mod/port/`) on a real pair of dumps of two versions of one title.
+6. Whether the on-screen notification from a plugin is visible (the call returns OK).
+7. Installing a PS5 (PPSA) PKG (carried over from earlier).
 
 ## Architecture & Ports
 

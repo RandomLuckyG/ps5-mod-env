@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-22
+
+Console verification of this release (Stormboy, firmware 13.60) is recorded step by step in `PLAN.md`; what is still unverified is listed in the README ("Still to verify on a console").
+
 ### Fixed (verified on a console, 2026-12-22)
 - FTP: transfer buffers moved to the heap and the client threads get an explicit 1 MB stack; the rewritten loops had killed the daemon at the first data connection.
 - Hooks: the trampoline now displaces whole instructions (14 bytes can cut one in half) and refuses RIP-relative or relative-branch prologues (`E_HOOK_UNSAFE_PROLOGUE`).
@@ -44,7 +48,7 @@ versions follow [SemVer](https://semver.org/).
 - `python -m ps5mod.agent`: scripted, resumable research runner (limits, kill file, JSONL log, cleanup on every exit). Tested with a fake client only; **never run against a console**.
 
 ### Added (stage 8)
-- `python -m ps5mod.crash`: maps a crash report to module, symbol and ranked suspect mods with evidence (synthetic tests only; **not verified on a real crash**). `docs/LUA_DESIGN.md`: Lua runtime design and experiment (nothing built).
+- `python -m ps5mod.crash`: maps a crash report to module, symbol and ranked suspect mods with evidence (verified on one real crash: it reports the signal and what was active; the console gives no fault address, so there is no address-based ranking there). `docs/LUA_DESIGN.md`: Lua runtime design and experiment (nothing built).
 
 ### Security
 - HTTP: request bodies over 64 KB are now read only after the PIN in `X-API-Key` is verified. Before, an unauthenticated client could make the daemon buffer up to 32 MB per connection (16 connections) before getting a 401. Built with ps5-payload-sdk and verified on a console: an unauthenticated 10 MB `PUT` is rejected instantly with 401.

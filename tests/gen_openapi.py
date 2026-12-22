@@ -71,7 +71,7 @@ def build():
         "openapi": "3.0.3",
         "info": {
             "title": "ps5_mod_env daemon API",
-            "version": "1.1.0",
+            "version": "1.1.1",
             "description": "Generated from the daemon sources by tests/gen_openapi.py. Every response is the envelope "
                            "{ok, code, data, hint}; a 200 may also carry backup_warning. Raw endpoints (/fs, /capture) "
                            "return bytes. Prefix routes: " + ", ".join(prefixes) + ".",
