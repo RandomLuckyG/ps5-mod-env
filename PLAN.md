@@ -582,3 +582,17 @@ the blocker file was deleted; the daemon was redeployed with the normal config.
 - The real backups folder of CUSA14233 stayed at 14 entries during the test; with the normal config the next first write created a normal backup (15), no warning.
 - `exec/alloc_cave` alone does not trigger a backup (it is not a write to game memory).
 Checklist status: 1-9 all PASSED on the console; 11-13 not run. The VFS-experiment gate ("tests 1-9 pass") is met.
+
+### VFS experiment, steps 3-4 (counter-only hook on libkernel `open`) - INSTALL SAFE, NO CALLS SEEN (inconclusive)
+
+Owner approved running it on Stormboy. Findings:
+- `open` resolved with `POST /proc/dlsym` (libkernel.sprx). Its first 20 bytes are `push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0xd8`.
+  **The daemon's `detour` hook copies 14 bytes into its trampoline, which cuts the `sub rsp` instruction in half**: jumping back to `open+14` would
+  crash the game. So a hook on `open` must not use the daemon trampoline; the experiment used its own detour in a private RWX cave: save rax, `lock inc` a counter
+  in the same cave, restore rax, run the 20 original bytes whole, jump to `open+20`.
+  (Generic fix to consider: make `install_hook` refuse or relocate when the stolen bytes end mid-instruction; not done.)
+- Installed through `/hook/install` (mode detour): the game ran about 5.5 minutes with the hook in place (state RUN/SLEEP, no crash or hang); the counter stayed at 0
+  the whole time and `/proc/files` showed only the game's `global-metadata.dat`. Removed with `/hook/remove`; the 20 bytes read back identical to the original.
+- Conclusion: installing a correctly built hook on libkernel `open` is survivable, but nothing shows the game calls THIS `open` while idle in a menu, so step 4's
+  pass criterion (counter increases) is NOT met and step 5 (redirect) was not attempted. Needs the owner to make the game load data (enter a level) with the hook
+  installed, or a different entry point (`openat`, `fopen`, `sceKernelOpen`) may be what the game uses.
