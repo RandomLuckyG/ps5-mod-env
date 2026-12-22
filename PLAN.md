@@ -538,3 +538,15 @@ Console restarted by the owner, daemon redeployed (same ELF, 1,067,128 bytes), S
 The earlier failed run (refinement without an answer, daemon unresponsive) was NOT reproduced and its cause is unknown; do not treat the
 refinement as proven for larger caps (512 MB not tried).
 Still not run: items 6 (cannot be forced safely), 8, 9, 11-13.
+
+### Console session, item 8 (plugin loading) - corrupt ELFs PASSED, hello.sprx FAILED at module_start
+
+- Corrupt copies of `hello.sprx` (`e_phoff` far outside the file; file cut in half) sent with `manual_map:true`: both rejected with `E_ELF_INVALID`
+  ("Program header table is outside the file" / "K_PT_LOAD data is outside the file"); the game's VMA count was 346 before and after. PASS.
+- `hello.sprx` (manual map): the image was mapped and `module_start` ran but returned -2 -> `E_MODULE_START`; VMA count 346 -> 347 (by design the
+  mapping is not freed after `module_start` has run). `/sprx/list` is empty, game and daemon still up.
+- Cause (from the SDK source, NOT proven on the console): `ps5mod_log_open` returned an error. `/data/ps5_mod_env/plugin_logs/` does not exist after
+  the run, so the `mkdir`/`open` made from inside the game process did not succeed. Likely the game's sandbox; to be tested by creating the directory
+  from the daemon and checking whether the game process may write to it. Until then the SDK file log must be treated as NOT WORKING in a game.
+- Side observation: the first write to the game triggered the automatic save backup (`/data/ps5_mod_env/backups/CUSA14233/<ts>`) and no `backup_warning` was returned.
+- Session stopped at the first failure; item 9 (probe) not run, and no retry.
