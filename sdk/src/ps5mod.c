@@ -1,6 +1,6 @@
 /* ps5mod library 0.1 (experimental): thin system layer over the pure helpers in ps5mod_core.h.
  * Imports (all libkernel): open, close, read, write, mkdir, sceKernelSendNotificationRequest.
- * NOT VERIFIED ON A CONSOLE: the file log, notification and pad file paths have not been run inside a game yet
+ * VERIFIED IN A GAME (2026-12-22): file log, pad file, AOB search; the notification call returned OK. In-process hooks are refused by design.
  * (see sdk/experiments/probe and docs/SDK_DESIGN.md). */
 #include <fcntl.h>
 #include <sys/stat.h>

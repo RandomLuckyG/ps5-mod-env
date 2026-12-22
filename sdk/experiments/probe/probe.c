@@ -5,7 +5,7 @@
  *   3. virtual pad state file (needs POST /pad/open + /pad/combo before loading, otherwise EXPECTED FAIL)
  *   4. pattern search in the plugin's own readable memory
  * Hooks are NOT probed here: that experiment needs the daemon part described in docs/SDK_DESIGN.md.
- * NOT RUN YET. */
+ * Run in a game on a console (2026-12-22): steps 1-4 PASS (the notification call returned OK; whether it showed on screen was not observed). */
 #include "ps5mod.h"
 
 static const unsigned char kData[] = {0x10, 0x20, 0x30, 0x40, 0x50};

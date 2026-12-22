@@ -1,6 +1,6 @@
 /* Hello-world plugin: logs, shows a notification, searches a pattern in its own memory and reports the SDK
  * capabilities. Build: make -C sdk examples ; load: POST /sprx/inject {"path": "/data/mods/<TitleID>/hello.sprx"}
- * NOT VERIFIED ON A CONSOLE. */
+ * Verified in a game on a console (2026-12-22): log file, AOB search and the refused hook all behaved as logged. */
 #include "ps5mod.h"
 
 static const unsigned char kMarker[] = {0xDE, 0xAD, 0xBE, 0xEF, 0x11, 0x22};

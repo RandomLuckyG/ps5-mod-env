@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Console test for the disk-backed "unknown" scan. NOT RUN YET: needs the console, a running small game and
+"""Console test for the disk-backed "unknown" scan. Run on a console on 2026-12-22 with --cap-mb 64 (ALL PASS; 512 MB not tried). Needs the console, a running game and
 the owner's OK. It reads game memory and writes a temporary file under /data/ps5_mod_env/scan/.
 
     python host/tests/scan_snapshot_live.py --host <PS5_IP> --pin <PIN> --cap-mb 64 --yes

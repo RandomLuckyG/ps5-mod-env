@@ -5,6 +5,14 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (verified on a console, 2026-12-22)
+- FTP: transfer buffers moved to the heap and the client threads get an explicit 1 MB stack; the rewritten loops had killed the daemon at the first data connection.
+- Hooks: the trampoline now displaces whole instructions (14 bytes can cut one in half) and refuses RIP-relative or relative-branch prologues (`E_HOOK_UNSAFE_PROLOGUE`).
+- Screenshots: a screenshot the daemon itself created is deleted after it was read (with its `.meta`/`.dat`); older screenshots are never touched.
+- The daemon creates `/data/ps5_mod_env/plugin_logs` at start (a game process cannot create it).
+- Crash mapper: without a fault address it reports the signal and what was active (co-occurrence only).
+- Optional `backup_root` config (only below `/data/ps5_mod_env/`) to exercise the failure path of the automatic save backup.
+
 ### Added
 - Host-side C++ unit tests (`tests/cpp/`) for the JSON parser, hex/base64 helpers and the filesystem write whitelist; no PS5 SDK required.
 - `tests/run_all.py` runs every offline test; `tests/test_repo_consistency.py` keeps versions, ports and source lists in sync.

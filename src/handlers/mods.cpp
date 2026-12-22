@@ -1,5 +1,5 @@
 // REST handlers: MOD PACKAGES (stage 6). Logic lives in mod_package.hpp (PC-tested with fault injection);
-// this file only supplies the real file system and the HTTP mapping. NOT VERIFIED ON A CONSOLE.
+// this file only supplies the real file system and the HTTP mapping. Verified on a console (enable/disable, pre-existing file restore, interrupted-install recovery).
 #include "handlers.hpp"
 #include "mod_package.hpp"
 #include "log_hub.hpp"

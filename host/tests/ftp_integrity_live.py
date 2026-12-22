@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Console test for atomic FTP uploads. NOT RUN YET: needs the console and the owner's OK.
+"""Console test for atomic FTP uploads. Run on a console on 2026-12-22 (ALL PASS) after the FTP thread-stack fix; needs the console and the owner's OK.
 
 Writes only under /data/ps5_mod_env/_ftp_test/ . Uses ALLO and keeps the control connection open to read
 the final reply, as a real client does.
