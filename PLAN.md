@@ -644,3 +644,11 @@ confidence 0.20 with the evidence "co-occurrence only, not evidence of cause"; w
 before the crash now yields exactly one suspect, `hook 1 bad_hook_test12` (0.20). Unit tests added. To get real address evidence the daemon would have to catch the signal
 while the process still exists (ptrace/exception handler); not done.
 After the crash the game is not running; the hook entry of the dead process stays in the daemon's list (harmless).
+
+### Open items re-checked (2026-12-22, after the report)
+
+- Interrupted `disable` (state `rolling_back`, first file already restored, second still replaced): after a daemon restart `recover: recovered`, both files back to their
+  originals, journal gone, `not_installed`. PASS on the console (deterministic form, like item 11). Test files deleted afterwards, including `_plugin_test`.
+- Still open, each needing a decision: scan with a 512 MB cap (writes 512 MB to the console disk); a VFS redirect to a CHANGED file (game reads different content);
+  a fault address in crash reports (the daemon must catch the signal while the process exists); an interruption in the middle of a real large copy; the cause of the first
+  snapshot-refinement stall (not reproduced); patch porting on a real dump pair (needs two dumps).
