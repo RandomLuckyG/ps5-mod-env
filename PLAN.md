@@ -490,3 +490,22 @@ leaf that points outside can no longer be deleted through the API (stricter than
 - Per the session rules everything stopped there: tests 1-4 were NOT run, no retry, no redeploy, no reboot, Stormboy not launched.
 - Open questions for the next session: did the daemon die because of the FTP RETR of a large save image (new `send_stream` path, stage 1.2),
   or because of the backup copy itself? The daemon log (klog / `/data/ps5_mod_env` logs) was not collected because the daemon is down.
+
+## Console session, third attempt (owner approved a redo; save backups were not needed) - PASSED
+
+Firmware `fw_version` 0x13600007 (as reported by `GET /perf`). Stormboy (CUSA14233, pid 119) was launched through `/console/launch` and was
+still running after every test below.
+
+1. `test_api_contract.py --live`: 14 tests, OK (2 skipped: the destructive and the mock-only ones). One deliberate wrong-PIN call was rejected.
+2. `compat_check.py`: 19 PASS + dump-eboot SKIP = full pass.
+3. `/mods/*`: list, validate, enable (file written, journal `enabled`), disable (file gone), list again - PASS. Test files stay in `/data/mods/ztest/`.
+4. `ftp_integrity_live.py --yes`: first two runs (ELF with the stage-1 FTP rewrite) killed the whole daemon at the first data connection
+   (`STOR` of an 11-byte file; earlier a `RETR`): the control connection hit EOF and ports 9500/9501/1337 closed while the console stayed up.
+   Cause found by reading the diff: the rewritten transfer loops put a 32 KB array on the stack of a client thread started with the
+   platform-default stack size, stacked on top of `handle_client`'s own 32 KB array. **This is a hypothesis that the fix confirmed, not a proven
+   root cause** (no crash dump). Fix (commit `0587fd2`): heap buffers in `store_atomic` / `send_stream` / the REST path, and an explicit 1 MB
+   FTP client-thread stack; host test `test_stack_use` fails without it. With the fixed ELF all checks passed (complete upload 226, reset and
+   early close leave the old file intact, no `.part` left). The only WARN lines in the daemon log are the two expected aborted-upload messages.
+- Screenshot clean-up (`ba73323`) is NOT VERIFIED ON CONSOLE: the deployed ELF contains it, but no `/capture` call was made.
+- HTTP 1-3 tests ran on the ELF of the first deploy; the final ELF (fixed FTP) was deployed afterwards and only test 4 and `/health`,
+  `/proc/active`, `/perf`, `/logs` were run on it.
