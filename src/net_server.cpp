@@ -544,6 +544,7 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     if (handle_patch(req, jbody, resp)) return resp;
     if (handle_vfs_save(req, jbody, resp)) return resp;
     if (handle_console(req, jbody, resp)) return resp;
+    if (handle_mods(req, jbody, resp)) return resp;
     if (handle_selftest(req, jbody, resp)) return resp;
 
     resp.status = 404;

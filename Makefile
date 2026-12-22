@@ -35,6 +35,7 @@ SRCS := \
 	src/handlers/patch.cpp \
 	src/handlers/vfs_save.cpp \
 	src/handlers/console.cpp \
+	src/handlers/mods.cpp \
 	src/handlers/selftest.cpp
 
 OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SRCS))

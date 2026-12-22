@@ -87,6 +87,10 @@ The Console tab has a virtual controller panel (open, close, D-pad, face buttons
 
 Files go in `/data/user/patches/xml_prospero/<TitleID>.xml` (PS4: `xml_orbis`). `GET /patch/xml_list?title_id=` lists the patches, `POST /patch/xml_enable` saves a selection, `POST /patch/load_xml {title_id, names:[...]}` applies the named patches (`["*"]` = every patch that matches the game version). Verified on GTA VI 01.002.001 with the VI-Patch file (33 patches): list, select, apply, conflict check and rollback. `Address` is a link-time virtual address (ImageBase defaults to 0x400000). The files have no enable flag and some patches are alternatives (60 FPS / 40 FPS), so choose by name.
 
+## Mod packages (host-tested only, not yet run on a console)
+
+A package is a folder `/data/mods/<id>/` with a `mod.json` (schema in `docs/MOD_PACKAGES.md`) plus its files. `POST /mods/enable {id}` validates it, checks conflicts with the other enabled mods (same destination, patch bytes that disagree, same VFS path), then installs it through a journal; `POST /mods/disable {id}` restores every original file. A failure at any step rolls everything back, and an install interrupted by a crash is undone when the daemon starts (or `POST /mods/recover`). Plugins are never injected automatically and the `vfs` entries are only recorded, because nothing applies VFS redirects to a game yet. The journal logic is tested on a PC with a failure injected at every file operation and a simulated crash at every step; the real file system layer has not run on a console.
+
 ## ⚠️ Known Limitations
 
 - **Scanning large memory areas:** games keep most of their data in direct memory (VM type `DEVICE`, several GB). Reading it can hang the daemon and the console, so scans skip it by default; `include_device: true` opts in and should only be used on small titles. For the same reason a live AOB scan does not read executable images larger than 32 MB: search a dump of the image on the host or pass a window with `start` / `end`. `include_image: true` scans the whole image, but it is **not stable**: on a 210 MB title it worked once and hung the daemon (and the game) the next time, so avoid it. Plain `/mem/read` refuses direct-memory pages unless `allow_device: true`.
@@ -171,6 +175,7 @@ Contributions, issue reports, and PRs are welcome!
 - **Watchpoints, Hooks, Remote Exec & Debugger:** `POST /watchpoint/set`, `POST /watchpoint/clear`, `POST /exec/alloc_cave`, `POST /exec/call`, `GET /exec/log`, `POST /hook/install`, `POST /hook/remove`, `GET /hook/list`, `POST /debug/pause`, `POST /debug/resume`, `GET /debug/regs`, `POST /debug/step`
 - **SPRX & Patcher:** `POST /sprx/inject`, `GET /sprx/list`, `POST /patch/apply`, `POST /patch/probe`, `POST /patch/rollback`, `POST /patch/rollback_all`, `POST /patch/clear_cache`, `GET /patch/list`, `POST /patch/load_xml`
 - **VFS, Saves & Console IO:** `POST /vfs/add`, `DELETE /vfs/remove`, `GET /vfs/list`, `POST /save/backup`, `POST /save/restore`, `GET /save/list`, `POST /console/kill`, `POST /console/launch`, `POST /console/restart`, `POST /console/reboot`, `POST /pad/inject`, `POST /pad/combo`, `POST /pad/record/start`, `POST /pad/record/stop`, `POST /pad/replay`, `GET /capture`, `GET /capture/live`, `GET /perf`, `GET/POST /overlay`
+- **Mod packages (not yet run on a console):** `GET /mods/list`, `GET /mods/journal?id=`, `POST /mods/validate`, `POST /mods/enable`, `POST /mods/disable`, `POST /mods/recover`
 
 ### Raw TCP Binary Stream (`<PS5_IP>:9501`)
 Send `AUTH <key>` first (reply `OK`), then a newline-terminated command; receive an 8-byte little-endian `uint64` length followed by raw bytes:

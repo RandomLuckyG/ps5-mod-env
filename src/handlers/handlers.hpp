@@ -23,6 +23,8 @@ bool handle_sprx(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
 bool handle_patch(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // PATCH ENGINE
 bool handle_vfs_save(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // VFS & SAVE
 bool handle_console(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // CONSOLE IO / PAD / CAPTURE / PERF / OVERLAY
+bool handle_mods(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // MOD PACKAGES
+void mods_recover_at_start();  // repairs an install/rollback that a crash interrupted
 bool handle_selftest(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // SELF-TEST
 
 // Shared helpers used by several groups (defined in handlers/util.cpp)

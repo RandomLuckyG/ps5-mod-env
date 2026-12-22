@@ -193,6 +193,12 @@ img.shot{width:100%;border-radius:8px;margin-top:12px;display:none}
       <div class="row"><button class="pri" onclick="xmlApply()">Apply ticked patches</button></div>
     </div>
     <div class="card">
+      <h2>Mod packages</h2>
+      <p class="hint">Packages are folders in /data/mods with a mod.json. Enabling checks for conflicts and can be undone completely with Disable. Plugins are not injected automatically.</p>
+      <div class="scroll" id="pkgList"></div>
+      <div class="row"><button onclick="loadPkgs()">Refresh</button><button onclick="pkgRecover()">Repair interrupted install</button></div>
+    </div>
+    <div class="card">
       <h2>Plugins and files</h2>
       <div class="drop" id="drop">Drop a .sprx, .prx, .elf, .json or .xml file here, or click to choose</div>
       <input type="file" id="fileIn" hidden/>
@@ -280,7 +286,7 @@ function tabs(){
   const t=(location.hash||'#home').slice(1);
   document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+t));
-  if(t==='mods')loadActive();
+  if(t==='mods'){loadActive();loadPkgs()}
   if(t==='console'){loadSaves();loadStorage()}
   if(t==='logs')loadLogs();
 }
@@ -406,6 +412,17 @@ async function loadActive(){
   const mods=(m.data||{}).modules||[];
   $('modList').innerHTML=mods.length?'<table><tr><th>Injected plugin</th><th>Method</th></tr>'+mods.map(x=>`<tr><td class="mono">${esc(x.path)}</td><td>${esc(x.method)}</td></tr>`).join('')+'</table>':'';
 }
+async function loadPkgs(){
+  const r=await api('/mods/list',undefined,'GET',true);
+  const m=(r.data||{}).mods||[];
+  $('pkgList').innerHTML=m.length?'<table><tr><th>Package</th><th>State</th><th></th></tr>'+m.map(x=>{
+    const on=x.state==='enabled';
+    const btn=!x.valid?'<span class="hint">invalid</span>':(on?`<button class="sm bad" data-id="${esc(x.id)}" onclick="pkgDisable(this.dataset.id)">Disable</button>`:`<button class="sm" data-id="${esc(x.id)}" onclick="pkgEnable(this.dataset.id)">Enable</button>`);
+    return `<tr><td>${esc(x.name)} <span class="mono">${esc(x.version)}</span><br><small>${esc(x.id)}${x.valid?'':' - '+esc((x.errors||[]).join('; '))}</small></td><td>${esc(x.state)}</td><td class="act">${btn}</td></tr>`}).join('')+'</table>':'<div class="empty">No packages in /data/mods.</div>';
+}
+async function pkgEnable(id){const r=await api('/mods/enable',{id,app_ver:(G&&G.app_ver)||''});if(r.ok)toast('Enabled '+id);else toast(((r.data||{}).details||[]).slice(0,3).join(' | ')||r.hint,true);loadPkgs()}
+async function pkgDisable(id){const r=await api('/mods/disable',{id});if(r.ok)toast('Disabled '+id);loadPkgs()}
+async function pkgRecover(){const r=await api('/mods/recover',{});if(r.ok)toast(r.hint||'Done');loadPkgs()}
 async function rollback(id){await api('/patch/rollback',{id});loadActive()}
 async function unfreeze(id){await api('/mem/freeze?id='+id,undefined,'DELETE');loadActive()}
 async function rollbackAll(){await api('/patch/rollback_all',{});loadActive()}

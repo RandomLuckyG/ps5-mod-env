@@ -6,6 +6,7 @@
 #include "console_io.hpp"
 #include "ftp_server.hpp"
 #include "net_server.hpp"
+#include "handlers/handlers.hpp"
 
 #include <signal.h>
 #include <sys/types.h>
@@ -117,6 +118,7 @@ int main(int argc, char* argv[]) {
         if (s >= 0) close(s);
     }
     ps5mod::MemEngine::instance().scan_cleanup_dir();  // leftover scan snapshots from a previous run
+    ps5mod::mods_recover_at_start();  // undo/finish a mod install that a crash interrupted (no-op when there is none)
     ps5mod::MemEngine::instance().start();
     ps5mod::Injector::instance().start();
     ps5mod::ConsoleIO::instance().start();

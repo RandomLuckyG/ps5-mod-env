@@ -329,6 +329,31 @@ two versions of one title (dump each with `DUMP_EBOOT` or from the game files), 
 from a published patch for the new version; then run the CLI and compare. Console part: none for the tool itself
 (host only); applying a ported XML to the game is the usual `/patch/xml` flow and is NOT VERIFIED.
 
+## Stage 6 result (branch `stage-6-packages`)
+
+Done:
+- `src/mod_package.hpp` (pure logic): manifest schema 1 with strict validation, write-whitelist check of every destination
+  (plus never inside `/data/ps5_mod_env` or `/data/mods`), dependency and game-version checks, conflict detection (same
+  destination, overlapping patch bytes with different values for the same title+AppVer, same VFS path), write-ahead journal,
+  install/disable/recover with full rollback.
+- `src/handlers/mods.cpp`: `GET /mods/list`, `GET /mods/journal`, `POST /mods/validate|enable|disable|recover`; the real
+  file layer (atomic copy via `.part.<hex>` + fsync + rename); one operation at a time (mutex); interrupted installs are
+  repaired at daemon start. WebUI "Mod packages" card. README, routes manifest and OpenAPI updated; `docs/MOD_PACKAGES.md`.
+- Tests: `tests/cpp/test_mod_package.cpp` (2,097 checks, also under ASan/UBSan): validators, manifest errors, 4,000-iteration
+  manifest fuzz, install/disable cycle, conflicts, dependencies, a failure injected at EVERY file operation (file system must
+  equal the original), a crash at every step followed by recover, a crash during recovery, and double faults. The sweep found
+  and fixed two real bugs (an orphan backup when a backup removal failed; a backup deleted before "restored" was persisted).
+- VFS redirects: design + experiment only (`docs/VFS_EXPERIMENT.md`); nothing intercepts `open()`.
+Decisions: enable/disable are the only states (enable = install through the journal, disable = full rollback); plugins are
+never injected automatically and `vfs` entries are recorded only (both off by construction); `enable` needs `app_ver` to check
+game versions (WebUI sends the running game's); unknown version only warns.
+NOT VERIFIED ON CONSOLE: every `/mods/*` call, the POSIX file layer (copy/rename/fsync/list), start-up recovery, the WebUI card,
+reading `/data/mods` after an FTP upload. Console tests: (1) `GET /mods/list` with an empty `/data/mods`; (2) upload a
+tiny package that writes one file under `/data/mods_test_dest/`, `POST /mods/validate`, `enable`, check the file, `disable`, check
+it is gone; (3) same with a pre-existing destination file (original must come back byte for byte); (4) kill the daemon
+(or reboot) in the middle of enabling a package with a large file, restart, check `GET /mods/list` shows it not installed and
+the original is intact.
+
 ## Owner decisions (2026-12-22)
 
 1. Stage 0 committed on `stage-0-foundation`, no push.

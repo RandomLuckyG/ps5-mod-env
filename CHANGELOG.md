@@ -29,6 +29,9 @@ versions follow [SemVer](https://semver.org/).
 ### Added (stage 5)
 - `python -m ps5mod.port`: host-side patch porting between two versions of an executable (masked signatures, string cross-references, anchor votes) with per-line confidence and evidence; unresolved lines are never guessed and partially ported blocks keep the old `AppVer`. Tested on synthetic images only; **not verified on real game dumps**.
 
+### Added (stage 6)
+- Mod packages: `mod.json` manifest, `GET /mods/list`, `GET /mods/journal`, `POST /mods/validate|enable|disable|recover`, WebUI card, journaled install with full rollback, conflict and dependency checks, recovery of interrupted installs at start. Logic tested on a PC with fault injection at every file operation; **not verified on a console**. VFS redirects are recorded only (experiment documented in `docs/VFS_EXPERIMENT.md`).
+
 ### Security
 - HTTP: request bodies over 64 KB are now read only after the PIN in `X-API-Key` is verified. Before, an unauthenticated client could make the daemon buffer up to 32 MB per connection (16 connections) before getting a 401. Built with ps5-payload-sdk and verified on a console: an unauthenticated 10 MB `PUT` is rejected instantly with 401.
 

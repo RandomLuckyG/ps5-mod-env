@@ -46,6 +46,12 @@ POST /mem/read
 POST /mem/read_struct
 POST /mem/window
 POST /mem/write
+POST /mods/disable
+POST /mods/enable
+GET /mods/journal
+GET /mods/list
+POST /mods/recover
+POST /mods/validate
 * /overlay
 POST /pad/bind
 POST /pad/close
