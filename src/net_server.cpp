@@ -1248,7 +1248,8 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         size_t max_r = static_cast<size_t>(jbody.i64("max_results", 100));
         if (!MemEngine::instance().scan_value(pid, jbody.str("mode", "exact"), jbody.str("type", "u32"),
                                               jbody.str("value", "0"), jbody.str("value_max", "0"),
-                                              max_r, res, err, jbody.boolean("include_device", false))) {
+                                              max_r, res, err, jbody.boolean("include_device", false),
+                                              static_cast<uint64_t>(std::max<int64_t>(0, jbody.i64("snapshot_cap_mb", 0))) << 20)) {
             resp.body = err_resp("E_SCAN_FAILED", err);
             return resp;
         }
@@ -1260,7 +1261,13 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
                    ",\"hex\":" + json_str(hex_encode(res[k].value.data(), res[k].value.size())) + "}";
         }
         arr += "]";
+        const ScanStats st = MemEngine::instance().scan_last_stats();
         resp.body = ok_resp("{\"total_cached\":" + std::to_string(MemEngine::instance().scan_cached_count()) +
+                            ",\"truncated\":" + (st.truncated ? "true" : "false") +
+                            ",\"engine\":" + json_str(st.engine) +
+                            ",\"scanned_bytes\":" + std::to_string(st.scanned_bytes) +
+                            ",\"scannable_bytes\":" + std::to_string(st.scannable_bytes) +
+                            ",\"cap_bytes\":" + std::to_string(st.cap_bytes) +
                             ",\"matches\":" + arr + "}");
         return resp;
     }

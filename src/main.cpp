@@ -116,6 +116,7 @@ int main(int argc, char* argv[]) {
         }
         if (s >= 0) close(s);
     }
+    ps5mod::MemEngine::instance().scan_cleanup_dir();  // leftover scan snapshots from a previous run
     ps5mod::MemEngine::instance().start();
     ps5mod::Injector::instance().start();
     ps5mod::ConsoleIO::instance().start();

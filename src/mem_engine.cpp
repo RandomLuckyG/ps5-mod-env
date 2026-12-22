@@ -1,4 +1,7 @@
 #include "mem_engine.hpp"
+#include <sys/stat.h>
+#include <dirent.h>
+#include <sys/statvfs.h>
 #include <set>
 #include "safety.hpp"
 #include "log_hub.hpp"
@@ -160,6 +163,7 @@ void MemEngine::start() {
 }
 
 void MemEngine::stop() {
+    scan_cleanup_dir();  // delete any scan snapshot file
     if (!running_.exchange(false)) return;
     pthread_join(freeze_tid_, nullptr);
 }
@@ -884,7 +888,7 @@ static inline double decode_vt(const uint8_t* p, int id) {
 bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string& vtype,
                            const std::string& val_a, const std::string& val_b,
                            size_t max_results, std::vector<ScanResult>& out, std::string& err,
-                           bool include_device) {
+                           bool include_device, uint64_t snapshot_cap_bytes) {
     out.clear();
     DeviceReadsScope dev_scope(true);  // regions are filtered by is_scannable_vma below
     size_t sz = vtype_size(vtype);
@@ -893,16 +897,61 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
     double target_b = strtod(val_b.c_str(), nullptr);
     uint64_t base = get_image_base(pid);
 
-    // The caller's max_results only limits what is returned; the session keeps up to this many candidates
-    // so a value that occurs in many places is still narrowed correctly by the following scans.
+    // The caller's max_results only limits what is returned; exact/range scans keep up to kCacheCap candidates
+    // in a list (reported as truncated when the cap is hit). "unknown" scans use a disk-backed snapshot
+    // (scan_snapshot.hpp) that covers all scannable memory up to a disk cap.
     constexpr size_t kCacheCap = 500000;
+    constexpr uint64_t kDefaultSnapCap = 512ULL << 20;
+    constexpr uint64_t kHardSnapCap = 2048ULL << 20;
+    constexpr uint64_t kDiskReserve = 256ULL << 20;
     const size_t want_back = std::min<size_t>(std::max<size_t>(max_results, 64), 4096);
     max_results = kCacheCap;
 
+    auto to_results = [&](const std::vector<scansnap::Hit>& hits) {
+        std::vector<ScanResult> r;
+        r.reserve(hits.size());
+        for (const auto& h : hits) {
+            ScanResult sr;
+            sr.addr = h.addr;
+            sr.rva = (base && h.addr >= base) ? (h.addr - base) : 0;
+            sr.value = h.value;
+            r.push_back(std::move(sr));
+        }
+        return r;
+    };
+
     MutexGuard g(&scan_mu_);
+    const bool snap_active = snap_ && snap_->open() && scan_pid_ == pid && scan_vtype_ == vtype;
     bool is_refinement = (mode == "changed" || mode == "unchanged" || mode == "increased" ||
                           mode == "decreased" || mode == "diff" ||
-                          (!scan_cache_.empty() && scan_pid_ == pid && scan_vtype_ == vtype && mode != "new_exact" && mode != "unknown"));
+                          ((!scan_cache_.empty() || snap_active) && scan_pid_ == pid && scan_vtype_ == vtype &&
+                           mode != "new_exact" && mode != "unknown"));
+
+    if (is_refinement && snap_active) {
+        scansnap::ReadMem rd = [&](uint64_t addr, void* buf, size_t len) {
+            std::string rerr;
+            return read_mem(pid, addr, static_cast<uint8_t*>(buf), len, rerr);
+        };
+        if (!snap_->refine(mode, target_a, target_b, rd, err)) return false;
+        scan_stats_.candidates = snap_->alive();
+        std::vector<scansnap::Hit> hits;
+        if (snap_->alive() <= kCacheCap) {
+            // Few enough survivors: continue with the cheap in-memory list and give the disk back.
+            if (!snap_->collect(kCacheCap, hits)) { err = "snapshot read failed"; return false; }
+            scan_cache_ = to_results(hits);
+            snap_.reset();
+            scan_stats_.engine = "list";
+        } else if (!snap_->collect(want_back, hits)) {
+            err = "snapshot read failed";
+            return false;
+        }
+        if (scan_stats_.engine == "list") {
+            out.assign(scan_cache_.begin(), scan_cache_.begin() + static_cast<ptrdiff_t>(std::min(scan_cache_.size(), want_back)));
+        } else {
+            out = to_results(hits);
+        }
+        return true;
+    }
 
     if (is_refinement && !scan_cache_.empty() && scan_pid_ == pid) {
         std::vector<ScanResult> next_cache;
@@ -928,30 +977,84 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
             }
         }
         scan_cache_ = std::move(next_cache);
+        scan_stats_.candidates = scan_cache_.size();   // `truncated` stays sticky from the first scan
         out.assign(scan_cache_.begin(), scan_cache_.begin() + static_cast<ptrdiff_t>(std::min(scan_cache_.size(), want_back)));
         return true;
     }
 
-    // Initial full-process RW VMA scan (skipping slow/GPU VMAs)
+    // Initial scan over the RW VMAs (skipping slow/GPU/device VMAs)
     scan_pid_ = pid;
     scan_vtype_ = vtype;
     scan_cache_.clear();
+    snap_.reset();
+    scan_stats_ = ScanStats();
     auto vmas = get_vm_map(pid);
+
+    if (mode == "unknown") {
+        std::vector<scansnap::Region> regions;
+        for (const auto& v : vmas) {
+            if (!is_scannable_vma(v, true, include_device)) continue;
+            if (!(v.prot & KVME_PROT_WRITE)) continue;   // value scans target RW data/heap
+            if (v.end > v.start) regions.push_back({v.start, v.end - v.start});
+        }
+        mkdir("/data/ps5_mod_env", 0755);
+        mkdir("/data/ps5_mod_env/scan", 0755);
+        struct statvfs sv{};
+        uint64_t free_bytes = 0;
+        if (statvfs("/data/ps5_mod_env/scan", &sv) == 0) {
+            free_bytes = static_cast<uint64_t>(sv.f_bavail) * static_cast<uint64_t>(sv.f_frsize);
+        }
+        const uint64_t requested = snapshot_cap_bytes ? snapshot_cap_bytes : kDefaultSnapCap;
+        const uint64_t cap = scansnap::clamp_cap(requested, free_bytes, kDiskReserve, kHardSnapCap);
+        if (cap == 0) {
+            scan_pid_ = -1;
+            err = "Not enough free disk space for a scan snapshot (" + std::to_string(free_bytes >> 20) +
+                  " MB free, 256 MB are kept in reserve). Free some space or use exact/range scans.";
+            return false;
+        }
+        snap_.reset(new scansnap::Snapshot("/data/ps5_mod_env/scan/snapshot.bin", cap, vid));
+        scansnap::ReadMem rd = [&](uint64_t addr, void* buf, size_t len) {
+            std::string rerr;
+            return read_mem(pid, addr, static_cast<uint8_t*>(buf), len, rerr);
+        };
+        if (!snap_->build(regions, rd, err)) {
+            snap_.reset();
+            scan_pid_ = -1;
+            return false;
+        }
+        const scansnap::Stats& st = snap_->stats();
+        scan_stats_.truncated = st.truncated;
+        scan_stats_.scanned_bytes = st.scanned_bytes;
+        scan_stats_.scannable_bytes = st.scannable_bytes;
+        scan_stats_.cap_bytes = st.cap_bytes;
+        scan_stats_.candidates = snap_->alive();
+        scan_stats_.engine = "snapshot";
+        std::vector<scansnap::Hit> hits;
+        snap_->collect(want_back, hits);
+        out = to_results(hits);
+        return true;
+    }
+
     const size_t kChunk = 256 * 1024;
     std::vector<uint8_t> buf(kChunk);
-
+    uint64_t scannable = 0, scanned = 0;
+    bool truncated = false;
     for (const auto& v : vmas) {
         if (!is_scannable_vma(v, true, include_device)) continue;
         if (!(v.prot & KVME_PROT_WRITE)) continue; // value scans target RW data/heap
-        for (uint64_t cur = v.start; cur < v.end && scan_cache_.size() < max_results; cur += kChunk) {
+        scannable += v.end - v.start;
+        if (truncated) continue;                   // keep counting the size, stop reading
+        for (uint64_t cur = v.start; cur < v.end; cur += kChunk) {
+            if (scan_cache_.size() >= max_results) { truncated = true; break; }
             size_t to_read = static_cast<size_t>(std::min<uint64_t>(kChunk, v.end - cur));
             std::string rerr;
             if (!read_mem(pid, cur, buf.data(), to_read, rerr)) continue;
-            for (size_t i = 0; i + sz <= to_read && scan_cache_.size() < max_results; i += sz) {
+            scanned += to_read;
+            for (size_t i = 0; i + sz <= to_read; i += sz) {
+                if (scan_cache_.size() >= max_results) { truncated = true; break; }
                 double val = decode_vt(buf.data() + i, vid);
                 bool keep = false;
-                if (mode == "unknown") keep = true;
-                else if (mode == "range") keep = (val >= target_a && val <= target_b);
+                if (mode == "range") keep = (val >= target_a && val <= target_b);
                 else keep = (val == target_a);
                 if (keep) {
                     ScanResult sr;
@@ -962,8 +1065,14 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
                     scan_cache_.push_back(std::move(sr));
                 }
             }
+            if (truncated) break;
         }
     }
+    scan_stats_.truncated = truncated;
+    scan_stats_.scanned_bytes = scanned;
+    scan_stats_.scannable_bytes = scannable;
+    scan_stats_.candidates = scan_cache_.size();
+    scan_stats_.engine = "list";
     out.assign(scan_cache_.begin(), scan_cache_.begin() + static_cast<ptrdiff_t>(std::min(scan_cache_.size(), want_back)));
     return true;
 }
@@ -972,11 +1081,32 @@ void MemEngine::scan_reset() {
     MutexGuard g(&scan_mu_);
     scan_pid_ = -1;
     scan_cache_.clear();
+    snap_.reset();   // deletes the snapshot file
+    scan_stats_ = ScanStats();
 }
 
 size_t MemEngine::scan_cached_count() const {
     MutexGuard g(&scan_mu_);
-    return scan_cache_.size();
+    return snap_ ? static_cast<size_t>(snap_->alive()) : scan_cache_.size();
+}
+
+ScanStats MemEngine::scan_last_stats() const {
+    MutexGuard g(&scan_mu_);
+    return scan_stats_;
+}
+
+void MemEngine::scan_cleanup_dir() {
+    MutexGuard g(&scan_mu_);
+    snap_.reset();
+    DIR* d = opendir("/data/ps5_mod_env/scan");
+    if (!d) return;
+    while (struct dirent* e = readdir(d)) {
+        if (scansnap::is_snapshot_file_name(e->d_name)) {
+            std::string p = std::string("/data/ps5_mod_env/scan/") + e->d_name;
+            unlink(p.c_str());
+        }
+    }
+    closedir(d);
 }
 
 bool MemEngine::clear_all_watchpoints(pid_t pid) {

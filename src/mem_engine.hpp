@@ -1,4 +1,7 @@
 #pragma once
+
+#include <memory>
+#include "scan_snapshot.hpp"
 #include <functional>
 
 #include "common.hpp"
@@ -42,6 +45,16 @@ struct ScanResult {
     uint64_t addr = 0;
     uint64_t rva = 0;
     std::vector<uint8_t> value;
+};
+
+// Reported by /scan/value: how much of memory the last scan covered and whether a limit cut it short.
+struct ScanStats {
+    bool truncated = false;          // a cap (disk cap for snapshots, candidate cap for lists) stopped the scan early
+    uint64_t scanned_bytes = 0;
+    uint64_t scannable_bytes = 0;
+    uint64_t cap_bytes = 0;          // snapshot disk cap (0 for list scans)
+    uint64_t candidates = 0;
+    std::string engine = "none";     // "snapshot" (disk spill) or "list"
 };
 
 struct WatchpointHit {
@@ -136,9 +149,12 @@ public:
     bool scan_value(pid_t pid, const std::string& mode, const std::string& vtype,
                     const std::string& val_a, const std::string& val_b,
                     size_t max_results, std::vector<ScanResult>& out, std::string& err,
-                    bool include_device = false);
+                    bool include_device = false, uint64_t snapshot_cap_bytes = 0);
     void scan_reset();
     size_t scan_cached_count() const;
+    ScanStats scan_last_stats() const;
+    // Deletes leftover scan snapshot files (startup, shutdown).
+    void scan_cleanup_dir();
 
     bool set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const std::string& access_type,
                         uint32_t timeout_ms, std::vector<WatchpointHit>& hits,
@@ -196,6 +212,8 @@ private:
     pid_t scan_pid_ = -1;
     std::string scan_vtype_;
     std::vector<ScanResult> scan_cache_;
+    std::unique_ptr<scansnap::Snapshot> snap_;
+    ScanStats scan_stats_;
 
     mutable pthread_mutex_t call_mu_ = PTHREAD_MUTEX_INITIALIZER;
     std::vector<CallLogEntry> call_log_;
