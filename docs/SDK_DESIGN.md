@@ -1,7 +1,10 @@
 # Plugin SDK: design and the console experiment
 
-Status: **library 1.0 is built and its pure logic is unit-tested on PC. Nothing here has run on a console.**
+Status: **library 0.1 (EXPERIMENTAL, ABI may change in any release; plugins match only the exact same version) is built and its pure logic is unit-tested on PC. Nothing here has run on a console.**
 Every capability below is tagged with how it was checked.
+
+The version is 0.1 on purpose: nothing in the SDK has run on a console, so no compatibility is promised. 1.0 is reserved for
+the release after the probe experiment below passes.
 
 ## What ships (sdk/)
 

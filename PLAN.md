@@ -287,7 +287,7 @@ one request per area (e.g. `/ai/snapshot`, `/fs`, `/proc/list`, `/mem/read`, `/s
 ## Stage 4 result (branch `stage-4-sdk`)
 
 Done:
-- `sdk/`: versioned C ABI (`ps5mod.h`, 1.0), static library `libps5mod.a`, `hello` example, `probe` experiment plugin,
+- `sdk/`: versioned C ABI (`ps5mod.h`, version 0.1 EXPERIMENTAL: exact-match compatibility only), static library `libps5mod.a`, `hello` example, `probe` experiment plugin,
   Makefile for the PS5 payload SDK. Builds clean; both `.sprx` pass the host NID auditor
   (imports: `open close read write mkdir sceKernelSendNotificationRequest`).
 - Pure logic (log line, log path, pattern parse/search, pad file parse) in `sdk/src/ps5mod_core.h`, tested on PC with
@@ -437,16 +437,25 @@ Note: that run also executed `pacman -Sy` against the clang64 and msys databases
 ## Ordered console checklist (safest first) - end of the autonomous run
 
 Every item needs the owner's approval before it runs. Back up saves first; use an offline game.
-1. Build/deploy the current `stage-8-lua` ELF; `GET /health`, `GET /ai/capabilities`, `python host/tests/test_api_contract.py --live ...` (stage 3 split + stage 1.1 JSON 400).
-2. `GET /mods/list` with an empty `/data/mods`; then a tiny package writing one file under `/data/` and a `validate`/`enable`/`disable` round trip (stage 6).
-3. FTP: `host/tests/ftp_integrity_live.py --yes` (stage 1.2).
-4. Pre-existing-file mod install: original must come back byte for byte on `disable` (stage 6).
-5. Save backup warning path: write to a title with no save data, then low-disk case if practical (stage 1.5).
-6. Scan snapshot: `host/tests/scan_snapshot_live.py` on a small game (stage 1.4).
-7. Plugin loading with a corrupt ELF (rejected before mapping) and `sdk/build/hello.sprx` (stage 1.3 + 4).
-8. `sdk/experiments/probe` inside a small offline game: file log, notification, pad file, pattern search (stage 4).
-9. Supervised read-only research run, kill file ready (stage 7, `docs/AGENT.md`).
-10. Interrupt a mod install on purpose (kill the daemon mid-copy of a large file) and check recovery at restart (stage 6).
-11. Crash mapper with a deliberately bad patch in an offline game (stage 8).
-12. Patch porting on a real old/new dump pair with 3 hand-verified patches (stage 5; host only, needs dumps).
-Not to be attempted before the owner decides: VFS `open()` hook (`docs/VFS_EXPERIMENT.md`), plugin-to-daemon hooks, Lua.
+1. Deploy the current ELF and run the live contract suite (stage 3 split, stage 1.1 JSON 400):
+   `python host/ps5_ai_bridge.py --host <PS5_IP> send-payload dist/ps5_mod_env.elf --port 9021`, read the PIN on the console screen, then
+   `python host/tests/test_api_contract.py --live --host <PS5_IP> --api-key <PIN>`
+2. Right after test 1 (needs a game running): `python host/tests/compat_check.py --host <PS5_IP> --api-key <PIN> --json compat.json`
+   (non-destructive; edits only touch a private trampoline page the daemon allocates).
+3. `GET /mods/list` with an empty `/data/mods`; then a tiny package writing one file under `/data/` and a `validate`/`enable`/`disable` round trip (stage 6).
+4. FTP: `host/tests/ftp_integrity_live.py --yes` (stage 1.2).
+5. Pre-existing-file mod install: the original must come back byte for byte on `disable` (stage 6).
+6. Save backup warning path: write to a title with no save data, then the low-disk case if practical (stage 1.5).
+7. Scan snapshot: `host/tests/scan_snapshot_live.py` on a small game (stage 1.4, includes the refinement range guard).
+8. Plugin loading with a corrupt ELF (rejected before mapping) and `sdk/build/hello.sprx` (stage 1.3 + 4).
+9. `sdk/experiments/probe` inside a small offline game: file log, notification, pad file, pattern search (stage 4).
+10. Supervised read-only research run, kill file ready (stage 7, `docs/AGENT.md`).
+11. Interrupt a mod install and a mod disable on purpose (kill the daemon mid-copy of a large file) and check recovery at restart (stage 6).
+12. Crash mapper with a deliberately bad patch in an offline game (stage 8).
+13. Patch porting on a real old/new dump pair with 3 hand-verified patches (stage 5; host only, needs dumps).
+
+Owner decisions (2026-12-22, after review):
+- **Lua is postponed.** No Lua source is vendored and nothing is built until the owner reopens it (`docs/LUA_DESIGN.md`).
+- **The VFS `open()` experiment waits until console tests 1-9 above pass** (`docs/VFS_EXPERIMENT.md`).
+- Plugin-to-daemon hooks stay design only.
+- The SDK is version 0.1 (experimental).

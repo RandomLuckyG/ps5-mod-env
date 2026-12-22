@@ -1,5 +1,7 @@
 # VFS redirect experiment (design only, nothing built)
 
+**Gate (owner, 2026-12-22): this experiment waits until console tests 1-9 in PLAN.md pass.**
+
 Goal: make a game read `/app0/<file>` from `/data/mods/<id>/<file>`. Today `/vfs/*` only stores the table
 (README, "Known Limitations"). Mod packages record `vfs` entries but never apply them.
 

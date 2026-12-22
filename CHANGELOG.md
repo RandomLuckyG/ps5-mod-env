@@ -22,7 +22,7 @@ versions follow [SemVer](https://semver.org/).
 - Save backup: the automatic first-write backup no longer reports success when it failed. A failed backup is retried (every 60 s at most) instead of being marked done, copy errors (disk full) count as failures, "no save data" is not a failure, and every successful write/patch/inject response carries `backup_warning` while the title is not covered. The write still proceeds (the backup is a safety net, not a gate). **Not verified on a console.**
 
 ### Added (stage 4)
-- `sdk/`: plugin SDK 1.0 (C ABI, file log, notification, pattern search, virtual-pad read; hooks declared but unsupported), `hello` example and `probe` experiment plugin. Pure logic unit-tested on PC; **not verified on a console**.
+- `sdk/`: plugin SDK 0.1, experimental (C ABI, file log, notification, pattern search, virtual-pad read; hooks declared but unsupported), `hello` example and `probe` experiment plugin. Pure logic unit-tested on PC; **not verified on a console**.
 - `host/ps5mod/` Python package (`PS5Client`, `verify_sprx`, `convert_screenshot`); the CLI/MCP bridge re-exports it unchanged.
 - `docs/openapi.json` generated from the daemon sources with a drift test; `docs/SDK_DESIGN.md`.
 

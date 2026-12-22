@@ -100,6 +100,13 @@ int main() {
     // ABI sanity
     CHECK(PS5MOD_ABI_VERSION == ((PS5MOD_ABI_MAJOR << 16) | PS5MOD_ABI_MINOR));
     CHECK(sizeof(ps5mod_pad_state) == 20);
+    CHECK(PS5MOD_ABI_MAJOR == 0 && PS5MOD_ABI_MINOR == 1);            // experimental
+    CHECK(pm_check_abi(PS5MOD_ABI_VERSION, PS5MOD_ABI_MAJOR, PS5MOD_ABI_MINOR) == PS5MOD_OK);
+    CHECK(pm_check_abi(0x00000001, 0, 2) == PS5MOD_E_UNSUPPORTED);     // 0.x: exact match only (older plugin refused)
+    CHECK(pm_check_abi(0x00000003, 0, 2) == PS5MOD_E_UNSUPPORTED);     // newer plugin refused
+    CHECK(pm_check_abi(0x00010000, 0, 1) == PS5MOD_E_UNSUPPORTED);     // other major
+    CHECK(pm_check_abi(0x00010001, 1, 3) == PS5MOD_OK);                // from 1.0: older minor works
+    CHECK(pm_check_abi(0x00010004, 1, 3) == PS5MOD_E_UNSUPPORTED);
 
     printf("%d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

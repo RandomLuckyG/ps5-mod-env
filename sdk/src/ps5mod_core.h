@@ -10,6 +10,13 @@
 #define PS5MOD_LOG_DIR "/data/ps5_mod_env/plugin_logs/"
 #define PS5MOD_MAX_MSG 480
 
+/* ABI compatibility rule (see ps5mod.h): major 0 = experimental = exact match only. */
+static inline int pm_check_abi(uint32_t wanted, uint32_t major, uint32_t minor) {
+    if ((wanted >> 16) != major) return PS5MOD_E_UNSUPPORTED;
+    if (major == 0) return (wanted & 0xFFFFu) == minor ? PS5MOD_OK : PS5MOD_E_UNSUPPORTED;
+    return (wanted & 0xFFFFu) <= minor ? PS5MOD_OK : PS5MOD_E_UNSUPPORTED;
+}
+
 static inline size_t pm_strlen(const char* s) { size_t n = 0; while (s && s[n]) ++n; return n; }
 
 /* name: 1..32 chars of [A-Za-z0-9_-] */

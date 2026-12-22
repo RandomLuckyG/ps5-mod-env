@@ -1,4 +1,4 @@
-/* ps5mod library 1.0: thin system layer over the pure helpers in ps5mod_core.h.
+/* ps5mod library 0.1 (experimental): thin system layer over the pure helpers in ps5mod_core.h.
  * Imports (all libkernel): open, close, read, write, mkdir, sceKernelSendNotificationRequest.
  * NOT VERIFIED ON A CONSOLE: the file log, notification and pad file paths have not been run inside a game yet
  * (see sdk/experiments/probe and docs/SDK_DESIGN.md). */
@@ -24,11 +24,7 @@ uint32_t ps5mod_abi_version(void) { return PS5MOD_ABI_VERSION; }
 
 uint32_t ps5mod_capabilities(void) { return PS5MOD_CAP_LOG | PS5MOD_CAP_NOTIFY | PS5MOD_CAP_AOB | PS5MOD_CAP_PAD; }
 
-int ps5mod_check_abi(uint32_t wanted) {
-    if ((wanted >> 16) != PS5MOD_ABI_MAJOR) return PS5MOD_E_UNSUPPORTED;
-    if ((wanted & 0xFFFFu) > PS5MOD_ABI_MINOR) return PS5MOD_E_UNSUPPORTED;
-    return PS5MOD_OK;
-}
+int ps5mod_check_abi(uint32_t wanted) { return pm_check_abi(wanted, PS5MOD_ABI_MAJOR, PS5MOD_ABI_MINOR); }
 
 int ps5mod_log_open(const char* name) {
     if (!pm_valid_name(name)) return PS5MOD_E_INVALID;

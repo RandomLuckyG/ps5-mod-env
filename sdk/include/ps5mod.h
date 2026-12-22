@@ -3,8 +3,10 @@
  * Plugins are freestanding: they may import only libkernel (see the Sony NID preflight in the host tools), so this
  * library uses nothing but open/read/write/close/mmap/usleep and sceKernelSendNotificationRequest.
  *
- * Versioning: PS5MOD_ABI_MAJOR changes on a breaking change (struct layout, removed or changed function),
- * PS5MOD_ABI_MINOR on additions. A plugin built against 1.x works with every library 1.y, y >= x.
+ * VERSION 0.1 - EXPERIMENTAL. Nothing here has run on a console yet and the ABI may change in any release:
+ * while the major version is 0, a plugin works only with a library of exactly the same version (ps5mod_check_abi).
+ * From 1.0 on: PS5MOD_ABI_MAJOR changes on a breaking change (struct layout, removed or changed function),
+ * PS5MOD_ABI_MINOR on additions, and a plugin built against 1.x works with every library 1.y, y >= x.
  *
  * Status of each feature is reported at run time by ps5mod_capabilities(); a feature that is not verified on
  * a console returns PS5MOD_E_UNSUPPORTED instead of pretending to work.
@@ -19,8 +21,8 @@
 extern "C" {
 #endif
 
-#define PS5MOD_ABI_MAJOR 1
-#define PS5MOD_ABI_MINOR 0
+#define PS5MOD_ABI_MAJOR 0
+#define PS5MOD_ABI_MINOR 1
 #define PS5MOD_ABI_VERSION ((PS5MOD_ABI_MAJOR << 16) | PS5MOD_ABI_MINOR)
 
 /* Error codes (negative) */
@@ -36,12 +38,13 @@ extern "C" {
 #define PS5MOD_CAP_NOTIFY (1u << 1)  /* toast via sceKernelSendNotificationRequest */
 #define PS5MOD_CAP_AOB (1u << 2)     /* pattern search in a readable memory range */
 #define PS5MOD_CAP_PAD (1u << 3)     /* virtual pad state written by the daemon */
-#define PS5MOD_CAP_HOOKS (1u << 4)   /* daemon-mediated hooks (NOT implemented in 1.0) */
+#define PS5MOD_CAP_HOOKS (1u << 4)   /* daemon-mediated hooks (NOT implemented in 0.1) */
 
 /* The ABI version this library was built with, and the features it implements. */
 uint32_t ps5mod_abi_version(void);
 uint32_t ps5mod_capabilities(void);
-/* Returns PS5MOD_OK when the library can serve a plugin built against `wanted` (same major, minor <= ours). */
+/* Returns PS5MOD_OK when the library can serve a plugin built against `wanted`: same major and minor <= ours, except
+ * that major 0 (experimental) requires the exact same version. */
 int ps5mod_check_abi(uint32_t wanted);
 
 /* ---- logging ----
@@ -72,7 +75,7 @@ typedef struct ps5mod_pad_state {
 } ps5mod_pad_state;
 int ps5mod_pad_read_virtual(ps5mod_pad_state* out);
 
-/* ---- hooks (design only in 1.0) ----
+/* ---- hooks (design only in 0.1) ----
  * Hooks are planned to be daemon-mediated (see docs/SDK_DESIGN.md). Until the console experiment proves the
  * mechanism these return PS5MOD_E_UNSUPPORTED. The signatures are part of the ABI. */
 typedef struct ps5mod_hook {
