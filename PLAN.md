@@ -682,7 +682,7 @@ No new features. Done on the PC (tests, ASan/UBSan, ruff all green):
    **Honest limit:** a kernel read (`mdbg_copyout`, under the global `KMemLock`) that blocks forever cannot be interrupted from user space. Limit and cancel act
    between chunks. While such a read blocks, every other kernel memory access queues behind the lock. The early console stall was not reproduced and its cause is unknown;
    it is not shown that it was a blocked read.
-2. Threads: `create_thread()` with an explicit stack (1 MB client threads: HTTP, binary, FTP; 512 KB background threads) for every `pthread_create`; the 32 KB copy buffer
+2. Threads: `create_thread()` with an explicit stack (4 MB client threads: HTTP, binary, FTP; 512 KB background threads; 1 MB failed on the console, see TODO.md) for every `pthread_create`; the 32 KB copy buffer
    in `vfs_save.cpp` is on the heap. Audit: other stack buffers are <= 4 KB; `InstPlayGo` (~22 KB) was already heap-allocated.
 3. Save backups: a backup identical to the newest earlier one is dropped (only the fresh copy; nothing existing is deleted); `unchanged` flag in the response.
    Retention proposal (not implemented): keep the newest N (e.g. 10) per title and offer an owner-confirmed cleanup call.
