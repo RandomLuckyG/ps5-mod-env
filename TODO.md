@@ -49,3 +49,12 @@ The runner stops at the first failure or a step that takes over 15 minutes, coll
 - [ ] Real crash address (Part 2 item 4).
 - [ ] 3-5 outside testers with other firmwares and games (all verification so far is firmware 13.60, one console).
 - [ ] Freeze for now: Lua, VFS and new SDK features (95 API routes is a lot for one maintainer); Part 2 items 2 and 5 stay experiments only.
+
+## Part 1 console session, 2026-12-23 (Stormboy, ELF SHA-256 843c22ca...ac084, firmware 13.60)
+
+Real results so far (logs in host/cache/console_logs/, git-ignored):
+- Passed: deploy, version 1.1.1, live suite (14 tests, 2 skipped on purpose), compat_check 19/20 (dump-eboot skipped on purpose), FTP integrity, mods round trip, hello plugin, snapshot scan 1 of 5 (64 MB cap, truncated flag correct).
+- One compat_check run earlier failed once at `watchpoint/set` (E_NET, hint not recorded); two later runs passed it (hits=0, hits=4). Cause unknown, not reproduced. Watchpoint code was not changed in Part 1.
+- **The console stopped answering during snapshot scan 2 of 5** (health, HTTP and elfldr port 9021 all timed out afterwards). Cause unknown. Daemon log and game state from the moment of the crash were not collected because the console was already unreachable.
+- Not run: scans 3-5, Wukong. Part 1 is NOT verified on a console until 5 scans in a row pass.
+- Runner fixes made on the PC: compat_check exit code ignores deliberate SKIPs; failures print the error hint.

@@ -211,7 +211,7 @@ def main():
     def t_wp():
         a = cave.get("a")
         r = api.call("POST", "/watchpoint/set", {"pid": pid, "addr": hex(a + 128), "size": 4, "access": "write", "timeout_ms": 600}, timeout=20)
-        return r["ok"], f"{r.get('code')} hits={len((r.get('data') or {}).get('hits', []))}"
+        return r["ok"], f"{r.get('code')} hits={len((r.get('data') or {}).get('hits', []))} {'' if r['ok'] else r.get('hint', '')}".rstrip()
     check("watchpoint/set", t_wp)
 
     check("debug/backtrace", lambda: (lambda r: (r["ok"], r.get("code")))(api.call("GET", "/debug/backtrace" + q)))
@@ -226,11 +226,14 @@ def main():
     check("perf", lambda: (lambda r: (r["ok"], r.get("code")))(api.call("GET", "/perf")))
 
     p = sum(r["status"] == "PASS" for r in RESULTS)
-    print(f"\n{p}/{len(RESULTS)} passed for {tid} ({kind})")
+    failed = sum(r["status"] == "FAIL" for r in RESULTS)
+    skipped = sum(r["status"] == "SKIP" for r in RESULTS)
+    print(f"\n{p}/{len(RESULTS)} passed for {tid} ({kind}); {failed} failed, {skipped} skipped")
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump({"title_id": tid, "kind": kind, "results": RESULTS}, f, indent=2)
-    return 0 if p == len(RESULTS) else 1
+    # A deliberately skipped check (the large dump) is not a failure; only FAIL results are.
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
