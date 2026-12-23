@@ -8,6 +8,7 @@ versions follow [SemVer](https://semver.org/).
 ## [1.2.0] - 2026-12-23
 
 ### Added
+- **WebUI:** cards for file redirects (VFS status, Apply, Remove the hook), plugin hooks (state, Remove all) and the last crash report; new screenshots; `host/tests/webui_check.mjs` drives headless Chrome through login, a wrong PIN and all six pages against a console (22 checks passed on Stormboy and Wukong).
 - **Plugin hooks (opt-in, `"plugin_hooks": true`):** `ps5mod_hook_ret_int` / `ps5mod_hook_remove` now work through the daemon (request files, per-plugin limit of 64, only for plugins the daemon injected, only inside the game image, hooks dropped when the game exits); `GET /plugin_hooks/status`, `POST /plugin_hooks/clear`; `PS5MOD_CAP_HOOKS` is set. Console-tested on Stormboy (16 checks).
 
 ### Fixed (2026-12-23)

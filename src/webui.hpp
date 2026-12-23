@@ -199,6 +199,18 @@ img.shot{width:100%;border-radius:8px;margin-top:12px;display:none}
       <div class="row"><button onclick="loadPkgs()">Refresh</button><button onclick="pkgRecover()">Repair interrupted install</button></div>
     </div>
     <div class="card">
+      <h2>File redirects (VFS)</h2>
+      <p class="hint">Makes the game open another file instead of one of its own, for the enabled mod packages. Off unless config.json has "vfs_apply": true. Only files the game has not opened yet are affected, so start the game after enabling the package.</p>
+      <div id="vfsState" class="empty">Loading...</div>
+      <div class="row"><button onclick="loadVfs()">Refresh</button><button class="pri" id="vfsApplyBtn" onclick="vfsApply()">Apply now</button><button class="bad" id="vfsOffBtn" onclick="vfsOff()">Remove the hook</button></div>
+    </div>
+    <div class="card">
+      <h2>Plugin hooks</h2>
+      <p class="hint">Hooks that a plugin asked the daemon for (a function that returns a fixed value). Off unless config.json has "plugin_hooks": true. They are removed when the game closes.</p>
+      <div id="phState" class="empty">Loading...</div>
+      <div class="row"><button onclick="loadPlugHooks()">Refresh</button><button class="bad" id="phClearBtn" onclick="plugHooksClear()">Remove all plugin hooks</button></div>
+    </div>
+    <div class="card">
       <h2>Plugins and files</h2>
       <div class="drop" id="drop">Drop a .sprx, .prx, .elf, .json or .xml file here, or click to choose</div>
       <input type="file" id="fileIn" hidden/>
@@ -244,6 +256,12 @@ img.shot{width:100%;border-radius:8px;margin-top:12px;display:none}
 
   <section id="logs">
     <div class="card">
+      <h2>Last crash report</h2>
+      <p class="hint">Read from the kernel's own crash dump when a game dies: signal, fault address, registers and the module that holds the address.</p>
+      <div id="crashBox" class="empty">Loading...</div>
+      <div class="row"><button onclick="loadCrash()">Refresh</button></div>
+    </div>
+    <div class="card">
       <h2>Live logs</h2>
       <div class="row">
         <select id="lSrc"><option value="all">All sources</option><option value="klog">Kernel</option><option value="daemon">Mod Env</option><option value="sprx">Plugins</option></select>
@@ -286,9 +304,9 @@ function tabs(){
   const t=(location.hash||'#home').slice(1);
   document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+t));
-  if(t==='mods'){loadActive();loadPkgs()}
+  if(t==='mods'){loadActive();loadPkgs();loadVfs();loadPlugHooks()}
   if(t==='console'){loadSaves();loadStorage()}
-  if(t==='logs')loadLogs();
+  if(t==='logs'){loadCrash();loadLogs()}
 }
 window.onhashchange=tabs;
 
@@ -419,6 +437,37 @@ async function loadPkgs(){
     const on=x.state==='enabled';
     const btn=!x.valid?'<span class="hint">invalid</span>':(on?`<button class="sm bad" data-id="${esc(x.id)}" onclick="pkgDisable(this.dataset.id)">Disable</button>`:`<button class="sm" data-id="${esc(x.id)}" onclick="pkgEnable(this.dataset.id)">Enable</button>`);
     return `<tr><td>${esc(x.name)} <span class="mono">${esc(x.version)}</span><br><small>${esc(x.id)}${x.valid?'':' - '+esc((x.errors||[]).join('; '))}</small></td><td>${esc(x.state)}</td><td class="act">${btn}</td></tr>`}).join('')+'</table>':'<div class="empty">No packages in /data/mods.</div>';
+}
+async function loadVfs(){
+  const r=await api('/vfs/status',undefined,'GET',true),s=r.data||{};
+  let t;
+  if(!r.ok)t='Not available.';
+  else if(!s.enabled)t='Off. Set "vfs_apply": true in /data/ps5_mod_env/config.json and restart the daemon to use redirects.';
+  else if(s.active)t='Active for '+esc(s.title_id)+': '+s.redirects+' redirect(s), the game opened a redirected file '+s.hits+' time(s).';
+  else t='On, but no hook is active'+(s.last_error?' ('+esc(s.last_error)+')':' (no game running, or no enabled package has redirects).');
+  $('vfsState').innerHTML=t;$('vfsState').className=s.active?'':'empty';
+  $('vfsApplyBtn').disabled=!s.enabled;$('vfsOffBtn').disabled=!s.enabled||!s.active;
+}
+async function vfsApply(){const r=await api('/vfs/apply',{});if(r.ok)toast('Redirects applied');loadVfs()}
+async function vfsOff(){const r=await api('/vfs/unapply',{});if(r.ok)toast('Hook removed, original file bytes restored');loadVfs()}
+async function loadPlugHooks(){
+  const r=await api('/plugin_hooks/status',undefined,'GET',true),s=r.data||{};
+  let t;
+  if(!r.ok)t='Not available.';
+  else if(!s.enabled)t='Off. Set "plugin_hooks": true in /data/ps5_mod_env/config.json and restart the daemon to let plugins ask for hooks.';
+  else if(!(s.plugins||[]).length)t='On. No plugin has installed a hook ('+s.handled+' request(s) handled, '+s.refused+' refused).';
+  else t='On. '+s.plugins.map(p=>'Process '+p.pid+': hook'+(p.hooks.length>1?'s ':' ')+p.hooks.join(', ')).join(' | ')+' (limit '+s.max_hooks_per_plugin+' per plugin).';
+  $('phState').innerHTML=esc(t).replace(/&#34;/g,'"');$('phState').className=s.enabled&&(s.plugins||[]).length?'':'empty';
+  $('phClearBtn').disabled=!s.enabled||!(s.plugins||[]).length;
+}
+async function plugHooksClear(){if(!confirm('Remove every hook that plugins installed?'))return;const r=await api('/plugin_hooks/clear',{});if(r.ok)toast('Removed '+r.data.removed+' hook(s)');loadPlugHooks()}
+async function loadCrash(){
+  const r=await api('/console/crash',undefined,'GET',true),c=r.data||{};
+  if(!r.ok){$('crashBox').textContent='Not available.';return}
+  if(!c.has_crash){$('crashBox').className='empty';$('crashBox').textContent='No crash since the daemon started.';return}
+  $('crashBox').className='';
+  const row=(k,v)=>'<tr><td>'+k+'</td><td class="mono">'+esc(v||'-')+'</td></tr>';
+  $('crashBox').innerHTML='<table>'+row('Game',c.title_id+' ('+c.proc_name+')')+row('Signal',c.signal)+row('Fault address',c.fault_addr)+row('Module',c.fault_module)+row('Instruction (RIP)',c.fault_rip)+row('Offset in image (RVA)',c.fault_rva)+row('Report file',c.report_path)+'</table>'+(c.registers?'<pre>'+esc(c.registers)+'</pre>':'');
 }
 async function pkgEnable(id){const r=await api('/mods/enable',{id,app_ver:(G&&G.app_ver)||''});if(r.ok)toast('Enabled '+id);else toast(((r.data||{}).details||[]).slice(0,3).join(' | ')||r.hint,true);loadPkgs()}
 async function pkgDisable(id){const r=await api('/mods/disable',{id});if(r.ok)toast('Disabled '+id);loadPkgs()}

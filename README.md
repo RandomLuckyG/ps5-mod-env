@@ -10,6 +10,11 @@ A lean PlayStation 5 homebrew modding & reverse-engineering environment built fo
 
 ![PS5 Mod Env WebUI](docs/webui.png)
 
+New in 1.2.0: the Patches & Plugins page has cards for file redirects (VFS) and plugin hooks, and the Logs page shows the last crash report with its fault address.
+
+![Patches and plugins page with the VFS and plugin hooks cards](docs/webui-mods.png)
+![Logs page with the last crash report](docs/webui-logs.png)
+
 ---
 
 ## Quick Start (30 Seconds)
