@@ -1,6 +1,7 @@
 #include "console_io.hpp"
 #include "crash_dump.hpp"
 #include "vfs_apply.hpp"
+#include "plugin_service.hpp"
 #include "capture_policy.hpp"
 #include "net_server.hpp"
 #include "injector.hpp"
@@ -295,6 +296,7 @@ void ConsoleIO::watchdog_loop() {
             }
         }
         if (!dump_line.empty()) on_fatal_klog_line(dump_line);
+        PluginHooks::instance().poll();   // hook requests of injected plugins (off unless config plugin_hooks)
         ProcInfo game;
         bool has_game = MemEngine::instance().get_active_game(game);
         if (has_game) {
@@ -329,6 +331,7 @@ void ConsoleIO::watchdog_loop() {
             watched_base_ = game.image_base;
         } else if (watched_pid_ > 0) {
             VfsApply::instance().on_game_exited();
+            PluginHooks::instance().on_game_exited();
             bool dump_pending;
             { MutexGuard g(&mu_); dump_pending = pending_dump_ms_ != 0; }
             if (dump_pending) { usleep(500000); continue; }   // the report is built when the dump is complete

@@ -17,6 +17,7 @@ SRCS := \
 	src/injector.cpp \
 	src/vfs_save.cpp \
 	src/vfs_apply.cpp \
+	src/plugin_service.cpp \
 	src/console_io.cpp \
 	src/selftest.cpp \
 	src/ftp_server.cpp \
@@ -43,7 +44,7 @@ OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SRCS))
 
 CXXFLAGS := -std=c++17 -Os -ffunction-sections -fdata-sections \
             -fno-exceptions -fno-rtti -Wall -Wextra -Wno-unused-parameter \
-            -Isrc -DPS5_MOD_ENV_VERSION=\"1.1.1\"
+            -Isrc -DPS5_MOD_ENV_VERSION=\"1.2.0\"
 LDFLAGS  := -Wl,--gc-sections -lpthread -lScePad -lSceUserService -ldl
 
 .PHONY: all clean deploy info

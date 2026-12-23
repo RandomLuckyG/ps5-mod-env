@@ -4,7 +4,7 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{PS5_PAYLOAD_SDK})
     set(CMAKE_TOOLCHAIN_FILE "$ENV{PS5_PAYLOAD_SDK}/toolchain/prospero.cmake" CACHE PATH "")
 endif()
 
-project(ps5_mod_env VERSION 1.1.1 LANGUAGES CXX)
+project(ps5_mod_env VERSION 1.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ set(SOURCES
     src/injector.cpp
     src/vfs_save.cpp
     src/vfs_apply.cpp
+    src/plugin_service.cpp
     src/console_io.cpp
     src/selftest.cpp
     src/ftp_server.cpp

@@ -86,5 +86,4 @@ Result 2026-12-23: the daemon alone now reports signal/exception, fault address,
 Future idea (not planned): /capture returns JPEG XR (4K, HDR). A PC-side helper (Windows WIC or imagecodecs) could return a downscaled PNG for the MCP bridge. Decoding inside the daemon was rejected (large decoder library, 30+ MB per frame, untestable without the console).
 
 ## Big items left over (2026-12-23)
-- **Plugin hooks (limitation 5):** design in `docs/SDK_DESIGN.md`, waiting for the owner's approval.
-- **Image cache of the writable data part (limitation 1):** code patterns are covered; a snapshot of changing data is not.
+- **Plugin hooks (limitation 5):** built and proven on a console for `ret_int`. Not done: a general detour from a plugin, and a console run of the 64-hook limit.

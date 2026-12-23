@@ -178,6 +178,7 @@ bool SafetyGuard::load_or_create_config() {
             cfg_.require_challenge = root.boolean("require_challenge", false) && !cfg_.auth_secret.empty();
             cfg_.ftp_require_challenge = root.boolean("ftp_require_challenge", false) && !cfg_.auth_secret.empty();
             cfg_.vfs_apply = root.boolean("vfs_apply", false);
+            cfg_.plugin_hooks = root.boolean("plugin_hooks", false);
             if (!is_pin(cfg_.api_key)) {
                 cfg_.api_key = generate_api_key();
                 save_config();
@@ -220,6 +221,7 @@ bool SafetyGuard::save_config() const {
         "  \"require_challenge\": " + std::string(cfg_.require_challenge ? "true" : "false") + ",\n"
         "  \"ftp_require_challenge\": " + std::string(cfg_.ftp_require_challenge ? "true" : "false") + ",\n"
         "  \"vfs_apply\": " + std::string(cfg_.vfs_apply ? "true" : "false") + ",\n"
+        "  \"plugin_hooks\": " + std::string(cfg_.plugin_hooks ? "true" : "false") + ",\n"
         "  \"api_key\": \"" + cfg_.api_key + "\"\n"
         "}\n";
     int fd = open(kConfigPath, O_WRONLY | O_CREAT | O_TRUNC, 0600);

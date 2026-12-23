@@ -5,6 +5,7 @@
 #include "log_hub.hpp"
 #include "mem_engine.hpp"
 #include "injector.hpp"
+#include "plugin_service.hpp"
 #include "vfs_save.hpp"
 #include "console_io.hpp"
 #include "selftest.hpp"
@@ -26,6 +27,14 @@ namespace ps5mod {
 
 // Returns true when it answered the request (resp is filled in), false when the route is not one of its own.
 bool handle_hooks(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp) {
+    if (req.method == "GET" && req.path == "/plugin_hooks/status") {
+        resp.body = ok_resp(PluginHooks::instance().status_json());
+        return true;
+    }
+    if (req.method == "POST" && req.path == "/plugin_hooks/clear") {
+        resp.body = ok_resp("{\"removed\":" + std::to_string(PluginHooks::instance().clear()) + "}");
+        return true;
+    }
     if (req.method == "POST" && req.path == "/hook/install") {
         pid_t pid = resolve_pid_arg(jbody, req);
         HookEntry he;

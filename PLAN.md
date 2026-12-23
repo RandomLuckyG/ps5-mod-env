@@ -42,7 +42,7 @@ All stages are merged into `main` and released as **v1.1.1**. The list of what i
 | 1 | Fix bugs | **done on PC** (branch `stage-1-fixes`); API contract, compat_check and FTP integrity PASSED on console |
 | 2 | Real tests | **released in v1.1.1**; host tests and sanitizers on PC (nothing console-specific) |
 | 3 | Structure (split dispatch) | **released in v1.1.1**; live contract suite and `compat_check` (19 PASS + 1 SKIP) PASSED on console |
-| 4 | SDK (v0.1 experimental) + Python package + OpenAPI | **released in v1.1.1**; `hello` and `probe` plugins PASSED inside the game (in-process hooks refused by design) |
+| 4 | SDK (v0.1 experimental) + Python package + OpenAPI | **released in v1.1.1**; `hello` and `probe` plugins PASSED inside the game (plugin hooks: daemon-mediated `ret_int` built later, proven 2026-12-23) |
 | 5 | Patch porting (host) | **released in v1.1.1**; synthetic pairs only, **no real dump pair tried** |
 | 6 | Mod packages (VFS: experiment only) | **released in v1.1.1**; `/mods/*`, pre-existing-file restore and interrupted install/disable recovery PASSED; VFS not applied |
 | 7 | Research agent | **released in v1.1.1**; fake-client tests only, **never run against the console** |
@@ -475,7 +475,7 @@ Every item needs the owner's approval before it runs. Back up saves first; use a
 Owner decisions (2026-12-22, after review):
 - **Lua is postponed.** No Lua source is vendored and nothing is built until the owner reopens it (`docs/LUA_DESIGN.md`).
 - **The VFS `open()` experiment waits until console tests 1-9 above pass** (`docs/VFS_EXPERIMENT.md`).
-- Plugin-to-daemon hooks stay design only.
+- Plugin-to-daemon hooks: built 2026-12-23 (opt-in), see the section at the end.
 - The SDK is version 0.1 (experimental).
 
 ## Console session attempt (2026-12-22, owner-approved, run by the assistant)
@@ -684,7 +684,7 @@ Still to verify on a console (same list as the README):
 5. Patch porting on a real pair of dumps of two versions of one title (host only).
 6. Whether a plugin's on-screen notification is visible (the call returns OK).
 7. Installing a PS5 (PPSA) PKG; the supervised research run (checklist item 10).
-Not planned (owner decisions): Lua runtime (postponed), plugin-to-daemon hooks (design only), enabling VFS.
+Not planned (owner decisions): Lua runtime (postponed), (plugin hooks and VFS were later built as opt-in features, see the sections below).
 Known leftovers on the console: `.meta`/`.dat` of one old screenshot (outside the write whitelist).
 
 ## Part 1: stable v1.1.1 (replaces the first beta) (branch `fix-1.1.2`, 2026-12-23) - PC work done, console tests pending
@@ -721,3 +721,12 @@ SHA-256 `843c22cad8bd740cf57fc5d2d9fb6aca9474715276ee52c6889a1641258ac084`. This
 
 ### Network watch (2026-12-23, Stormboy)
 After the owner changed the console's network again, the daemon logged `Network changed or the daemon stopped answering: reopening the servers (addresses: ...)`, showed the toast with its address, and HTTP, FTP (PIN login 230) and the binary port (`AUTH` OK) answered on the new address without a redeploy. Not tested: a long outage, or the daemon-stopped-answering path (no way to cause it on purpose).
+
+
+## Part 2 closing session (2026-12-23, Stormboy CUSA14233 and Wukong PPSA23226, fw 13.60)
+- **Process state:** `kill(pid, 0)` succeeds for a zombie; the alive check now uses the process state, `/console/kill` waits and escalates, the plugin loader waits up to 5 s for a fresh game. The earlier stuck `eboot.bin` and `E_LOADER_NOT_READY` could not be reproduced in about 25 attempts. A first version of the state check (per-pid sysctl) made every game look dead on the console and was replaced by the whole-table sysctl before it was kept.
+- **Image cache:** volatile (writable, non-executable) ranges are recorded; two dumps of each game have the same stable hash and different full hashes; 8/8 live hits on both.
+- **Direct memory:** bulk read of 64 KB in 13.8 s, identical on repeat; host timeout path run on the console.
+- **Execute-only memory:** reading 33 execute-only mappings left their protection unchanged. The page-protection fallback itself never ran (the primary read never failed) and stays unproven.
+- **Plugin hooks:** `host/tests/plugin_hooks_probe.py` off phase 3/3 and on phase 13/13 (see LIMITATIONS.md item 5). Two harness mistakes were fixed on the way: the request directory must exist before the plugin runs (the game process cannot create it), and files the host creates are root-owned (the test plugin replaces the answer file instead of opening it).
+- **Release 1.2.0** carries all of the above; defaults are unchanged (VFS, plugin hooks and strict login are off).

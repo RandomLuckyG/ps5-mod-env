@@ -298,7 +298,7 @@ def main():
     st.add_argument("--elf", default=str(ROOT / "dist" / "ps5_mod_env.elf"))
     st.add_argument("--sha256", default="", help="the approved SHA-256 (required with --deploy)")
     st.add_argument("--deploy", action="store_true", help="send the ELF first (only with the approved SHA-256)")
-    st.add_argument("--expect-version", default="1.1.1")
+    st.add_argument("--expect-version", default="1.2.0")
     wk = sub.add_parser("wukong")
     wk.add_argument("--title-id", required=True)
     wk.add_argument("--yes-backup", action="store_true")

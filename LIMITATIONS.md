@@ -4,6 +4,19 @@ Status words: **open** (nothing proven), **PC work done** (built and tested on a
 A limitation leaves the README only after it passed on a console. Nothing below is claimed to work on a PS5 unless it says "console".
 Evidence comes from `PLAN.md` (console sessions on Stormboy, CUSA14233, firmware 13.60, 2026-12-22/23).
 
+## Summary (2026-12-23)
+
+| # | Limitation | Final state |
+|---|---|---|
+| 1 | Large executable images | **Fixed.** Dump once, cache, scan on the PC; stable hash covers the code part; data hits are marked snapshot. Stormboy and Wukong. |
+| 2 | VFS redirects | **Fixed, opt-in** (`vfs_apply`). Only files the game has not opened yet. |
+| 3 | Direct (DEVICE) memory | **Fixed for small and bulk reads** (4 KB requests, up to 1 MiB, about 5 KB/s). A page that really stalls was never met. |
+| 4 | Crash address | **Fixed** for game crashes. A whole-console kernel panic cannot be reported by the daemon (it dies with the console). |
+| 5 | Plugin hooks | **Fixed, opt-in** (`plugin_hooks`), `ret_int` only. |
+| 6 | PIN on the wire | **Fixed as an opt-in** (challenge login, optional strong secret); the default stays the clear PIN. |
+| - | Network change | **Fixed:** the daemon reopens its servers. A long outage was not tested. |
+| - | Stuck process after a kill / `E_LOADER_NOT_READY` | **Likely cause fixed, not reproduced** (zombie counted as alive). |
+
 ## 1. Large executable images are not scanned live
 
 - **Root cause:** a live AOB scan reads the whole image through the kernel memory path (`mdbg_copyout` under one global lock). On big titles this is slow and, once, hung the daemon and the game. Direct-memory pages (VM type `DEVICE`) can hang the console, so they are skipped.
@@ -36,13 +49,13 @@ Evidence comes from `PLAN.md` (console sessions on Stormboy, CUSA14233, firmware
 - **Smallest experiment:** the existing bad-hook test (`ud2`) with the handler plugin loaded; success = the log has `rip` equal to the trampoline address and the game still dies the same way.
 - **Status: fixed (2026-12-23, Stormboy CUSA14233, fw 13.60), no plugin needed.** The kernel itself prints a full crash dump to the kernel log (`# signal:` or `# exception:`, thread, `# fault address:`, `# registers:`, `# backtrace:`, `# dynamic libraries:`). The old daemon looked for `rip=` and never matched it. `src/crash_dump.hpp` now parses that dump (tested on two real dumps in `tests/fixtures/`), and the report is built only after the dump has finished streaming (the first line used to trigger a report that was still empty). Console results with the daemon only: (1) SIGILL in a game thread: `/console/crash` returned `signal 4 (SIGILL)`, `fault_rip 0x21038418b` (the `ud2` the plugin had logged), 28 registers; (2) a game thread reading libkernel's execute-only code: `exception 0xa0020328 (SYSTEM_XO_VIOLATION)`, `fault_addr 0x80000c3f0`, `fault_module libkernel.sprx`, registers; this crash is not a POSIX signal, so the in-game `crashlog` plugin (also in `sdk/experiments/crashlog`, optional) cannot see it, but the kernel dump does. The crash mapper (`python -m ps5mod.crash`) shows signal, fault address and the XO-violation note. Not covered: crashes that kill the whole console (kernel panic: the dump is not written for those), and a dump pushed out of the 2500-line klog buffer before it is read.
 
-## 5. Plugins cannot install hooks
+## 5. Plugins cannot install hooks (fixed, opt-in)
 
-- **Root cause:** by design the SDK refuses in-process hooks; a hook can crash the game and a plugin has no permission model.
-- **Evidence:** `docs/SDK_DESIGN.md` (hooks declared, unsupported); `hello` and `probe` plugins ran on the console without hooks.
-- **Possible fixes:** a capability list in the plugin manifest (`hook:<module>:<symbol>`), enabled per plugin by the owner, with the daemon doing the install and removal.
-- **Smallest experiment:** none until the design is approved.
-- **Status:** design written, **waiting for the owner's approval; nothing is built.** Design: `docs/SDK_DESIGN.md` section "Open question: hooks from a plugin" (daemon-mediated hooks: the plugin writes a request file, the daemon applies it through its existing hook engine only while `config.json plugin_hooks` is true, only for PIDs of plugins it injected itself, rate-limited, all hooks removed when the plugin unloads or the game exits).
+- **Root cause:** a plugin cannot patch code or build a trampoline safely, and it has no permission model; a bad hook can crash the game.
+- **Evidence:** `docs/SDK_DESIGN.md`; `hello` and `probe` plugins ran on the console without hooks.
+- **Fix (built 2026-12-23):** daemon-mediated hooks. The plugin calls `ps5mod_hook_ret_int(rva, value, &hook)` / `ps5mod_hook_remove(&hook)`; the library writes a one-line request file `/data/ps5_mod_env/plugin_requests/<pid>-<n>.req`; the daemon (watchdog, every 500 ms) validates it and applies it through its existing hook engine, then answers in `<pid>-<n>.res` (`OK <id>` or `ERR disabled|invalid|refused|failed`). Rules: off unless `config.json` has `"plugin_hooks": true`; only for a process this daemon injected a plugin into (a stray request file is deleted and never answered); the address must lie inside the game image; at most 64 live hooks per plugin and 10 requests per tick; a plugin can only remove its own hooks; every existing guard still applies (game-process lock, write whitelist); all hook records are dropped when the game exits. Only `ret_int` is offered (the function returns a constant); a general detour from a plugin is not.
+- **Console result (Stormboy CUSA14233, fw 13.60, `host/tests/plugin_hooks_probe.py`, 16 checks):** with hooks off the plugin gets `PS5MOD_E_UNSUPPORTED` and memory is unchanged; with hooks on: install returned an id, the 11 bytes became `mov rax, 0x1234567; ret`, calling the function through `/exec/call` returned `0x1234567`, `GET /plugin_hooks/status` listed the hook under the plugin's pid, removing an id the plugin does not own was refused, an address outside the image was refused, the owner's remove restored the original bytes, a request file for a pid without a plugin was ignored and deleted, and killing the game with a hook installed left no hook records. The unit tests cover the file names, the request parser (rejects other modes, overlong or multi-line text, bad numbers) and the per-plugin limits (`tests/cpp/test_plugin_hooks.cpp`, `tests/cpp/test_sdk_core.cpp`).
+- **Limits:** `ret_int` replaces the first 11 bytes of the function (it fits only functions that need no original code); the plugin must make the call from its own thread, not from `module_start`, because `module_start` runs inside the daemon's remote call; each call waits up to 3 s for the answer; the 64-hook limit was proven by unit test only; a game crash with a hook installed is handled like any other crash (report, hooks dropped on exit). The default stays off.
 
 ## 6. The PIN travels in every request
 

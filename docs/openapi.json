@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "ps5_mod_env daemon API",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "description": "Generated from the daemon sources by tests/gen_openapi.py. Every response is the envelope {ok, code, data, hint}; a 200 may also carry backup_warning. Raw endpoints (/fs, /capture) return bytes. Prefix routes: /capture, /localpkg/."
   },
   "servers": [
@@ -2272,6 +2272,38 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/plugin_hooks/clear": {
+      "post": {
+        "operationId": "post_plugin_hooks_clear",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        }
+      }
+    },
+    "/plugin_hooks/status": {
+      "get": {
+        "operationId": "get_plugin_hooks_status",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
           }
         }
       }

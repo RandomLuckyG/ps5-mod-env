@@ -30,7 +30,7 @@ $(OUT)/probe.sprx: experiments/probe/probe.c $(OUT)/libps5mod.a
 	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
 	$(STRIP) --strip-all $@
 
-experiments: $(OUT)/crashlog.sprx $(OUT)/crashlog_selftest.sprx $(OUT)/crashlog_thread_selftest.sprx $(OUT)/crashlog_xo_selftest.sprx $(OUT)/dmread.sprx
+experiments: $(OUT)/crashlog.sprx $(OUT)/crashlog_selftest.sprx $(OUT)/crashlog_thread_selftest.sprx $(OUT)/crashlog_xo_selftest.sprx $(OUT)/dmread.sprx $(OUT)/hooktest.sprx
 
 $(OUT)/crashlog.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5mod.a
 	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
@@ -53,6 +53,11 @@ $(OUT)/crashlog_xo_selftest.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5m
 
 # Reads <= 4096 bytes of the game'"'"'s own memory from inside the game (direct-memory pages the kernel copy refuses).
 $(OUT)/dmread.sprx: experiments/dmread/dmread.c $(OUT)/libps5mod.a
+	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
+	$(STRIP) --strip-all $@
+
+# Console experiment for daemon-mediated plugin hooks: runs install/remove commands from a file, in its own thread.
+$(OUT)/hooktest.sprx: experiments/hooktest/hooktest.c $(OUT)/libps5mod.a
 	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
 	$(STRIP) --strip-all $@
 

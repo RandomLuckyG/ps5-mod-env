@@ -5,6 +5,11 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-23
+
+### Added
+- **Plugin hooks (opt-in, `"plugin_hooks": true`):** `ps5mod_hook_ret_int` / `ps5mod_hook_remove` now work through the daemon (request files, per-plugin limit of 64, only for plugins the daemon injected, only inside the game image, hooks dropped when the game exits); `GET /plugin_hooks/status`, `POST /plugin_hooks/clear`; `PS5MOD_CAP_HOOKS` is set. Console-tested on Stormboy (16 checks).
+
 ### Fixed (2026-12-23)
 - Direct memory: `read_direct_range` for up to 1 MiB (4 KB requests, checked against the VM map first, stops at the first failure). Console-tested on Wukong (64 KB, repeat identical) plus the host timeout path.
 - Image cache: the dump records the volatile (writable, non-executable) ranges, the cache hash covers only the stable part, scans return code hits by default (`--include-data` for snapshot hits). Console-tested on Stormboy and Wukong (two dumps each: stable hash equal, 8/8 hits verified live).
