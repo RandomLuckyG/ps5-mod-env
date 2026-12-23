@@ -6,6 +6,7 @@ versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Fixed (2026-12-23)
+- Direct memory: `read_direct_range` for up to 1 MiB (4 KB requests, checked against the VM map first, stops at the first failure). Console-tested on Wukong (64 KB, repeat identical) plus the host timeout path.
 - Image cache: the dump records the volatile (writable, non-executable) ranges, the cache hash covers only the stable part, scans return code hits by default (`--include-data` for snapshot hits). Console-tested on Stormboy and Wukong (two dumps each: stable hash equal, 8/8 hits verified live).
 - A zombie process no longer counts as alive or as the active game; `/console/kill` verifies that the process left, escalates to SIGKILL and reports an error instead of claiming success; the plugin loader waits up to 5 s for a freshly launched game and says the process state in `E_LOADER_NOT_READY`. Console-tested on Stormboy (kill/launch/inject cycles).
 

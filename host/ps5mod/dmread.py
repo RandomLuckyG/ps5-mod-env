@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional
 
 MAX_READ = 4096
 MAX_TIMEOUT_S = 30.0
+MAX_RANGE = 1 << 20          # one bulk call: at most 1 MiB, in 4 KB requests
+MAX_RANGE_SECONDS = 180.0    # and at most this long overall
 TYPE_DEVICE = 4
 PROT_READ = 1
 REQ_PATH = "/data/ps5_mod_env/plugin_logs/dmread.req"
@@ -123,3 +125,30 @@ def read_direct(client: Any, pid: int, addr: int, length: int, plugin: Optional[
     if st != 200 or len(data) != length:
         raise DirectReadFailed(f"result file wrong (HTTP {st}, {len(data)} bytes, wanted {length})")
     return data
+
+
+def read_direct_range(client: Any, pid: int, addr: int, length: int, plugin: Optional[Path] = None,
+                      chunk_timeout_s: float = 8.0, total_timeout_s: float = MAX_RANGE_SECONDS) -> bytes:
+    """Bulk read: `length` bytes (at most MAX_RANGE) as consecutive <= 4 KB in-game reads.
+
+    The whole range must lie inside ONE DEVICE mapping (checked first, before the first request). It stops at the first
+    refused/failed chunk or when the overall time is used up, and raises with the number of bytes read so far; nothing is
+    retried. Bytes are returned only if the full range was read.
+    """
+    if length < 1 or length > MAX_RANGE:
+        raise DirectReadRefused(f"length must be 1..{MAX_RANGE}")
+    vm = client.request_json("GET", f"/proc/vmmap?pid={pid}")
+    vmas = (vm.get("data") or {}).get("vmas") or []
+    for start in range(addr, addr + length, MAX_READ):          # every chunk is checked against the map up front
+        check_request(vmas, start, min(MAX_READ, addr + length - start))
+    out = bytearray()
+    deadline = time.monotonic() + max(1.0, min(float(total_timeout_s), MAX_RANGE_SECONDS))
+    while len(out) < length:
+        if time.monotonic() > deadline:
+            raise DirectReadFailed(f"bulk read ran out of time after {len(out)} of {length} bytes")
+        n = min(MAX_READ, length - len(out))
+        try:
+            out += read_direct(client, pid, addr + len(out), n, plugin, chunk_timeout_s)
+        except (DirectReadFailed, DirectReadRefused) as e:
+            raise DirectReadFailed(f"bulk read stopped after {len(out)} of {length} bytes: {e}") from e
+    return bytes(out)
