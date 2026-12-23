@@ -42,7 +42,7 @@ bool handle_hooks(const HttpRequest& req, const JsonVal& jbody, HttpResponse& re
         if (!MemEngine::instance().install_hook(
                 pid, jbody.str("name", ""), jbody.u64("addr", 0), jbody.boolean("is_rva", true),
                 jbody.str("mode", "detour"), jbody.u64("detour", jbody.u64("value", 0)),
-                jbody.f64("float_val", 0.0), he, ec, eh)) {
+                jbody.f64("float_val", 0.0), he, ec, eh, jbody.boolean("allow_unknown_prologue", false))) {
             resp.status = (ec == "E_SYS_PROC_LOCKED") ? 403 : 400;
             resp.body = err_resp(ec, eh);
             return true;

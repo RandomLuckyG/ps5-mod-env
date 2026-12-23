@@ -625,6 +625,11 @@ bool ConsoleIO::install_pkg(const std::string& pkg_path, std::string& err, const
     std::string http_uri;
     if (ex_uri != "direct") {
         http_uri = NetServer::instance().register_local_pkg(eff);
+        if (http_uri.empty()) {
+            if (!renamed_from.empty()) rename(eff.c_str(), renamed_from.c_str());
+            err = "no random source for the local PKG URL (/dev/urandom)";
+            return false;
+        }
         meta->uri = http_uri.c_str();
     } else {
         meta->uri = eff.c_str();

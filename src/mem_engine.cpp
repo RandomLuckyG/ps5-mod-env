@@ -2,6 +2,8 @@
 #include "proc_state.hpp"
 #include "hook_encode.hpp"
 #include "x86_prologue.hpp"
+#include "hook_policy.hpp"
+#include "hook_state.hpp"
 #include "patch_parse.hpp"
 #include <sys/stat.h>
 #include <dirent.h>
@@ -1708,7 +1710,7 @@ std::vector<CallLogEntry> MemEngine::get_call_log(size_t limit) const {
 
 bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target_addr, bool is_rva,
                              const std::string& mode, uint64_t detour_or_val, double float_val,
-                             HookEntry& out, std::string& err_code, std::string& err_hint) {
+                             HookEntry& out, std::string& err_code, std::string& err_hint, bool allow_unknown_prologue) {
     ProcInfo pi;
     if (!get_process_info(pid, pi)) {
         err_code = "E_PROC_NOT_FOUND";
@@ -1776,25 +1778,35 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
     if (tramp != 0) {
         // The trampoline runs the displaced instructions and jumps back. The displaced length must end on an instruction
         // boundary (14 bytes often cut one in half: the jump back would then land inside it and crash the game), and
-        // none of those instructions may depend on its own address. When the decoder does not know the code it
-        // falls back to the old behaviour (exactly 14 bytes) and logs a warning.
+        // none of those instructions may depend on its own address. When the decoder does not know the code the hook
+        // is refused, unless the caller passes allow_unknown_prologue (old behaviour: exactly the 14 bytes, with a warning).
         size_t stolen = patch.size();
         uint8_t window[48];
         std::string verr;
-        if (read_mem(pid, va, window, sizeof(window), verr)) {
-            size_t n = 0;
-            x86p::Kind k = x86p::stolen_length(window, sizeof(window), patch.size(), n);
-            if (k == x86p::Kind::Ok) {
+        const bool window_ok = read_mem(pid, va, window, sizeof(window), verr);
+        size_t n = 0;
+        x86p::Kind k = window_ok ? x86p::stolen_length(window, sizeof(window), patch.size(), n) : x86p::Kind::Unknown;
+        switch (hookpolicy::decide(window_ok, k, allow_unknown_prologue)) {
+        case hookpolicy::Decision::RefuseUnsafe:
+            err_code = "E_HOOK_UNSAFE_PROLOGUE";
+            err_hint = "The first 14 bytes at " + hex_u64(va) + " contain a RIP-relative instruction or a relative jump/call; "
+                       "a trampoline cannot copy it unchanged. Hook a different address, or use mode=ret_int/ret_float.";
+            return false;
+        case hookpolicy::Decision::RefuseUnknown:
+            err_code = "E_HOOK_UNKNOWN_PROLOGUE";
+            err_hint = std::string(window_ok ? "The code at " : "The bytes at ") + hex_u64(va) +
+                       (window_ok ? " use an instruction the decoder does not know, so the end of the displaced bytes cannot be checked. "
+                                  : " could not be read for the check. ") +
+                       "Hook another address, or send allow_unknown_prologue=true to accept the risk (the game can crash).";
+            return false;
+        case hookpolicy::Decision::Use:
+            if (window_ok && k == x86p::Kind::Ok) {
                 stolen = n;
-            } else if (k == x86p::Kind::PositionDependent) {
-                err_code = "E_HOOK_UNSAFE_PROLOGUE";
-                err_hint = "The first 14 bytes at " + hex_u64(va) + " contain a RIP-relative instruction or a relative jump/call; "
-                           "a trampoline cannot copy it unchanged. Hook a different address, or use mode=ret_int/ret_float.";
-                return false;
             } else {
                 LogHub::instance().push("daemon", "WARN", "Hook at " + hex_u64(va) +
-                    ": prologue not recognised, assuming the 14 displaced bytes end on an instruction boundary");
+                    ": prologue not recognised, assuming the 14 displaced bytes end on an instruction boundary (allow_unknown_prologue)");
             }
+            break;
         }
         std::vector<uint8_t> tramp_code(stolen + 14);
         if (stolen <= orig.size()) {
@@ -1841,14 +1853,7 @@ bool MemEngine::remove_hook(uint64_t id, std::string& err_code, std::string& err
     bool found = false;
     {
         MutexGuard g(&hook_mu_);
-        for (auto& h : hooks_) {
-            if (h.id == id && h.active) {
-                target = h;
-                h.active = false;
-                found = true;
-                break;
-            }
-        }
+        found = hookstate::claim_for_removal(hooks_, id, target);
     }
     if (!found) {
         err_code = "E_NOT_FOUND";
@@ -1858,8 +1863,12 @@ bool MemEngine::remove_hook(uint64_t id, std::string& err_code, std::string& err
     std::string werr;
     if (!write_mem_raw(target.pid, target.target_addr,
                        target.orig_bytes.data(), target.orig_bytes.size(), werr)) {
+        {   // the bytes were not restored: the hook is still in place, so it must stay removable
+            MutexGuard g(&hook_mu_);
+            hookstate::release_claim(hooks_, id);
+        }
         err_code = "E_MEM_WRITE";
-        err_hint = werr;
+        err_hint = werr + " (the hook is still installed; try again)";
         return false;
     }
     LogHub::instance().push("daemon", "INFO", "Removed hook #" + std::to_string(id));

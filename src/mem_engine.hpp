@@ -179,7 +179,7 @@ public:
     // Inline Hook / Detour Manager (uses private 16KB RX trampoline, zero shared cave collisions)
     bool install_hook(pid_t pid, const std::string& name, uint64_t target_addr, bool is_rva,
                       const std::string& mode, uint64_t detour_or_val, double float_val,
-                      HookEntry& out, std::string& err_code, std::string& err_hint);
+                      HookEntry& out, std::string& err_code, std::string& err_hint, bool allow_unknown_prologue = false);
     bool remove_hook(uint64_t id, std::string& err_code, std::string& err_hint);
     std::vector<HookEntry> list_hooks() const;
 

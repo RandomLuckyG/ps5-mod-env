@@ -103,7 +103,7 @@ bool VfsApply::refresh_locked(std::string& err) {
         return false;
     }
     HookEntry he;
-    if (!MemEngine::instance().install_hook(game.pid, "vfs_redirect", open_addr, false, "detour", cave, 0.0, he, ec, eh)) {
+    if (!MemEngine::instance().install_hook(game.pid, "vfs_redirect", open_addr, false, "detour", cave, 0.0, he, ec, eh, true)) {
         err = st_.last_error = "hook install refused: " + ec + " " + eh;
         std::string ferr;
         MemEngine::instance().free_private_region(game.pid, cave, 16384, ferr);
