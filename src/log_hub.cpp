@@ -16,8 +16,8 @@ LogHub& LogHub::instance() {
 
 void LogHub::start() {
     if (running_.exchange(true)) return;
-    pthread_create(&klog_tid_, nullptr, klog_thread_fn, this);
-    pthread_create(&shrsv_tid_, nullptr, shrsv_thread_fn, this);
+    create_thread(&klog_tid_, klog_thread_fn, this, kBackgroundStackBytes);
+    create_thread(&shrsv_tid_, shrsv_thread_fn, this, kBackgroundStackBytes);
 }
 
 void LogHub::stop() {

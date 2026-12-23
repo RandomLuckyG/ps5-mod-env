@@ -4,7 +4,11 @@
 #include <stdio.h>
 
 #include <filesystem>
+#include <chrono>
+#include <condition_variable>
 #include <map>
+#include <mutex>
+#include <thread>
 
 using namespace ps5mod::scansnap;
 namespace fs = std::filesystem;
@@ -168,8 +172,99 @@ static void test_range_set() {
     CHECK(!r.contains(0x10ff, 0x1001));            // spanning a gap
 }
 
+// ---- limits, cancellation and progress (v1.1.2) ----
+// Reads that are slow, that start blocking, and a scan that is cancelled: the scan must stop at the next chunk
+// boundary with a reason, and observing/cancelling must never wait for a read.
+static void test_time_limit_cancel_progress() {
+    FakeMem m;
+    m.regions[0x10000] = std::vector<uint8_t>(8 * 1024 * 1024, 0);   // 32 chunks of 256 KB
+    // 1) slow reads with a fake clock: every read costs 100 ms, the limit is 1 s -> about 10 chunks are stored
+    {
+        uint64_t clock = 1000;
+        int progress_calls = 0;
+        Control c;
+        c.now_ms = [&] { return clock; };
+        c.deadline_ms = 1000 + 1000;
+        c.progress_every_ms = 300;
+        c.progress = [&](const char*, uint64_t, uint64_t, uint64_t) { ++progress_calls; };
+        c.start();
+        ReadMem slow = [&](uint64_t addr, void* buf, size_t len) { clock += 100; return m.reader()(addr, buf, len); };
+        Snapshot sn(tmp_path("t1.bin"), 64ULL << 20, 4);
+        std::string err;
+        CHECK(sn.build(m.list(), slow, err, &c));
+        CHECK(sn.stats().truncated && sn.stats().stop_reason == "time_limit");
+        CHECK(sn.stats().scanned_bytes > 0 && sn.stats().scanned_bytes < 8ULL * 1024 * 1024);
+        CHECK(progress_calls >= 2);
+    }
+    // 2) cancel flag set from inside a read (as /scan/reset would from another thread)
+    {
+        std::atomic<bool> cancel{false};
+        int reads = 0;
+        Control c;
+        c.cancel = &cancel;
+        c.now_ms = [] { return uint64_t{1}; };
+        c.start();
+        ReadMem rd = [&](uint64_t addr, void* buf, size_t len) { if (++reads == 3) cancel.store(true); return m.reader()(addr, buf, len); };
+        Snapshot sn(tmp_path("t2.bin"), 64ULL << 20, 4);
+        std::string err;
+        CHECK(sn.build(m.list(), rd, err, &c));
+        CHECK(sn.stats().stop_reason == "cancelled" && reads == 3);
+    }
+    // 3) a refinement that runs out of time reports it and says so (the caller drops the snapshot)
+    {
+        Snapshot sn(tmp_path("t3.bin"), 64ULL << 20, 4);
+        std::string err;
+        CHECK(sn.build(m.list(), m.reader(), err));
+        uint64_t clock = 0;
+        Control c;
+        c.now_ms = [&] { return clock; };
+        c.deadline_ms = 500;
+        c.start();
+        ReadMem slow = [&](uint64_t addr, void* buf, size_t len) { clock += 100; return m.reader()(addr, buf, len); };
+        CHECK(!sn.refine("unchanged", 0, 0, slow, err, &c));
+        CHECK(err.compare(0, 14, "scan stopped: ") == 0 && err.find("time_limit") != std::string::npos);
+    }
+    // 4) a read that BLOCKS: nothing in user space can interrupt it, but cancelling and looking at the control
+    //    from another thread never waits for it, and the scan stops at the first chunk after the read returns.
+    {
+        std::mutex mu;
+        std::condition_variable cv;
+        bool entered = false, release = false;
+        std::atomic<bool> cancel{false};
+        Control c;
+        c.cancel = &cancel;
+        c.now_ms = [] { return uint64_t{1}; };
+        c.start();
+        ReadMem blocking = [&](uint64_t addr, void* buf, size_t len) {
+            std::unique_lock<std::mutex> lk(mu);
+            entered = true;
+            cv.notify_all();
+            cv.wait(lk, [&] { return release; });
+            return m.reader()(addr, buf, len);
+        };
+        Snapshot sn(tmp_path("t4.bin"), 64ULL << 20, 4);
+        std::string err;
+        bool built = false;
+        std::thread t([&] { built = sn.build(m.list(), blocking, err, &c); });
+        {
+            std::unique_lock<std::mutex> lk(mu);
+            cv.wait(lk, [&] { return entered; });
+        }
+        auto t0 = std::chrono::steady_clock::now();
+        cancel.store(true);                                   // what /scan/reset does first
+        const char* why = c.poll("x", 0, 0);                   // what a status reader does
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(why && std::string(why) == "cancelled" && ms < 200);
+        { std::lock_guard<std::mutex> lk(mu); release = true; }
+        cv.notify_all();
+        t.join();
+        CHECK(built && sn.stats().stop_reason == "cancelled" && sn.stats().scanned_bytes <= 256 * 1024);
+    }
+}
+
 int main() {
     test_range_set();
+    test_time_limit_cancel_progress();
     test_basic_flow();
     test_modes();
     test_cap_and_truncation();

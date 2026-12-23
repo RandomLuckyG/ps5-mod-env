@@ -194,7 +194,7 @@ bool FtpServer::start(uint16_t preferred_port) {
         running_.store(false);
         return false;
     }
-    pthread_create(&accept_tid_, nullptr, accept_thread_fn, this);
+    create_thread(&accept_tid_, accept_thread_fn, this, kBackgroundStackBytes);
     LogHub::instance().push("daemon", "INFO", "Built-in FTP server listening on :" + std::to_string(port_));
     return true;
 }
@@ -245,7 +245,7 @@ void FtpServer::accept_loop() {
         pthread_attr_t attr;
         pthread_attr_init(&attr);
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-        pthread_attr_setstacksize(&attr, 1024 * 1024);   // explicit: do not depend on the platform default
+        pthread_attr_setstacksize(&attr, kClientStackBytes);   // explicit: do not depend on the platform default
         auto* ca = new FtpClientArg{this, cfd};
         if (pthread_create(&tid, &attr, client_thread_fn, ca) != 0) {
             delete ca;

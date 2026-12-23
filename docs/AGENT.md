@@ -48,5 +48,5 @@ Ops: `pad_open`, `pad_close`, `pad` (`/pad/combo`), `screenshot`, `wait`, `scan`
 Offline single-player game in a quiet place (a menu or a paused state), save backed up. Task: `find_changing_value_task`
 with a harmless button (for example D-pad Right = 0x20), `rounds=3`, `--max-steps 40 --max-seconds 180`, `--max-writes 0`.
 Pass: ends `done`, `scan/reset` and `pad/close` appear in `log.jsonl`, the candidate list shrinks. Risks to watch: the
-"who is using this controller" screen, a game stall during `unknown` snapshots (large games; the cap is 512 MB), and
+"who is using this controller" screen, a game stall during `unknown` snapshots (large games; the default cap is 64 MB), and
 non-determinism (values that change every frame never settle).

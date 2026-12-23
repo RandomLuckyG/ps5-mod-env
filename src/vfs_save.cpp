@@ -1,4 +1,6 @@
 #include "vfs_save.hpp"
+#include <vector>
+#include "backup_dedup.hpp"
 #include "backup_policy.hpp"
 #include <ctype.h>
 #include "safety.hpp"
@@ -35,10 +37,11 @@ static bool copy_file_simple(const std::string& src, const std::string& dst) {
         close(in_fd);
         return false;
     }
-    char buf[32768];
+    std::vector<char> bufv(32768);   // heap: a client thread's stack is small
+    char* const buf = bufv.data();
     ssize_t n;
     bool ok = true;
-    while ((n = read(in_fd, buf, sizeof(buf))) > 0) {
+    while ((n = read(in_fd, buf, bufv.size())) > 0) {
         if (write(out_fd, buf, static_cast<size_t>(n)) != n) {
             ok = false;
             break;
@@ -151,10 +154,65 @@ static bool is_plain_name(const std::string& n) {
     return true;
 }
 
+// Signature of every regular file below `root` (relative path -> size + content hash), for backup de-duplication.
+static bool tree_signature(const std::string& root, const std::string& rel, TreeSig& out) {
+    DIR* d = opendir((rel.empty() ? root : root + "/" + rel).c_str());
+    if (!d) return false;
+    bool ok = true;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != nullptr) {
+        std::string name = ent->d_name;
+        if (name == "." || name == "..") continue;
+        std::string r = rel.empty() ? name : rel + "/" + name;
+        std::string full = root + "/" + r;
+        struct stat st{};
+        if (stat(full.c_str(), &st) != 0) { ok = false; continue; }
+        if (S_ISDIR(st.st_mode)) {
+            if (!tree_signature(root, r, out)) ok = false;
+        } else if (S_ISREG(st.st_mode)) {
+            int fd = open(full.c_str(), O_RDONLY);
+            if (fd < 0) { ok = false; continue; }
+            std::vector<char> buf(32768);   // heap: small thread stacks
+            Fnv1a64 h;
+            uint64_t total = 0;
+            ssize_t n;
+            while ((n = read(fd, buf.data(), buf.size())) > 0) {
+                h.update(buf.data(), static_cast<size_t>(n));
+                total += static_cast<uint64_t>(n);
+            }
+            if (n < 0) ok = false;
+            close(fd);
+            out[r] = FileSig{total, h.value()};
+        }
+    }
+    closedir(d);
+    return ok;
+}
+
+// Removes a folder tree that THIS backup call just created (never used on older backups).
+static void remove_tree(const std::string& path) {
+    DIR* d = opendir(path.c_str());
+    if (d) {
+        struct dirent* ent;
+        while ((ent = readdir(d)) != nullptr) {
+            std::string name = ent->d_name;
+            if (name == "." || name == "..") continue;
+            std::string full = path + "/" + name;
+            struct stat st{};
+            if (lstat(full.c_str(), &st) != 0) continue;
+            if (S_ISDIR(st.st_mode)) remove_tree(full); else unlink(full.c_str());
+        }
+        closedir(d);
+    }
+    rmdir(path.c_str());
+}
+
 static std::string g_backup_root = "/data/ps5_mod_env/backups";
 void VfsSaveManager::set_backup_root(const std::string& root) { g_backup_root = effective_backup_root(root); }
 
-bool VfsSaveManager::backup_save(const std::string& title_id, std::string& backup_dir_out, std::string& err) {
+bool VfsSaveManager::backup_save(const std::string& title_id, std::string& backup_dir_out, std::string& err,
+                                 bool* unchanged) {
+    if (unchanged) *unchanged = false;
     if (title_id.empty()) {
         err = "Empty Title ID";
         return false;
@@ -201,6 +259,27 @@ bool VfsSaveManager::backup_save(const std::string& title_id, std::string& backu
     if (total_files == 0) {
         err = std::string(kNoSaveFilesMsg) + " under /user/home/*/savedata{,_prospero}/" + title_id;
         return false;
+    }
+
+    // Identical to the newest earlier backup? Then keep that one and drop the copy made just now.
+    std::string title_root = g_backup_root + "/" + title_id;
+    std::vector<std::string> names;
+    if (DIR* td = opendir(title_root.c_str())) {
+        struct dirent* te;
+        while ((te = readdir(td)) != nullptr) names.push_back(te->d_name);
+        closedir(td);
+    }
+    std::string prev = newest_before(names, ts_buf);
+    if (!prev.empty()) {
+        TreeSig a, b;
+        if (tree_signature(dst_root, "", a) && tree_signature(title_root + "/" + prev, "", b) &&
+            trees_identical(a, b)) {
+            remove_tree(dst_root);
+            backup_dir_out = title_root + "/" + prev;
+            if (unchanged) *unchanged = true;
+            LogHub::instance().push("daemon", "INFO", "save backup " + title_id + ": unchanged since " + prev +
+                                    ", no new copy kept");
+        }
     }
     return true;
 }

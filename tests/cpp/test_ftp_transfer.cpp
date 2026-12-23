@@ -227,7 +227,20 @@ static void test_real() {
 // The console's client threads have a small stack: the transfer loops must not put a 32 KB buffer on it.
 // The callbacks run inside the loops, so the distance between the caller and a callback's local is the
 // stack the loop uses (stack grows down on every platform we run on).
+// AddressSanitizer moves locals to a heap "fake stack" (use-after-return detection), so stack distances mean nothing
+// there; the plain (non-sanitized) build still runs this check.
+#if defined(__SANITIZE_ADDRESS__)
+#define PS5_TEST_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define PS5_TEST_ASAN 1
+#endif
+#endif
+
 static void test_stack_use() {
+#ifdef PS5_TEST_ASAN
+    return;
+#endif
     char marker = 0;
     long used_store = 0, used_send = 0;
     FileOps ops;

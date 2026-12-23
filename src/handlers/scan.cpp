@@ -77,8 +77,11 @@ bool handle_scan(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
         if (!MemEngine::instance().scan_value(pid, jbody.str("mode", "exact"), jbody.str("type", "u32"),
                                               jbody.str("value", "0"), jbody.str("value_max", "0"),
                                               max_r, res, err, jbody.boolean("include_device", false),
-                                              static_cast<uint64_t>(std::max<int64_t>(0, jbody.i64("snapshot_cap_mb", 0))) << 20)) {
-            resp.body = err_resp("E_SCAN_FAILED", err);
+                                              static_cast<uint64_t>(std::max<int64_t>(0, jbody.i64("snapshot_cap_mb", 0))) << 20,
+                                              static_cast<uint64_t>(std::max<int64_t>(0, jbody.i64("time_limit_s", 0))))) {
+            const bool busy = err.compare(0, 5, "busy:") == 0;
+            if (busy) resp.status = 409;
+            resp.body = err_resp(busy ? "E_SCAN_BUSY" : "E_SCAN_FAILED", err);
             return true;
         }
         std::string arr = "[";
@@ -93,6 +96,7 @@ bool handle_scan(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
         resp.body = ok_resp("{\"total_cached\":" + std::to_string(MemEngine::instance().scan_cached_count()) +
                             ",\"truncated\":" + (st.truncated ? "true" : "false") +
                             ",\"engine\":" + json_str(st.engine) +
+                            ",\"stop_reason\":" + json_str(st.stop_reason) +
                             ",\"scanned_bytes\":" + std::to_string(st.scanned_bytes) +
                             ",\"scannable_bytes\":" + std::to_string(st.scannable_bytes) +
                             ",\"cap_bytes\":" + std::to_string(st.cap_bytes) +
