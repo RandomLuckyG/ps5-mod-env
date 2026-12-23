@@ -4,8 +4,15 @@ Finished work is in CHANGELOG.md, PLAN.md and docs/FIXED_LIMITATIONS.md. Limits 
 Rules for console work: never write the console IP or PIN to a file; deploy exactly the ELF that was built and hashed for the release; one game at a time.
 
 ## Needs the owner at the console
-- [ ] Network watch: switch the console's network off for about two minutes with the daemon running, then back on (LIMITATIONS 9).
+- [ ] Network watch, long outage: switch the console's network off for about two minutes with the daemon running, then back on (LIMITATIONS 9). Switching to another network already worked (2026-12-23).
 - [ ] Plugin hooks: install 64 hooks on Stormboy and remove them (LIMITATIONS 3).
+
+## Hardening (from an outside review, 2026-12-23; needs the console)
+- [ ] A thread that really runs inside the bytes of a hook at the moment of the write (the retry path of the stopped-thread write) has no console test; the bookkeeping is unit-tested and 30 cycles on private pages passed.
+
+## Release readiness (from the same review)
+- [ ] Stabilisation release: stop adding features for a while, run the tester ELF with 3-5 outside testers on other firmwares and games (the owner organizes the testers), fix what they find, then release.
+- [ ] Shorten the README further (what it is, a short demo, install, main limits) and keep the rest in `docs/`. Do not move anything to the GitHub wiki: it is a separate repository and AI agents that scan the project would not see it.
 
 ## Feature work
 - [ ] General detour from a plugin hook (LIMITATIONS 2); needs its own design and approval.

@@ -870,6 +870,9 @@
                   "addr": {
                     "type": "integer"
                   },
+                  "allow_unknown_prologue": {
+                    "type": "boolean"
+                  },
                   "detour": {
                     "type": "integer"
                   },

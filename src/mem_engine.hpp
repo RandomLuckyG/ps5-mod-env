@@ -127,6 +127,9 @@ public:
 
     // XOM-safe memory R/W
     bool read_mem(pid_t pid, uint64_t addr, void* out, size_t len, std::string& err) const;
+    // Overwrites code while the game's threads are stopped (ptrace) and no thread sits inside the new bytes; retries a
+    // few times, falls back to a plain write (with a log line) when the threads cannot be stopped.
+    bool write_code_quiesced(pid_t pid, uint64_t addr, const void* data, size_t len, std::string& err);
     bool write_mem(pid_t pid, uint64_t addr, const void* data, size_t len,
                    std::string& err_code, std::string& err_hint);
     bool write_mem_raw(pid_t pid, uint64_t addr, const void* data, size_t len, std::string& err);
@@ -179,7 +182,7 @@ public:
     // Inline Hook / Detour Manager (uses private 16KB RX trampoline, zero shared cave collisions)
     bool install_hook(pid_t pid, const std::string& name, uint64_t target_addr, bool is_rva,
                       const std::string& mode, uint64_t detour_or_val, double float_val,
-                      HookEntry& out, std::string& err_code, std::string& err_hint);
+                      HookEntry& out, std::string& err_code, std::string& err_hint, bool allow_unknown_prologue = false);
     bool remove_hook(uint64_t id, std::string& err_code, std::string& err_hint);
     std::vector<HookEntry> list_hooks() const;
 

@@ -1,4 +1,6 @@
 #include "net_server.hpp"
+#include "http_limits.hpp"
+#include "local_token.hpp"
 #include "safety.hpp"
 #include "log_hub.hpp"
 #include "mem_engine.hpp"
@@ -254,14 +256,22 @@ static uint64_t g_lpkg_seq = 0;
 std::string NetServer::register_local_pkg(const std::string& path) {
     pthread_mutex_lock(&g_lpkg_mu);
     if (g_lpkg_map.size() >= 32) g_lpkg_map.erase(g_lpkg_map.begin());
-    std::string tok = std::to_string(static_cast<unsigned long long>(time(nullptr))) + "_" + std::to_string(++g_lpkg_seq);
+    unsigned char rnd[16];
+    bool rnd_ok = false;
+    if (int rfd = open("/dev/urandom", O_RDONLY); rfd >= 0) {
+        rnd_ok = read(rfd, rnd, sizeof(rnd)) == static_cast<ssize_t>(sizeof(rnd));
+        close(rfd);
+    }
+    if (!rnd_ok) { pthread_mutex_unlock(&g_lpkg_mu); return ""; }   // no random source: no URL (the caller reports it)
+    std::string tok = hex_token(rnd, sizeof(rnd));
+    ++g_lpkg_seq;
     g_lpkg_map[tok] = path;
     pthread_mutex_unlock(&g_lpkg_mu);
     return "http://127.0.0.1:" + std::to_string(http_port_) + "/localpkg/" + tok + "/package.pkg";
 }
 
 static void serve_local_pkg(int fd, const HttpRequest& req) {
-    // Loopback only; the token is unguessable and was minted by an authenticated /pkg/install call.
+    // Loopback only; the token is 128 random bits and was minted by an authenticated /pkg/install call.
     struct sockaddr_in peer{};
     socklen_t pl = sizeof(peer);
     bool loop = getpeername(fd, reinterpret_cast<struct sockaddr*>(&peer), &pl) == 0 &&
@@ -341,12 +351,22 @@ void NetServer::handle_http_client(int fd) {
     bool preauth_rejected = false;
     const std::string peer = peer_address(fd);
 
+    const uint64_t t0 = monotonic_ms();
     while (raw.size() < kMaxBody + 64 * 1024) {
         ssize_t n = recv(fd, buf, sizeof(buf), 0);
         if (n <= 0) break;
         raw.append(buf, static_cast<size_t>(n));
         if (hdr_end == std::string::npos) {
             hdr_end = raw.find("\r\n\r\n");
+            // Before login a client may not make the daemon buffer more than 16 KB of headers or hold the connection
+            // with a slow drip.
+            const httplimits::HeaderState hs = httplimits::header_state(hdr_end, raw.size(), monotonic_ms() - t0);
+            if (hs == httplimits::HeaderState::TooLarge || hs == httplimits::HeaderState::TooSlow) {
+                const char* st = hs == httplimits::HeaderState::TooLarge ? "431 Request Header Fields Too Large" : "408 Request Timeout";
+                std::string r = std::string("HTTP/1.1 ") + st + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send(fd, r.data(), r.size(), 0);
+                return;
+            }
             if (hdr_end != std::string::npos) {
                 std::string hdrs = raw.substr(0, hdr_end);
                 // Case-insensitive Content-Length scan

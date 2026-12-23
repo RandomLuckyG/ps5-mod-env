@@ -10,6 +10,13 @@ versions follow [SemVer](https://semver.org/).
 ### Verified
 - PKG install of a large PS5 (PPSA) package from USB works: installed through `POST /pkg/install`, the game starts (confirmed by the owner on the console; firmware 13.60).
 
+### Security and stability (after the first 1.2.0 build; console-tested on Stormboy, firmware 13.60)
+- Requests: before login the daemon reads at most 16 KB of headers and the header block must arrive within 15 s (`431` / `408` otherwise). Before, a client that never finished its headers could make the daemon buffer up to 32 MB per connection.
+- Hooks: a detour on code the decoder does not know is refused (`E_HOOK_UNKNOWN_PROLOGUE`) unless `allow_unknown_prologue: true` is sent (the VFS hook keeps the old behaviour). A failed hook removal no longer leaves the hook marked inactive, so it can be retried.
+- Hooks: installing and removing a hook now stops the game's threads (ptrace) while the 10-14 bytes are written, and waits when a thread sits inside those bytes (up to 25 tries); if the threads cannot be stopped it falls back to the old plain write and logs a warning. Console probe `host/tests/hook_safety_probe.py`: 30 install/remove cycles on private pages, an unknown prologue refused and accepted with the flag, a removal that fails leaves the hook listed and retryable: 16/16. The plugin hook probe (13/13), `compat_check` (19/20, 1 skipped by design), the firmware check (24/24) and the WebUI test (22/22) pass with it. What no test could show: a thread that really runs inside the patched bytes at that moment.
+- Local PKG URL: the token is now 128 random bits (was time + counter).
+- Console-tested after these changes: moving the console to another network (the daemon reopened its servers by itself, HTTP and FTP answered at the new address), the tester build's defaults (VFS and plugin hooks on when `config.json` has no such keys, firmware check 15/15 without a game).
+
 ### Added
 - Firmware check that runs on the console itself and writes `/data/ps5_mod_env/firmware_check.txt` (24 checks, each failure with its likely cause). Endpoints `POST /tester/run` and `GET /tester/report`, WebUI card "Firmware check" on the Logs page. Console-tested on 13.60 only.
 - Tester build (`make tester` gives `dist/ps5_mod_env_tester.elf`): opt-in features on by default and the check runs by itself after start and after a game starts. `/health` reports the build as `flavor`.
