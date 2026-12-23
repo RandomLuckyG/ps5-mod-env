@@ -16,11 +16,14 @@ versions follow [SemVer](https://semver.org/).
 
 The first 1.1.1 beta (2026-12-22) was replaced by this build, which adds the stability changes below (no new features). Console results for this exact build are in `PLAN.md` (Part 1 section).
 
+### Fixed
+- **1 MB client-thread stacks broke the daemon on a console.** A build with 1 MB stacks lost its system access (it listed only its own process, could not open directories, reported "0 MB free" and "no active game") after the second 64 MB snapshot scan, 3 runs out of 3 on Stormboy (firmware 13.60); the same scans passed 5 of 5 on the first 1.1.1 beta and with the platform default stack. With 4 MB client stacks 5 scans in a row passed. The exact cause was not found; the stack size was the only difference in the bisect, so 4 MB is the tested value and a test now refuses a smaller one.
+
 ### Changed
 - Snapshot scans (`mode=unknown`): the default disk cap is **64 MB** (was 512 MB; only 64 MB was ever run on a console). `snapshot_cap_mb` still raises it (hard max 2 GB).
 - `POST /scan/value` accepts `time_limit_s` (default 60 s, max 600 s). A scan that runs out of time stops and reports `stop_reason` (`cap`, `time_limit` or `cancelled`) and what it has.
 - `POST /scan/reset` cancels a running scan. A second scan while one runs is refused at once (`409 E_SCAN_BUSY`) instead of waiting; status reads (`/scan/status`) never wait for a running scan. Progress is logged every 5 s (source `scan`).
-- Every daemon thread now has an explicit stack size (1 MB for HTTP, binary and FTP client threads, 512 KB for background threads); the 32 KB copy buffer of the save backup is on the heap.
+- Every daemon thread now has an explicit stack size (4 MB for HTTP, binary and FTP client threads, 512 KB for background threads; see the stack finding under Fixed); the 32 KB copy buffer of the save backup is on the heap.
 - Save backup: a backup whose files are identical to the newest earlier backup is not kept; the earlier backup's folder is returned and `unchanged: true` is set. Only the copy made in that call is removed; existing backups are never deleted.
 
 ### Fixed (since the first beta)
