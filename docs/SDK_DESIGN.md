@@ -60,7 +60,7 @@ Authentication model for option 1:
   module is unloaded or the process exits.
 
 **Status: implemented 2026-12-23 (`ret_int` only) and proven on a console** (`host/tests/plugin_hooks_probe.py`, 16 checks;
-LIMITATIONS.md item 5). Request file `plugin_requests/<pid>-<n>.req` holds one line, `ret_int <16 hex rva> <16 hex value>` or
+docs/FIXED_LIMITATIONS.md item 5). Request file `plugin_requests/<pid>-<n>.req` holds one line, `ret_int <16 hex rva> <16 hex value>` or
 `remove <id>`; the answer file `<pid>-<n>.res` holds `OK <id>` or `ERR <disabled|invalid|refused|failed>`. The daemon
 creates the directory (world-writable) at start; a daemon with `plugin_hooks` off answers `ERR disabled`, so the plugin
 gets `PS5MOD_E_UNSUPPORTED` instead of a timeout. A plugin must call from its own thread (`module_start` runs inside the

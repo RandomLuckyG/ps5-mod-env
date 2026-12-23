@@ -1,4 +1,4 @@
-# VFS redirect experiment (DONE: see LIMITATIONS.md item 2 and PLAN.md; this page is the original plan)
+# VFS redirect experiment (DONE: see docs/FIXED_LIMITATIONS.md item 2 and PLAN.md; this page is the original plan)
 
 **Gate (owner, 2026-12-22): this experiment waits until console tests 1-9 in PLAN.md pass.**
 
