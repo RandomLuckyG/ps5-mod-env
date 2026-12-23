@@ -95,8 +95,11 @@ POST /scan/value
 POST /sprx/inject
 GET /sprx/list
 POST /vfs/add
+POST /vfs/apply
 GET /vfs/list
 DELETE /vfs/remove
+GET /vfs/status
+POST /vfs/unapply
 POST /wait/until
 POST /watchpoint/clear
 POST /watchpoint/set

@@ -17,6 +17,7 @@ set(SOURCES
     src/mem_engine.cpp
     src/injector.cpp
     src/vfs_save.cpp
+    src/vfs_apply.cpp
     src/console_io.cpp
     src/selftest.cpp
     src/ftp_server.cpp

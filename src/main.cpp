@@ -8,6 +8,8 @@
 #include "ftp_server.hpp"
 #include "net_server.hpp"
 #include "handlers/handlers.hpp"
+#include "net_watch.hpp"
+#include <ifaddrs.h>
 
 #include <signal.h>
 #include <sys/types.h>
@@ -63,6 +65,42 @@ static pid_t find_other_instance_pid() {
         off += static_cast<size_t>(ss);
     }
     return -1;
+}
+
+// The console's non-loopback IPv4 addresses.
+static std::vector<std::string> local_addresses() {
+    std::vector<std::string> out;
+    struct ifaddrs* ifa = nullptr;
+    if (getifaddrs(&ifa) != 0 || !ifa) return out;
+    for (struct ifaddrs* p = ifa; p; p = p->ifa_next) {
+        if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET) continue;
+        char buf[INET_ADDRSTRLEN] = {0};
+        const struct sockaddr_in* sin = reinterpret_cast<const struct sockaddr_in*>(p->ifa_addr);
+        if (inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf))) out.push_back(buf);
+    }
+    freeifaddrs(ifa);
+    return out;
+}
+
+// Does the daemon answer on its own HTTP port? (loopback, GET /health, 2 s)
+static bool probe_self(uint16_t port) {
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return false;
+    struct timeval tv{2, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bool ok = false;
+    if (connect(s, reinterpret_cast<struct sockaddr*>(&a), sizeof(a)) == 0) {
+        const char rq[] = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+        char buf[64];
+        ok = send(s, rq, sizeof(rq) - 1, 0) > 0 && recv(s, buf, sizeof(buf), 0) > 0;
+    }
+    close(s);
+    return ok;
 }
 
 int main(int argc, char* argv[]) {
@@ -155,8 +193,33 @@ int main(int argc, char* argv[]) {
     ps5mod::notify_toast(ready_msg);
     ps5mod::notify_toast("ps5_mod_env PIN: " + ps5mod::SafetyGuard::instance().config().api_key);
 
+    // Network watch: when the console changes network, loses it and gets it back, or the daemon stops answering on its
+    // own port, the listening sockets are closed and opened again (same ports), so the daemon is reachable on the
+    // new network without a restart. Decision logic: net_watch.hpp (unit-tested).
+    ps5mod::NetWatch net_watch;
+    uint64_t tick_ms = 0;
+    int ticks = 0;
     while (!g_shutdown.load()) {
         usleep(250000);
+        tick_ms += 250;
+        if (++ticks < 8) continue;   // every 2 s
+        ticks = 0;
+        const uint16_t http_port = ps5mod::NetServer::instance().active_http_port();
+        std::vector<std::string> addrs = local_addresses();
+        if (net_watch.tick(addrs, probe_self(http_port), static_cast<int64_t>(tick_ms))) {
+            std::string now_addr;
+            for (const auto& a : ps5mod::normalize_addresses(addrs)) now_addr += (now_addr.empty() ? "" : ", ") + a;
+            ps5mod::LogHub::instance().push("daemon", "WARN", "Network changed or the daemon stopped answering: reopening the servers (addresses: " + now_addr + ")");
+            ps5mod::NetServer::instance().stop();
+            ps5mod::FtpServer::instance().stop();
+            ps5mod::FtpServer::instance().start(1337);
+            const auto& c1 = ps5mod::SafetyGuard::instance().config();
+            if (ps5mod::NetServer::instance().start(c1.http_port, c1.bin_port)) {
+                ps5mod::notify_toast("ps5_mod_env reachable at " + now_addr + " (network changed)");
+            } else {
+                ps5mod::LogHub::instance().push("daemon", "ERROR", "could not reopen the servers; will try again");
+            }
+        }
     }
 
     ps5mod::LogHub::instance().push("daemon", "INFO", "Shutting down cleanly...");

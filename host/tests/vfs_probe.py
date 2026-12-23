@@ -34,7 +34,7 @@ def _read(client, pid, addr, n):
     return bytes.fromhex(_data(client.request_json("POST", "/mem/read", body={"pid": pid, "addr": hex(addr), "len": n}))["hex"])
 
 
-def install(client, pid, image: bytes, cave_len: int):
+def install(client, pid, image: bytes, cave_len: int, slot_off: int = 0x100):
     open_addr = int(_data(client.request_json("POST", "/proc/dlsym", body={"pid": pid, "module": "libkernel.sprx", "symbol": "open"}))["addr"], 16)
     before = _read(client, pid, open_addr, 24)
     cave = int(_data(client.request_json("POST", "/exec/alloc_cave", body={"pid": pid, "size": max(16384, cave_len)}))["addr"], 16)
@@ -43,7 +43,7 @@ def install(client, pid, image: bytes, cave_len: int):
                                                                     "mode": "detour", "detour": hex(cave)}))
     tramp = int(hook["trampoline"], 16)
     # the slot is empty until now: a call to `open` in these few milliseconds would jump to 0 (menu idle: unlikely)
-    _data(client.request_json("POST", "/mem/write", body={"pid": pid, "addr": hex(cave + 0x100), "hex": tramp.to_bytes(8, "little").hex()}))
+    _data(client.request_json("POST", "/mem/write", body={"pid": pid, "addr": hex(cave + slot_off), "hex": tramp.to_bytes(8, "little").hex()}))
     return open_addr, before, cave, hook["id"]
 
 
@@ -69,7 +69,8 @@ def main() -> int:
     client = PS5Client(os.environ["PS5_HOST"], os.environ["PS5_PIN"])
     pid = _data(client.request_json("GET", "/proc/active"))["pid"]
     image = vfs_hook.build_recorder() if a.cmd == "record" else vfs_hook.build_cave(a.src, a.dst)
-    open_addr, before, cave, hook_id = install(client, pid, image, len(image))
+    slot_off = vfs_hook.REC_SLOT_OFF if a.cmd == "record" else vfs_hook.SLOT_OFF
+    open_addr, before, cave, hook_id = install(client, pid, image, len(image), slot_off)
     print(f"hook {hook_id} installed on open at {open_addr:#x}, cave {cave:#x}")
     try:
         end = time.time() + a.seconds

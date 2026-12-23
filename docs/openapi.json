@@ -2765,6 +2765,22 @@
         }
       }
     },
+    "/vfs/apply": {
+      "post": {
+        "operationId": "post_vfs_apply",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        }
+      }
+    },
     "/vfs/list": {
       "get": {
         "operationId": "get_vfs_list",
@@ -2805,6 +2821,38 @@
             }
           }
         ]
+      }
+    },
+    "/vfs/status": {
+      "get": {
+        "operationId": "get_vfs_status",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        }
+      }
+    },
+    "/vfs/unapply": {
+      "post": {
+        "operationId": "post_vfs_unapply",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        }
       }
     },
     "/wait/until": {

@@ -241,6 +241,8 @@ struct Journal {
     std::vector<JEntry> entries;
     std::vector<Range> ranges;
     std::vector<std::string> vfs, deps;
+    std::vector<std::string> vfs_to;   // replacement path of vfs[i] (older journals have none)
+    std::vector<std::string> titles;   // title_ids of the manifest: the redirects apply to these games only
 };
 
 inline std::string journal_to_json(const Journal& j) {
@@ -260,6 +262,10 @@ inline std::string journal_to_json(const Journal& j) {
     }
     s += "],\"vfs\":[";
     for (size_t i = 0; i < j.vfs.size(); ++i) s += (i ? "," : "") + json_str(j.vfs[i]);
+    s += "],\"vfs_to\":[";
+    for (size_t i = 0; i < j.vfs_to.size(); ++i) s += (i ? "," : "") + json_str(j.vfs_to[i]);
+    s += "],\"titles\":[";
+    for (size_t i = 0; i < j.titles.size(); ++i) s += (i ? "," : "") + json_str(j.titles[i]);
     s += "],\"deps\":[";
     for (size_t i = 0; i < j.deps.size(); ++i) s += (i ? "," : "") + json_str(j.deps[i]);
     s += "]}";
@@ -286,8 +292,25 @@ inline bool journal_from_json(const std::string& text, Journal& j) {
         j.ranges.push_back(r);
     }
     if (const JsonVal* a = v.get("vfs")) for (const auto& e : a->aval) j.vfs.push_back(e.sval);
+    if (const JsonVal* a = v.get("vfs_to")) for (const auto& e : a->aval) j.vfs_to.push_back(e.sval);
+    if (const JsonVal* a = v.get("titles")) for (const auto& e : a->aval) j.titles.push_back(e.sval);
     if (const JsonVal* a = v.get("deps")) for (const auto& e : a->aval) j.deps.push_back(e.sval);
     return true;
+}
+
+// Redirects of the ENABLED mods that list this title: (from, to) pairs in journal order. A journal written before
+// "vfs_to" existed has no targets and contributes nothing.
+inline std::vector<std::pair<std::string, std::string>> enabled_vfs_for_title(const std::vector<Journal>& journals,
+                                                                              const std::string& title_id) {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto& j : journals) {
+        if (j.state != "enabled" || j.vfs.size() != j.vfs_to.size()) continue;
+        bool match = false;
+        for (const auto& t : j.titles) if (t == title_id) match = true;
+        if (!match) continue;
+        for (size_t i = 0; i < j.vfs.size(); ++i) out.emplace_back(j.vfs[i], j.vfs_to[i]);
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -413,7 +436,8 @@ public:
         j.version = plan.m.version;
         j.state = "installing";
         j.ranges = plan.ranges;
-        for (const auto& v : plan.m.vfs) j.vfs.push_back(v.from);
+        for (const auto& v : plan.m.vfs) { j.vfs.push_back(v.from); j.vfs_to.push_back(v.to); }
+        j.titles = plan.m.title_ids;
         for (const auto& d : plan.m.deps) j.deps.push_back(d.id);
         for (size_t i = 0; i < plan.copies.size(); ++i) {
             JEntry e;
@@ -462,7 +486,7 @@ public:
         r.message = "installed " + id + " " + plan.m.version;
         r.details = plan.warnings;
         if (!plan.m.plugin.empty()) r.details.push_back("plugin " + pkg_root_ + "/" + id + "/" + plan.m.plugin + " is NOT injected automatically: use /sprx/inject");
-        if (!plan.m.vfs.empty()) r.details.push_back("vfs redirects are recorded only: nothing applies them to a game");
+        if (!plan.m.vfs.empty()) r.details.push_back("vfs redirects are applied to a running game only when config.json has \"vfs_apply\": true (default false)");
         return r;
     }
 

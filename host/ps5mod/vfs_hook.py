@@ -7,11 +7,12 @@ after `/hook/install` returned it. Registers other than rdi, r10, r11, rcx and t
 `open` is variadic and rax carries the vector register count); r10/r11/rcx are caller-saved and are saved anyway.
 
 Cave layout (offsets from the cave base):
-  0x000  code (< 0x100 bytes)
-  0x100  slot: address of the daemon trampoline (8 bytes, written after the hook is installed)
-  0x108  hit counter (8 bytes)
-  0x200  source path, NUL terminated (at most 255 bytes)
-  0x300  replacement path, NUL terminated (at most 255 bytes)
+  0x000  code (< 0x400 bytes)
+  0x400  slot: address of the daemon trampoline (8 bytes, written after the hook is installed)
+  0x408  hit counter (8 bytes)
+  0x800 + i*0x200        source path of redirect i (NUL terminated, at most 255 bytes)
+  0x800 + i*0x200 + 0x100  replacement path of redirect i
+Up to 8 redirects; the entry tests run in order and the first match wins.
 Never put data reads into libkernel's code from a hook: its text is execute-only and the read kills the game with
 SYSTEM_XO_VIOLATION (seen on a console). This detour reads only its own cave.
 """
@@ -20,11 +21,13 @@ from __future__ import annotations
 import struct
 from typing import Dict
 
-SLOT_OFF = 0x100
-COUNT_OFF = 0x108
-SRC_OFF = 0x200
-DST_OFF = 0x300
-CAVE_MIN = 0x400
+SLOT_OFF = 0x400
+COUNT_OFF = 0x408
+ENTRY_BASE = 0x800
+ENTRY_STRIDE = 0x200      # source path at +0, replacement path at +0x100
+DST_DELTA = 0x100
+MAX_ENTRIES = 8
+CAVE_MIN = ENTRY_BASE + MAX_ENTRIES * ENTRY_STRIDE
 MAX_PATH = 255
 
 
@@ -32,13 +35,22 @@ def _rel32(code_end: int, target: int) -> bytes:
     return struct.pack("<i", target - code_end)
 
 
-def build_cave(src: str, dst: str) -> bytes:
-    """Return the cave image (0x400 bytes): code + zeroed slot/counter + the two strings."""
-    sb, db = src.encode("ascii"), dst.encode("ascii")
-    if not (1 <= len(sb) <= MAX_PATH and 1 <= len(db) <= MAX_PATH) or b"\0" in sb + db:
-        raise ValueError("paths must be 1..255 ASCII characters without NUL")
-    if not sb.startswith(b"/") or not db.startswith(b"/"):
-        raise ValueError("paths must be absolute")
+def build_cave(src, dst=None) -> bytes:
+    """Return the cave image (CAVE_MIN bytes): code + zeroed slot/counter + the path pairs.
+
+    `src`/`dst` may be two strings (one pair) or `src` a list of (from, to) pairs (up to MAX_ENTRIES).
+    Identical to the daemon's builder (src/vfs_hook.hpp); tests/cpp/test_vfs_hook.cpp compares both with the same bytes."""
+    pairs = [(src, dst)] if dst is not None else list(src)
+    if not 1 <= len(pairs) <= MAX_ENTRIES:
+        raise ValueError(f"1..{MAX_ENTRIES} redirects")
+    enc = []
+    for f, t in pairs:
+        fb, tb = f.encode("ascii"), t.encode("ascii")
+        if not (1 <= len(fb) <= MAX_PATH and 1 <= len(tb) <= MAX_PATH) or b"\0" in fb + tb:
+            raise ValueError("paths must be 1..255 ASCII characters without NUL")
+        if not fb.startswith(b"/") or not tb.startswith(b"/"):
+            raise ValueError("paths must be absolute")
+        enc.append((fb, tb))
     code = bytearray()
 
     def emit(*b: int) -> None:
@@ -47,39 +59,49 @@ def build_cave(src: str, dst: str) -> bytes:
     emit(0x51)                      # push rcx
     emit(0x41, 0x52)                # push r10
     emit(0x41, 0x53)                # push r11
-    emit(0x49, 0x89, 0xFA)          # mov r10, rdi
-    emit(0x4C, 0x8D, 0x1D)          # lea r11, [rip+SRC]
-    code += _rel32(len(code) + 4, SRC_OFF)
-    loop = len(code)
-    emit(0x41, 0x8A, 0x0A)          # loop: mov cl, [r10]
-    emit(0x41, 0x3A, 0x0B)          # cmp cl, [r11]
-    emit(0x75, 0x00)                # jne no_match (patched)
-    jne_at = len(code) - 1
-    emit(0x84, 0xC9)                # test cl, cl
-    emit(0x74, 0x00)                # jz match (patched)
-    jz_at = len(code) - 1
-    emit(0x49, 0xFF, 0xC2)          # inc r10
-    emit(0x49, 0xFF, 0xC3)          # inc r11
-    emit(0xEB, (loop - (len(code) + 2)) & 0xFF)  # jmp loop
-    match = len(code)
-    emit(0xF0, 0x48, 0xFF, 0x05)    # match: lock inc qword [rip+COUNT]
-    code += _rel32(len(code) + 4, COUNT_OFF)
-    emit(0x48, 0x8D, 0x3D)          # lea rdi, [rip+DST]
-    code += _rel32(len(code) + 4, DST_OFF)
-    no_match = len(code)
-    emit(0x41, 0x5B)                # no_match: pop r11
+    done_jumps = []
+    for i in range(len(enc)):
+        src_off = ENTRY_BASE + i * ENTRY_STRIDE
+        emit(0x49, 0x89, 0xFA)      # mov r10, rdi
+        emit(0x4C, 0x8D, 0x1D)      # lea r11, [rip+SRC_i]
+        code += _rel32(len(code) + 4, src_off)
+        loop = len(code)
+        emit(0x41, 0x8A, 0x0A)      # loop: mov cl, [r10]
+        emit(0x41, 0x3A, 0x0B)      # cmp cl, [r11]
+        emit(0x75, 0x00)            # jne next (patched)
+        jne_at = len(code) - 1
+        emit(0x84, 0xC9)            # test cl, cl
+        emit(0x74, 0x00)            # jz match (patched)
+        jz_at = len(code) - 1
+        emit(0x49, 0xFF, 0xC2)      # inc r10
+        emit(0x49, 0xFF, 0xC3)      # inc r11
+        emit(0xEB, (loop - (len(code) + 2)) & 0xFF)  # jmp loop
+        match = len(code)
+        emit(0xF0, 0x48, 0xFF, 0x05)  # match: lock inc qword [rip+COUNT]
+        code += _rel32(len(code) + 4, COUNT_OFF)
+        emit(0x48, 0x8D, 0x3D)      # lea rdi, [rip+DST_i]
+        code += _rel32(len(code) + 4, src_off + DST_DELTA)
+        emit(0xE9, 0, 0, 0, 0)      # jmp done (patched)
+        done_jumps.append(len(code))
+        nxt = len(code)             # next entry starts here
+        code[jne_at] = nxt - (jne_at + 1)
+        code[jz_at] = match - (jz_at + 1)
+    done = len(code)
+    for end in done_jumps:
+        code[end - 4: end] = _rel32(end, done)
+    emit(0x41, 0x5B)                # done: pop r11
     emit(0x41, 0x5A)                # pop r10
     emit(0x59)                      # pop rcx
     emit(0xFF, 0x25)                # jmp qword [rip+SLOT]
     code += _rel32(len(code) + 4, SLOT_OFF)
-    code[jne_at] = no_match - (jne_at + 1)
-    code[jz_at] = match - (jz_at + 1)
     if len(code) > SLOT_OFF:
         raise AssertionError("detour code too long")
     img = bytearray(CAVE_MIN)
     img[: len(code)] = code
-    img[SRC_OFF: SRC_OFF + len(sb)] = sb
-    img[DST_OFF: DST_OFF + len(db)] = db
+    for i, (fb, tb) in enumerate(enc):
+        off = ENTRY_BASE + i * ENTRY_STRIDE
+        img[off: off + len(fb)] = fb
+        img[off + DST_DELTA: off + DST_DELTA + len(tb)] = tb
     return bytes(img)
 
 

@@ -5,6 +5,18 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (Part 2; verified on a console unless stated)
+- **Crash reports from the kernel's own crash dump:** signal or exception, fault address, registers, backtrace and modules, without any plugin (SIGILL and an execute-only violation verified on Stormboy). `GET /console/crash` has `signal`, `fault_addr`, `fault_module`.
+- **Small reads of direct (DEVICE) memory from inside the game:** `ps5mod.dmread` + `sdk/experiments/dmread` (up to 4 KB per request).
+- **VFS redirects, off by default** (`config.json` `"vfs_apply": true`): hook on libkernel `open`, applied to the redirects of enabled mod packages; `GET /vfs/status`, `POST /vfs/apply`, `POST /vfs/unapply`.
+- **Challenge login everywhere:** large request bodies, the binary stream and FTP; optional `auth_secret`, `require_challenge`, `ftp_require_challenge` in `config.json`.
+- **Image cache** for large executable images (`ps5mod.imagecache`).
+- **Network watch (not yet run on a console):** the daemon re-opens its listening sockets when the console changes network, loses it and gets it back, or stops answering on its own port.
+
+### Fixed
+- **Hooks on execute-only code** (libkernel text) killed the game with `SYSTEM_XO_VIOLATION`: the jump now uses `mov r11, imm64; jmp r11` there.
+- A new daemon instance could not replace an old one that refused the exit request (strict login mode); now loopback may use the PIN and a daemon that still answers is stopped by force.
+
 ### Fixed (not yet run on a console)
 - Memory read/write fallbacks now restore the page protection exactly as it was. Before, the read fallback for execute-only pages left `PROT_READ` set, and the write fallback restored `orig | PROT_READ`.
 

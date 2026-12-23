@@ -5,9 +5,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ps5mod import vfs_hook as v  # noqa: E402
 
-# Both listings were disassembled with objdump (-M intel) and read instruction by instruction.
-REDIRECT = ("51415241534989fa4c8d1df1010000418a0a413a0b751b84c9740849ffc249ffc3ebecf048ff05dd000000488d3dce020000"
-            "415b415a59ff25c3000000")
+# All three listings were disassembled with objdump (-M intel) and read instruction by instruction.
+REDIRECT = ("51415241534989fa4c8d1df1070000418a0a413a0b752084c9740849ffc249ffc3ebecf048ff05dd030000488d3dce080000e900000000"
+            "415b415a59ff25be030000")
+REDIRECT2 = ("51415241534989fa4c8d1df1070000418a0a413a0b752084c9740849ffc249ffc3ebecf048ff05dd030000488d3dce080000e9320000004989fa"
+             "4c8d1dbf090000418a0a413a0b752084c9740849ffc249ffc3ebecf048ff05ab030000488d3d9c0a0000e900000000415b415a59ff258c030000")
 RECORDER = ("51524152415341bb01000000f04c0fc11df30000004983e33f49c1e3074c8d15dc0300004d01da4989fbb97f000000418a13"
             "41881249ffc349ffc284d27408ffc975ec41c60200415b415a5a59ff25ad000000")
 
@@ -17,13 +19,26 @@ class Redirect(unittest.TestCase):
         img = v.build_cave("/app0/Media/a", "/data/x/a")
         self.assertEqual(img[: len(REDIRECT) // 2].hex(), REDIRECT)
 
+    def test_two_entries_are_the_verified_listing(self):
+        img = v.build_cave([("/app0/Media/a", "/data/x/a"), ("/app0/b", "/data/y")])
+        self.assertEqual(img[: len(REDIRECT2) // 2].hex(), REDIRECT2)
+
     def test_layout(self):
-        img = v.build_cave("/app0/Media/a", "/data/x/a")
+        img = v.build_cave([("/app0/Media/a", "/data/x/a"), ("/app0/b", "/data/y")])
         self.assertEqual(len(img), v.CAVE_MIN)
-        self.assertEqual(img[v.SRC_OFF: v.SRC_OFF + 14], b"/app0/Media/a\0")
-        self.assertEqual(img[v.DST_OFF: v.DST_OFF + 10], b"/data/x/a\0")
+        e0, e1 = v.ENTRY_BASE, v.ENTRY_BASE + v.ENTRY_STRIDE
+        self.assertEqual(img[e0: e0 + 14], b"/app0/Media/a\0")
+        self.assertEqual(img[e0 + v.DST_DELTA: e0 + v.DST_DELTA + 10], b"/data/x/a\0")
+        self.assertEqual(img[e1: e1 + 8], b"/app0/b\0")
         self.assertEqual(img[v.SLOT_OFF: v.SLOT_OFF + 16], bytes(16))  # slot and counter start at zero
-        self.assertGreater(v.SLOT_OFF, len(REDIRECT) // 2)
+        self.assertGreater(v.SLOT_OFF, len(REDIRECT2) // 2)
+
+    def test_entry_count_limits(self):
+        with self.assertRaises(ValueError):
+            v.build_cave([])
+        with self.assertRaises(ValueError):
+            v.build_cave([("/a", "/b")] * (v.MAX_ENTRIES + 1))
+        v.build_cave([("/a", "/b")] * v.MAX_ENTRIES)
 
     def test_rejects_bad_paths(self):
         for src, dst in [("", "/a"), ("/a", ""), ("a", "/b"), ("/a", "b"), ("/" + "x" * 255, "/b"), ("/a\0b", "/c"), ("/é", "/c")]:

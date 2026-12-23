@@ -2,7 +2,7 @@
 
 Status: logic tested on a PC (journal, rollback, conflicts, fault injection); **the REST layer and the file system code
 ran on a console (Stormboy, 2026-12-22): enable over an existing file, byte-exact disable, recovery of an interrupted install and of
-an interrupted disable.** VFS redirects are recorded only.
+an interrupted disable.** VFS redirects are applied to a running game only when `config.json` has `"vfs_apply": true` (default false).
 
 ## Layout
 
@@ -43,7 +43,7 @@ letter or digit, and must equal the `id` in `mod.json`.
   (`xml_orbis` for CUSA titles), which is where the daemon already looks for patches. Applying them to a running game
   stays the existing `POST /patch/load_xml` step.
 * `plugin` is checked to exist but is **not injected**; use `POST /sprx/inject`.
-* `vfs` entries are validated and conflict-checked but **nothing applies them to a game** (no `open()` hook exists).
+* `vfs` entries (`from` = the path the game opens, e.g. `/app0/Media/x`; `to` = a file under `/data/mods/...`) are validated and conflict-checked. With `"vfs_apply": true` in `config.json` the daemon installs a hook on libkernel `open` when a game of one of the package's `title_ids` starts (up to 8 redirects) and removes it when the mod is disabled. Only files the game has not opened yet can be redirected. Verified on a console (Stormboy).
 
 ## Operations
 

@@ -20,6 +20,7 @@ struct DaemonConfig {
     int32_t default_user_id = -1;
     std::string api_key;  // 6-digit PIN required by HTTP, binary stream and FTP
     std::string auth_secret;       // optional, 32..128 hex chars: HMAC key for challenge logins instead of the PIN
+    bool vfs_apply = false;  // true: redirects of enabled mods / the VFS table are applied to the running game (hook on open)
     bool ftp_require_challenge = false;  // true (with a valid auth_secret): FTP refuses the clear PIN too (login: SITE CHALLENGE, PASS r:<nonce>:<mac>)
     bool require_challenge = false;  // true: HTTP and the binary stream refuse the clear PIN (challenge login only; FTP is not affected)
 };

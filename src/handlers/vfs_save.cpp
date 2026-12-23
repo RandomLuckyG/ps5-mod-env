@@ -6,6 +6,7 @@
 #include "mem_engine.hpp"
 #include "injector.hpp"
 #include "vfs_save.hpp"
+#include "vfs_apply.hpp"
 #include "console_io.hpp"
 #include "selftest.hpp"
 #include "ftp_server.hpp"
@@ -25,7 +26,40 @@
 namespace ps5mod {
 
 // Returns true when it answered the request (resp is filled in), false when the route is not one of its own.
+static std::string vfs_status_json() {
+    VfsApplyStatus s = VfsApply::instance().status();
+    return "{\"enabled\":" + std::string(s.enabled ? "true" : "false") + ",\"active\":" + (s.active ? "true" : "false") +
+           ",\"pid\":" + std::to_string(s.pid) + ",\"title_id\":" + json_str(s.title_id) +
+           ",\"redirects\":" + std::to_string(s.redirects) + ",\"hits\":" + std::to_string(s.hits) +
+           ",\"hook_id\":" + std::to_string(s.hook_id) + ",\"last_error\":" + json_str(s.last_error) +
+           ",\"note\":\"off unless config.json has vfs_apply true; the hook must be installed before the game opens the file\"}";
+}
+
 bool handle_vfs_save(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp) {
+    if (req.method == "GET" && req.path == "/vfs/status") {
+        resp.body = ok_resp(vfs_status_json());
+        return true;
+    }
+    if (req.method == "POST" && req.path == "/vfs/apply") {
+        if (!SafetyGuard::instance().config().vfs_apply) {
+            resp.status = 403;
+            resp.body = err_resp("E_VFS_DISABLED", "VFS redirects are off. Set \"vfs_apply\": true in /data/ps5_mod_env/config.json and restart the daemon.");
+            return true;
+        }
+        std::string err;
+        if (!VfsApply::instance().refresh(err)) {
+            resp.status = 500;
+            resp.body = err_resp("E_VFS_APPLY", err);
+            return true;
+        }
+        resp.body = ok_resp(vfs_status_json());
+        return true;
+    }
+    if (req.method == "POST" && req.path == "/vfs/unapply") {
+        VfsApply::instance().unapply();
+        resp.body = ok_resp(vfs_status_json());
+        return true;
+    }
     if (req.method == "POST" && req.path == "/vfs/add") {
         std::string ec, eh;
         uint64_t id = VfsSaveManager::instance().add_redirect(
@@ -36,12 +70,14 @@ bool handle_vfs_save(const HttpRequest& req, const JsonVal& jbody, HttpResponse&
             return true;
         }
         resp.body = ok_resp("{\"id\":" + std::to_string(id) + "}");
+        if (SafetyGuard::instance().config().vfs_apply) { std::string rerr; VfsApply::instance().refresh(rerr); }
         return true;
     }
     if (req.method == "DELETE" && req.path == "/vfs/remove") {
         uint64_t id = req.params.count("id") ? strtoull(req.params.at("id").c_str(), nullptr, 10) : jbody.u64("id", 0);
         bool ok = VfsSaveManager::instance().remove_redirect(id);
         resp.body = ok ? ok_resp("{\"removed\":" + std::to_string(id) + "}") : err_resp("E_NOT_FOUND", "VFS ID not found");
+        if (ok && SafetyGuard::instance().config().vfs_apply) { std::string rerr; VfsApply::instance().refresh(rerr); }
         return true;
     }
     if (req.method == "GET" && req.path == "/vfs/list") {

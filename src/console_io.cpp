@@ -1,5 +1,6 @@
 #include "console_io.hpp"
 #include "crash_dump.hpp"
+#include "vfs_apply.hpp"
 #include "capture_policy.hpp"
 #include "net_server.hpp"
 #include "injector.hpp"
@@ -300,6 +301,15 @@ void ConsoleIO::watchdog_loop() {
             // Auto-apply XML patches a few seconds after a new game process appears (if enabled in config.json)
             static pid_t auto_pid = -1;
             static uint64_t auto_seen_ms = 0;
+            // VFS redirects must be in place BEFORE the game opens its files: try on every tick from the first sight of the
+            // process until it works (the loader may not be ready in the first seconds), at most 60 tries.
+            static pid_t vfs_done_pid = -1;
+            static int vfs_tries = 0;
+            if (game.pid != vfs_done_pid && game.pid != auto_pid) vfs_tries = 0;
+            if (game.pid != vfs_done_pid && vfs_tries < 60) {
+                ++vfs_tries;
+                if (VfsApply::instance().on_game_started(game.pid)) vfs_done_pid = game.pid;
+            }
             if (game.pid != auto_pid) {
                 auto_pid = game.pid;
                 auto_seen_ms = monotonic_ms();
@@ -318,6 +328,7 @@ void ConsoleIO::watchdog_loop() {
             watched_title_ = game.title_id;
             watched_base_ = game.image_base;
         } else if (watched_pid_ > 0) {
+            VfsApply::instance().on_game_exited();
             bool dump_pending;
             { MutexGuard g(&mu_); dump_pending = pending_dump_ms_ != 0; }
             if (dump_pending) { usleep(500000); continue; }   // the report is built when the dump is complete
