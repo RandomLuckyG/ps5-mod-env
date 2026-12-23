@@ -18,6 +18,21 @@ Update the **Status** table and the **Log** at the end after every stage.
 
 ## Status (updated at the v1.1.1 release, 2026-12-22)
 
+## CURRENT PROCESS (updated 2026-12-23) - read this first
+
+Where things stand:
+- `main` (merge `6caeda8`) holds Part 1 (scan limits, thread stacks, backup de-dup, docs). CI green. The release `v1.1.1` on GitHub is still the OLD beta; it is replaced only after the console tests pass.
+- Branch `review-fixes` (contains `part2-limitations`, NOT merged, NOT pushed) adds: challenge-response login (`GET /auth/challenge`), `LIMITATIONS.md`, the console session runner (`host/tests/console_session.py`), `docs/CONSOLE_EXPERIMENTS.md`, the exact page-protection restore in the memory fallbacks, agent-guide and README corrections.
+- Two different ELFs exist: the Part 1 ELF (from `main`, SHA-256 below, copy in `../ps5-mod-env-artifacts/`) and the next ELF built from `review-fixes`. `dist/` always holds the LAST build and builds are not byte-reproducible, so deploy only a file whose SHA-256 was checked.
+
+Next steps, in order:
+1. (owner at the console) Part 1 session with the Part 1 ELF: `console_session.py stormboy ... --deploy`, then `wukong ...`. Stop at the first failure; no retry/redeploy/reboot.
+2. Write the real results into this file, then GATE 1: owner approves.
+3. After approval: delete the old `v1.1.1` release and tag, tag `v1.1.1` on the tested commit, publish a pre-release with the tested ELF and its SHA-256.
+4. Then, branch by branch with CI: merge `review-fixes`. Its new code is not console-tested, so each item stays "not verified" until step 5.
+5. Part 2 console experiments, each only after the owner approves exact steps, risk and undo (`docs/CONSOLE_EXPERIMENTS.md`): login check first (needs the `review-fixes` ELF; also covers the page-protection change), then the others once their code exists.
+Meanwhile on the PC (no console): host-side dump cache + scan (limitation 1), signal-handler plugin (4), in-game read plugin (3), VFS hook design (2). SDK hooks (5): permission design to the owner first, nothing built before approval.
+
 > **Status note (v1.1.1 docs pass):** every "NOT VERIFIED ON CONSOLE" marker in the stage sections below was written before the console sessions. The console sections further down ("Console session ...") and "Final state at v1.1.1" are the current truth: the live suite, `compat_check`, FTP integrity, mod packages, the 64 MB snapshot scan, plugins `hello`/`probe`, the save backup and its warning, and the crash mapper were all run on Stormboy. Still unverified: see the list in "Final state".
 
 All stages are merged into `main` and released as **v1.1.1**. The list of what is still unverified is at the end of this file ("Final state").
