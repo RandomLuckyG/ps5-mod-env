@@ -118,6 +118,8 @@ Contributions, issue reports, and PRs are welcome!
 6. Whether the on-screen notification from a plugin is visible (the call returns OK).
 7. Installing a PS5 (PPSA) PKG (carried over from earlier).
 
+**Want to help?** Everything verified so far ran on one console and firmware (13.60). Test reports from other setups are very welcome: see [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md).
+
 ## Architecture & Ports
 
 | Service / Component | Port / Path | Purpose |

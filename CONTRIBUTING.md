@@ -2,6 +2,8 @@
 
 Thanks for helping. This is a small project; the rules are short.
 
+Not a coder? Test reports from other firmwares and games help a lot: see `docs/TESTING_GUIDE.md`.
+
 ## Quick checks before a PR
 
 ```bash
