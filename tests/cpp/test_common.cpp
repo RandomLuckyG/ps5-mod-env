@@ -157,6 +157,8 @@ static void test_create_thread() {
     pthread_join(t, nullptr);
     CHECK(v == 42);
     CHECK(ps5mod::kClientStackBytes >= ps5mod::kBackgroundStackBytes && ps5mod::kBackgroundStackBytes >= 256 * 1024);
+    // Console finding: 1 MB request threads broke the daemon after the second big scan; 4 MB is the tested value.
+    CHECK(ps5mod::kClientStackBytes >= 4 * 1024 * 1024);
 }
 
 int main() {
