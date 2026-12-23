@@ -75,3 +75,6 @@ ELF from `review-fixes` `787296a`: `ps5_mod_env_review_fixes_787296a.elf`, SHA-2
 - Page-protection restore: a read of an execute-only page and a write of the same bytes onto an r-x page both succeeded and no VMA changed its protection. Not proven: whether the XOM read fallback was actually used (the normal kernel read may have succeeded first); the write path needs PROT_WRITE so it ran its restore.
 - Full Stormboy session on this ELF: all steps passed, including 5 snapshot scans in a row.
 - Game switch: closing Wukong with `POST /console/kill` left no process, and launching Stormboy afterwards worked (close-then-launch verified once).
+
+## Part 2, item 1 (image cache) console result, 2026-12-23
+Stormboy and Wukong, ELF `e9c48f0d…ada8`: dump 3.1 s / 85.6 s, PC scan 0.2 s / 4.5 s, all hits verified live. Two Stormboy dumps differ in 506 data-tail bytes (code identical). Open: second Wukong dump not compared; a dump while the game is loading may be incomplete (not tested).
