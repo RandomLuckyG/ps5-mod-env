@@ -66,6 +66,20 @@ int main() {
     CHECK(!parse_auth_response(n + ":" + std::string(64, 'G'), pn, pm));
     CHECK(const_time_equal("abc", "abc") && !const_time_equal("abc", "abd") && !const_time_equal("abc", "ab"));
 
+    // optional strong secret
+    CHECK(!is_auth_secret(""));
+    CHECK(!is_auth_secret("123456"));
+    CHECK(!is_auth_secret(std::string(31, 'a')));
+    CHECK(is_auth_secret(std::string(32, 'a')));
+    CHECK(is_auth_secret(std::string(128, 'F')));
+    CHECK(!is_auth_secret(std::string(129, 'a')));
+    CHECK(!is_auth_secret(std::string(31, 'a') + "g"));
+    const std::string sec(32, 'b');
+    CHECK(pick_challenge_key(sec, "123456") == sec);
+    CHECK(pick_challenge_key("", "123456") == "123456");
+    CHECK(pick_challenge_key("short", "123456") == "123456");
+    CHECK(challenge_mac(sec, n, "GET", "/health") != challenge_mac("123456", n, "GET", "/health"));
+
     printf("%d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

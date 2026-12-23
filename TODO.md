@@ -84,3 +84,9 @@ Plugin `crashlog` in Stormboy: thread crash (ud2 in a new game thread) logged ri
 Result 2026-12-23: the daemon alone now reports signal/exception, fault address, registers, backtrace and modules from the kernel crash dump (SIGILL and SYSTEM_XO_VIOLATION verified on Stormboy). The 'bad hook on open' crash was an XO violation (hook read execute-only libkernel code), which is why the plugin handler stayed silent. Limitation 4: fixed.
 
 Future idea (not planned): /capture returns JPEG XR (4K, HDR). A PC-side helper (Windows WIC or imagecodecs) could return a downscaled PNG for the MCP bridge. Decoding inside the daemon was rejected (large decoder library, 30+ MB per frame, untestable without the console).
+
+## Big items left over (2026-12-23)
+- **VFS in the daemon and in mod packages (limitation 2, large):** the redirect is proven on a console with the PC-side detour (`host/ps5mod/vfs_hook.py`). Still to do: port the cave builder to C++ (several entries), apply it from the daemon when a game starts and the config switch `vfs_apply` (default off) is on, remove it on mod disable / game exit, and unit-test the C++ output against the Python golden bytes. The hook must be installed BEFORE the game opens the file (the game keeps files open), so it has to be applied right after launch; titles that open their files during the first seconds cannot be redirected this way.
+- **FTP with an encrypted login (limitation 6):** FTP sends the PIN in clear text; FTPS or an FTP login by challenge is a larger change.
+- **Plugin hooks (limitation 5):** design in `docs/SDK_DESIGN.md`, waiting for the owner's approval.
+- **Image cache of the writable data part (limitation 1):** code patterns are covered; a snapshot of changing data is not.

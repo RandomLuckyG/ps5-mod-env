@@ -28,12 +28,17 @@ def challenge_mac(pin: str, nonce: str, method: str, path: str) -> str:
 
 class PS5Client:
     def __init__(self, host: str, api_key: str = "", http_port: int = 9500, bin_port: int = 9501, timeout: float = 15.0,
-                 challenge_login: bool = False):
+                 challenge_login: bool = False, secret: str = ""):
         self.host = host
         self.api_key = api_key
-        # True: do not send the PIN; ask GET /auth/challenge for a nonce and send X-Auth-Response (HTTP only;
-        # the binary stream, FTP and bodies over 64 KB still use the PIN). Default False = old behaviour.
+        # True: do not send the PIN; ask GET /auth/challenge for a nonce and send X-Auth-Response (HTTP, bodies of any
+        # size, and the binary stream :9501; FTP still uses the PIN). Default False = old behaviour.
         self.challenge_login = challenge_login
+        # Optional config.json "auth_secret" of the console (32..128 hex chars): the HMAC key instead of the PIN. Implies
+        # challenge_login. With it a recorded login cannot be brute-forced offline.
+        self.secret = secret
+        if secret:
+            self.challenge_login = True
         self.http_port = http_port
         self.bin_port = bin_port
         self.timeout = timeout
@@ -43,7 +48,7 @@ class PS5Client:
         return f"http://{self.host}:{self.http_port}"
 
     def _auth_headers(self, method: str, path: str) -> Dict[str, str]:
-        if not self.api_key:
+        if not self.api_key and not self.secret:
             return {}
         if not self.challenge_login:
             return {"X-API-Key": self.api_key}
@@ -52,7 +57,33 @@ class PS5Client:
                 nonce = json.loads(resp.read().decode("utf-8"))["data"]["nonce"]
         except Exception:
             return {"X-API-Key": self.api_key}   # daemon without the feature: fall back to the PIN
-        return {"X-Auth-Response": f"{nonce}:{challenge_mac(self.api_key, nonce, method, path)}"}
+        return {"X-Auth-Response": f"{nonce}:{challenge_mac(self._mac_key(), nonce, method, path)}"}
+
+    def _mac_key(self) -> str:
+        return self.secret or self.api_key
+
+    def _bin_login(self, sock: "socket.socket") -> None:
+        """Log in on the binary stream: challenge response when challenge_login is on, else AUTH <PIN>."""
+        if not (self.api_key or self.secret):
+            return
+        if self.challenge_login:
+            sock.sendall(b"CHALLENGE\n")
+            buf = b""
+            while not buf.endswith(b"\n"):
+                c = sock.recv(1)
+                if not c:
+                    raise ConnectionError("PS5 closed the binary stream during the challenge")
+                buf += c
+            nonce = buf.strip().decode()
+            sock.sendall(f"AUTHR {nonce}:{challenge_mac(self._mac_key(), nonce, 'BIN', '/')}\n".encode())
+        else:
+            sock.sendall(f"AUTH {self.api_key}\n".encode())
+        try:
+            ack = self._recv_exact(sock, 3)
+        except EOFError:
+            ack = b""  # the daemon closes the socket on a wrong login or while locked out
+        if ack != b"OK\n":
+            raise ConnectionError("PS5 rejected the login (wrong PIN or secret, or locked out for 60 s)")
 
     def request_json(self, method: str, path: str, body: Optional[Dict[str, Any]] = None,
                      params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -106,14 +137,7 @@ class PS5Client:
     # Binary TCP Stream (port 9501 - authenticated with AUTH <key>)
     def bin_stream_command(self, cmd: str) -> bytes:
         with socket.create_connection((self.host, self.bin_port), timeout=self.timeout) as sock:
-            if self.api_key:
-                sock.sendall(f"AUTH {self.api_key}\n".encode())
-                try:
-                    ack = self._recv_exact(sock, 3)
-                except EOFError:
-                    ack = b""  # the daemon closes the socket on a wrong PIN or while locked out
-                if ack != b"OK\n":
-                    raise ConnectionError("PS5 rejected the API key (wrong PIN, or locked out for 60 s)")
+            self._bin_login(sock)
             sock.sendall((cmd.strip() + "\n").encode("utf-8"))
             hdr = self._recv_exact(sock, 8)
             length = struct.unpack("<Q", hdr)[0]
@@ -209,10 +233,7 @@ class PS5Client:
         cmd = f"DUMP_EBOOT {pid}" if pid else "DUMP_EBOOT"
         # Streamed to disk: an image can be hundreds of MB, and a short transfer is an error
         with socket.create_connection((self.host, self.bin_port), timeout=max(self.timeout, 60)) as sock:
-            if self.api_key:
-                sock.sendall(f"AUTH {self.api_key}\n".encode())
-                if self._recv_exact(sock, 3) != b"OK\n":
-                    raise ConnectionError("PS5 rejected the API key")
+            self._bin_login(sock)
             sock.sendall((cmd + "\n").encode("utf-8"))
             left = struct.unpack("<Q", self._recv_exact(sock, 8))[0]
             if left == 0:

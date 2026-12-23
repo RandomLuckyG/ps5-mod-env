@@ -53,6 +53,7 @@ static time_t monotonic_seconds() {
 bool SafetyGuard::check_api_key(const std::string& candidate, const std::string& client) const {
     MutexGuard g(&mu_);
     if (candidate.empty()) return false;  // no attempt, not a guess
+    if (cfg_.require_challenge) return false;  // the clear PIN is switched off (config.json require_challenge)
     const int64_t now = static_cast<int64_t>(monotonic_seconds());
     if (!limiter_.allowed(client, now)) return false;
     const std::string& key = cfg_.api_key;
@@ -93,9 +94,10 @@ bool SafetyGuard::check_challenge_response(const std::string& value, const std::
     const int64_t now = static_cast<int64_t>(monotonic_seconds());
     if (!limiter_.allowed(client, now)) return false;
     if (cfg_.api_key.empty()) return false;
+    const std::string& hmac_key = pick_challenge_key(cfg_.auth_secret, cfg_.api_key);
     // The nonce is used up whether or not the MAC is right: one try per challenge.
     bool fresh = challenges_.consume(nonce, now);
-    bool ok = fresh && const_time_equal(mac, challenge_mac(cfg_.api_key, nonce, method, path));
+    bool ok = fresh && const_time_equal(mac, challenge_mac(hmac_key, nonce, method, path));
     if (ok) {
         limiter_.record_success(client);
         return true;
@@ -166,6 +168,12 @@ bool SafetyGuard::load_or_create_config() {
             cfg_.auto_load_plugins = root.boolean("auto_load_plugins", false);
             cfg_.default_user_id = static_cast<int32_t>(root.i64("default_user_id", -1));
             cfg_.api_key = root.str("api_key");
+            cfg_.auth_secret = root.str("auth_secret");
+            if (!cfg_.auth_secret.empty() && !is_auth_secret(cfg_.auth_secret)) {
+                LogHub::instance().push("safety", "WARN", "config.json auth_secret ignored: it must be 32..128 hex characters");
+                cfg_.auth_secret.clear();
+            }
+            cfg_.require_challenge = root.boolean("require_challenge", false) && !cfg_.auth_secret.empty();
             if (!is_pin(cfg_.api_key)) {
                 cfg_.api_key = generate_api_key();
                 save_config();
@@ -204,6 +212,8 @@ bool SafetyGuard::save_config() const {
         "  \"auto_load_patches\": " + std::string(cfg_.auto_load_patches ? "true" : "false") + ",\n"
         "  \"auto_load_plugins\": " + std::string(cfg_.auto_load_plugins ? "true" : "false") + ",\n"
         "  \"default_user_id\": " + std::to_string(cfg_.default_user_id) + ",\n"
+        + (cfg_.auth_secret.empty() ? std::string() : "  \"auth_secret\": \"" + cfg_.auth_secret + "\",\n") +
+        "  \"require_challenge\": " + std::string(cfg_.require_challenge ? "true" : "false") + ",\n"
         "  \"api_key\": \"" + cfg_.api_key + "\"\n"
         "}\n";
     int fd = open(kConfigPath, O_WRONLY | O_CREAT | O_TRUNC, 0600);

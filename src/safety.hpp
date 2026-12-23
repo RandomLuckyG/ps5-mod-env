@@ -19,6 +19,8 @@ struct DaemonConfig {
     bool auto_load_plugins = false;
     int32_t default_user_id = -1;
     std::string api_key;  // 6-digit PIN required by HTTP, binary stream and FTP
+    std::string auth_secret;       // optional, 32..128 hex chars: HMAC key for challenge logins instead of the PIN
+    bool require_challenge = false;  // true: HTTP and the binary stream refuse the clear PIN (challenge login only; FTP is not affected)
 };
 
 // realpath() of the deepest existing ancestor + the rest (used by the write whitelist and the mod installer)
