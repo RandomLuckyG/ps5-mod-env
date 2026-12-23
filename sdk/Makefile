@@ -10,7 +10,7 @@ OUT    := build
 CFLAGS := -std=c11 -Os -ffreestanding -fno-builtin -fno-stack-protector -fPIC -Wall -Wextra -Iinclude -Isrc
 PLUGIN_LDFLAGS := -shared -nostdlib
 
-.PHONY: all examples clean
+.PHONY: all examples experiments clean
 all: $(OUT)/libps5mod.a
 
 $(OUT)/ps5mod.o: src/ps5mod.c include/ps5mod.h src/ps5mod_core.h
@@ -28,6 +28,22 @@ $(OUT)/hello.sprx: examples/hello/hello.c $(OUT)/libps5mod.a
 
 $(OUT)/probe.sprx: experiments/probe/probe.c $(OUT)/libps5mod.a
 	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
+	$(STRIP) --strip-all $@
+
+experiments: $(OUT)/crashlog.sprx $(OUT)/crashlog_selftest.sprx $(OUT)/crashlog_thread_selftest.sprx
+
+$(OUT)/crashlog.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5mod.a
+	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
+	$(STRIP) --strip-all $@
+
+# Executes ud2 from module_start on purpose: the game dies on load. Console experiment only.
+$(OUT)/crashlog_selftest.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5mod.a
+	$(CC) $(CFLAGS) -DCRASHLOG_SELFTEST $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
+	$(STRIP) --strip-all $@
+
+# A new game thread executes ud2: the game dies from its own thread (console experiment only).
+$(OUT)/crashlog_thread_selftest.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5mod.a
+	$(CC) $(CFLAGS) -DCRASHLOG_SELFTEST_THREAD $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
 	$(STRIP) --strip-all $@
 
 clean:

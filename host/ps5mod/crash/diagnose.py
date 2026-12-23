@@ -175,9 +175,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("crash_json")
     ap.add_argument("--context", help="JSON saved by collect_context() while the game was up")
     ap.add_argument("--symbols", help="profile symbols file {rva: name}")
+    ap.add_argument("--crashlog", help="plugin_logs/crashlog.log written by the crashlog plugin (gives the fault address)")
     a = ap.parse_args(argv)
     with open(a.crash_json, encoding="utf-8") as fh:
         crash = json.load(fh)
+    if a.crashlog:
+        from .crashlog import merge_into
+        with open(a.crashlog, encoding="utf-8") as fh:
+            crash = merge_into(crash, fh.read())
     ctx: Dict[str, Any] = {}
     if a.context:
         with open(a.context, encoding="utf-8") as fh:

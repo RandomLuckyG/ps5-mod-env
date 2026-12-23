@@ -78,3 +78,6 @@ ELF from `review-fixes` `787296a`: `ps5_mod_env_review_fixes_787296a.elf`, SHA-2
 
 ## Part 2, item 1 (image cache) console result, 2026-12-23
 Stormboy and Wukong, ELF `e9c48f0d…ada8`: dump 3.1 s / 85.6 s, PC scan 0.2 s / 4.5 s, all hits verified live. Two Stormboy dumps differ in 506 data-tail bytes (code identical). Open: second Wukong dump not compared; a dump while the game is loading may be incomplete (not tested).
+
+## Part 2, item 4 (crash address) console result, 2026-12-23
+Plugin `crashlog` in Stormboy: thread crash (ud2 in a new game thread) logged rip == fault address == the ud2 address, all registers, game died with SIGILL. Injector-thread crash logged too. NOT captured: the bad hook on `open` (kernel `signo: 0xa0020328`, handler silent). Open: why; whether the game replaces our handler; whether `sceKernelInstallExceptionHandler` would catch that case.
