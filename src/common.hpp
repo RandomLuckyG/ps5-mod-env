@@ -33,7 +33,10 @@ namespace ps5mod {
 
 // Every daemon thread gets an explicit stack. The platform default is not documented, and a small one made the
 // daemon die at the first FTP data connection (found on a console in v1.1.1 testing).
-constexpr size_t kClientStackBytes = 1024 * 1024;      // threads that run request handlers
+// 1 MB was tried and is NOT enough: on a console (Stormboy, firmware 13.60) the daemon lost its system access
+// (process list, directories, game lookup) after the second 64 MB snapshot scan, 3 runs out of 3. 4 MB passed
+// 5 scans in a row. Do not lower it without repeating that test on a console.
+constexpr size_t kClientStackBytes = 4 * 1024 * 1024;  // threads that run request handlers
 constexpr size_t kBackgroundStackBytes = 512 * 1024;   // accept loops, watchdogs, log readers
 inline int create_thread(pthread_t* t, void* (*fn)(void*), void* arg, size_t stack_bytes) {
     pthread_attr_t a;
