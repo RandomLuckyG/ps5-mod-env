@@ -89,8 +89,8 @@ bool NetServer::start(uint16_t http_port, uint16_t bin_port) {
         return false;
     }
 
-    pthread_create(&http_tid_, nullptr, http_accept_fn, this);
-    pthread_create(&bin_tid_, nullptr, bin_accept_fn, this);
+    create_thread(&http_tid_, http_accept_fn, this, kBackgroundStackBytes);
+    create_thread(&bin_tid_, bin_accept_fn, this, kBackgroundStackBytes);
 
     LogHub::instance().push("daemon", "INFO",
         "NetServer listening HTTP=" + std::to_string(http_port_) + " BIN=" + std::to_string(bin_port_));
@@ -157,6 +157,7 @@ void NetServer::http_accept_loop() {
         pthread_attr_t attr;
         pthread_attr_init(&attr);
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        pthread_attr_setstacksize(&attr, kClientStackBytes);
         auto* ca = new ClientArg{this, cfd};
         if (pthread_create(&tid, &attr, http_client_fn, ca) != 0) {
             delete ca;
@@ -185,6 +186,7 @@ void NetServer::bin_accept_loop() {
         pthread_attr_t attr;
         pthread_attr_init(&attr);
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        pthread_attr_setstacksize(&attr, kClientStackBytes);
         auto* ca = new ClientArg{this, cfd};
         if (pthread_create(&tid, &attr, bin_client_fn, ca) != 0) {
             delete ca;

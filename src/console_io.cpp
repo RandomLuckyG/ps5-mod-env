@@ -68,7 +68,7 @@ void ConsoleIO::start() {
     mkdir("/data/ps5_mod_env", 0755);
     mkdir("/data/ps5_mod_env/crashes", 0755);
     LogHub::instance().set_klog_callback(klog_panic_trampoline);
-    pthread_create(&watchdog_tid_, nullptr, watchdog_thread_fn, this);
+    create_thread(&watchdog_tid_, watchdog_thread_fn, this, kBackgroundStackBytes);
 }
 
 void ConsoleIO::stop() {
@@ -789,7 +789,7 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
     g_vpad_mode = "os_virtual_pad";
     if (!g_vpad_thread_started) {
         g_vpad_thread_started = true;
-        pthread_create(&g_vpad_tid, nullptr, vpad_insert_loop, nullptr);
+        create_thread(&g_vpad_tid, vpad_insert_loop, nullptr, kBackgroundStackBytes);
         pthread_detach(g_vpad_tid);
     }
     pthread_mutex_unlock(&g_vpad_mu);
@@ -927,7 +927,7 @@ bool ConsoleIO::bind_virtual_pad(uint64_t device_id, int32_t user_id, std::strin
         g_vpad_mode = "os_virtual_pad";
         if (!g_vpad_thread_started) {
             g_vpad_thread_started = true;
-            pthread_create(&g_vpad_tid, nullptr, vpad_insert_loop, nullptr);
+            create_thread(&g_vpad_tid, vpad_insert_loop, nullptr, kBackgroundStackBytes);
             pthread_detach(g_vpad_tid);
         }
         pthread_mutex_unlock(&g_vpad_mu);

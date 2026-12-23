@@ -148,7 +148,19 @@ static void test_response_envelope() {
     CHECK(!v.boolean("ok") && v.str("code") == "E_TEST");
 }
 
+static void* thread_body(void* arg) { *static_cast<int*>(arg) = 42; return nullptr; }
+
+static void test_create_thread() {
+    int v = 0;
+    pthread_t t;
+    CHECK(ps5mod::create_thread(&t, thread_body, &v, ps5mod::kBackgroundStackBytes) == 0);
+    pthread_join(t, nullptr);
+    CHECK(v == 42);
+    CHECK(ps5mod::kClientStackBytes >= ps5mod::kBackgroundStackBytes && ps5mod::kBackgroundStackBytes >= 256 * 1024);
+}
+
 int main() {
+    test_create_thread();
     test_hex();
     test_base64();
     test_fnv();

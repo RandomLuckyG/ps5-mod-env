@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "san"
-LINK_NT = ["-lws2_32"]
+LINK_NT = ["-lws2_32", "-lpthread"]
 LINK_POSIX = ["-pthread"]
 
 

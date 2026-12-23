@@ -26,7 +26,7 @@ Injector& Injector::instance() {
 
 void Injector::start() {
     if (running_.exchange(true)) return;
-    pthread_create(&watchdog_tid_, nullptr, watchdog_thread_fn, this);
+    create_thread(&watchdog_tid_, watchdog_thread_fn, this, kBackgroundStackBytes);
 }
 
 void Injector::stop() {

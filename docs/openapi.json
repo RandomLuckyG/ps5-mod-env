@@ -2603,6 +2603,9 @@
                   "snapshot_cap_mb": {
                     "type": "integer"
                   },
+                  "time_limit_s": {
+                    "type": "integer"
+                  },
                   "type": {
                     "type": "string"
                   },

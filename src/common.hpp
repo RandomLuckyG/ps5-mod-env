@@ -31,6 +31,19 @@ int sceKernelSendNotificationRequest(int device, ps5_notify_request* req, size_t
 
 namespace ps5mod {
 
+// Every daemon thread gets an explicit stack. The platform default is not documented, and a small one made the
+// daemon die at the first FTP data connection (found on a console in v1.1.1 testing).
+constexpr size_t kClientStackBytes = 1024 * 1024;      // threads that run request handlers
+constexpr size_t kBackgroundStackBytes = 512 * 1024;   // accept loops, watchdogs, log readers
+inline int create_thread(pthread_t* t, void* (*fn)(void*), void* arg, size_t stack_bytes) {
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, stack_bytes);
+    int rc = pthread_create(t, &a, fn, arg);
+    pthread_attr_destroy(&a);
+    return rc;
+}
+
 inline uint64_t monotonic_ms() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
