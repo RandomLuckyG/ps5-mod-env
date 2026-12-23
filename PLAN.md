@@ -18,20 +18,19 @@ Update the **Status** table and the **Log** at the end after every stage.
 
 ## Status (updated at the v1.1.1 release, 2026-12-22)
 
-## CURRENT PROCESS (updated 2026-12-23) - read this first
+## CURRENT PROCESS (updated 2026-12-23, after Part 1)
+
+**Part 1 is DONE and published.** `main` `ff95d02` = tested source; release `v1.1.1` (pre-release, replaced the old beta) carries `ps5_mod_env.elf`, SHA-256 `f6d7745d8f1f72222589f7474a12141165409034e5efc3e4b59e726b3971ccd5` (built from `ea7e9c0`, copy in `../ps5-mod-env-artifacts/`). Console results and open points are in TODO.md ("Part 1 console results, final"). The console found a real bug on the way: 1 MB request-thread stacks broke the daemon after the second 64 MB scan (3 of 3 runs); 4 MB passed 5 of 5.
 
 Where things stand:
-- `main` (merge `6caeda8`) holds Part 1 (scan limits, thread stacks, backup de-dup, docs). CI green. The release `v1.1.1` on GitHub is still the OLD beta; it is replaced only after the console tests pass.
-- Branch `review-fixes` (contains `part2-limitations`, NOT merged, NOT pushed) adds: challenge-response login (`GET /auth/challenge`), `LIMITATIONS.md`, the console session runner (`host/tests/console_session.py`), `docs/CONSOLE_EXPERIMENTS.md`, the exact page-protection restore in the memory fallbacks, agent-guide and README corrections.
-- Two different ELFs exist: the Part 1 ELF (from `main`, SHA-256 below, copy in `../ps5-mod-env-artifacts/`) and the next ELF built from `review-fixes`. `dist/` always holds the LAST build and builds are not byte-reproducible, so deploy only a file whose SHA-256 was checked.
+- Branch `review-fixes` (pushed, draft PR) now contains `main`. It adds: challenge-response login (`GET /auth/challenge`), `LIMITATIONS.md`, the console session runner (`host/tests/console_session.py`), `docs/CONSOLE_EXPERIMENTS.md`, `docs/TESTING_GUIDE.md`, the page-protection restore fix, the agent safety rules and the "one game at a time" rule. Its code is NOT console-tested; each item stays "not verified" until its experiment passes.
+- Outside testers: wait until the docs (testing guide, safety rules) are on `main`. Owner decision: at the latest in the middle of the Part 2 tests.
 
-Next steps, in order:
-1. (owner at the console) Part 1 session with the Part 1 ELF: `console_session.py stormboy ... --deploy`, then `wukong ...`. Stop at the first failure; no retry/redeploy/reboot.
-2. Write the real results into this file, then GATE 1: owner approves.
-3. After approval: delete the old `v1.1.1` release and tag, tag `v1.1.1` on the tested commit, publish a pre-release with the tested ELF and its SHA-256.
-4. Then, branch by branch with CI: merge `review-fixes`. Its new code is not console-tested, so each item stays "not verified" until step 5.
-5. Part 2 console experiments, each only after the owner approves exact steps, risk and undo (`docs/CONSOLE_EXPERIMENTS.md`): login check first (needs the `review-fixes` ELF; also covers the page-protection change), then the others once their code exists.
-Meanwhile on the PC (no console): host-side dump cache + scan (limitation 1), signal-handler plugin (4), in-game read plugin (3), VFS hook design (2). SDK hooks (5): permission design to the owner first, nothing built before approval.
+Next steps, in order (Part 2, Gate 2 = the owner approves exact steps, risk and undo before each console experiment; Stormboy first; only ONE game running at a time):
+1. Experiment 6 (login check + page-protection restore) with an ELF built from `review-fixes`.
+2. Then 4, 3, 1, 2 as written in `docs/CONSOLE_EXPERIMENTS.md`; 5 (SDK hooks) only after the owner approves the permission design.
+3. Meanwhile on the PC: host-side dump cache + scan (limitation 1), signal-handler plugin (4), in-game read plugin (3), VFS hook design (2).
+4. Merge `review-fixes` by PR with green CI after the experiments (or the docs-only part earlier if testers are needed sooner).
 
 > **Status note (v1.1.1 docs pass):** every "NOT VERIFIED ON CONSOLE" marker in the stage sections below was written before the console sessions. The console sections further down ("Console session ...") and "Final state at v1.1.1" are the current truth: the live suite, `compat_check`, FTP integrity, mod packages, the 64 MB snapshot scan, plugins `hello`/`probe`, the save backup and its warning, and the crash mapper were all run on Stormboy. Still unverified: see the list in "Final state".
 
