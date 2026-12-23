@@ -1,5 +1,7 @@
 """REST + binary TCP client for the ps5_mod_env daemon (stdlib only)."""
 
+import hmac
+import hashlib
 import json
 import os
 import socket
@@ -18,10 +20,20 @@ from .sprx_audit import verify_sprx
 CACHE_DIR = Path(os.environ.get("PS5MOD_CACHE") or (Path(__file__).resolve().parent.parent / "cache"))
 
 
+def challenge_mac(pin: str, nonce: str, method: str, path: str) -> str:
+    """HMAC-SHA256(PIN, nonce LF METHOD LF path), the proof the daemon checks (src/auth_challenge.hpp)."""
+    msg = f"{nonce}\n{method}\n{path}".encode()
+    return hmac.new(pin.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
 class PS5Client:
-    def __init__(self, host: str, api_key: str = "", http_port: int = 9500, bin_port: int = 9501, timeout: float = 15.0):
+    def __init__(self, host: str, api_key: str = "", http_port: int = 9500, bin_port: int = 9501, timeout: float = 15.0,
+                 challenge_login: bool = False):
         self.host = host
         self.api_key = api_key
+        # True: do not send the PIN; ask GET /auth/challenge for a nonce and send X-Auth-Response (HTTP only;
+        # the binary stream, FTP and bodies over 64 KB still use the PIN). Default False = old behaviour.
+        self.challenge_login = challenge_login
         self.http_port = http_port
         self.bin_port = bin_port
         self.timeout = timeout
@@ -30,6 +42,18 @@ class PS5Client:
     def base_url(self) -> str:
         return f"http://{self.host}:{self.http_port}"
 
+    def _auth_headers(self, method: str, path: str) -> Dict[str, str]:
+        if not self.api_key:
+            return {}
+        if not self.challenge_login:
+            return {"X-API-Key": self.api_key}
+        try:
+            with urllib.request.urlopen(self.base_url + "/auth/challenge", timeout=self.timeout) as resp:
+                nonce = json.loads(resp.read().decode("utf-8"))["data"]["nonce"]
+        except Exception:
+            return {"X-API-Key": self.api_key}   # daemon without the feature: fall back to the PIN
+        return {"X-Auth-Response": f"{nonce}:{challenge_mac(self.api_key, nonce, method, path)}"}
+
     def request_json(self, method: str, path: str, body: Optional[Dict[str, Any]] = None,
                      params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         url = self.base_url + path
@@ -37,9 +61,7 @@ class PS5Client:
             q = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
             if q:
                 url += ("&" if "?" in url else "?") + q
-        headers: Dict[str, str] = {}
-        if self.api_key:
-            headers["X-API-Key"] = self.api_key
+        headers: Dict[str, str] = self._auth_headers(method, path.split("?", 1)[0])
         data = None
         if body is not None:
             headers["Content-Type"] = "application/json"
@@ -68,9 +90,7 @@ class PS5Client:
             q = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
             if q:
                 url += ("&" if "?" in url else "?") + q
-        headers: Dict[str, str] = {}
-        if self.api_key:
-            headers["X-API-Key"] = self.api_key
+        headers: Dict[str, str] = self._auth_headers(method, path.split("?", 1)[0])
         if raw_body is not None:
             headers["Content-Type"] = "application/octet-stream"
         req = urllib.request.Request(url, data=raw_body, headers=headers, method=method)

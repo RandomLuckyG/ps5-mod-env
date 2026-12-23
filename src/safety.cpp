@@ -72,6 +72,41 @@ bool SafetyGuard::check_api_key(const std::string& candidate, const std::string&
     return false;
 }
 
+std::string SafetyGuard::issue_challenge() const {
+    unsigned char raw[16];
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd < 0) return "";
+    ssize_t n = read(fd, raw, sizeof(raw));
+    close(fd);
+    if (n != static_cast<ssize_t>(sizeof(raw))) return "";
+    std::string nonce = to_hex_lower(raw, sizeof(raw));
+    MutexGuard g(&mu_);
+    if (!challenges_.add(nonce, static_cast<int64_t>(monotonic_seconds()))) return "";
+    return nonce;
+}
+
+bool SafetyGuard::check_challenge_response(const std::string& value, const std::string& method,
+                                           const std::string& path, const std::string& client) const {
+    std::string nonce, mac;
+    if (!parse_auth_response(value, nonce, mac)) return false;
+    MutexGuard g(&mu_);
+    const int64_t now = static_cast<int64_t>(monotonic_seconds());
+    if (!limiter_.allowed(client, now)) return false;
+    if (cfg_.api_key.empty()) return false;
+    // The nonce is used up whether or not the MAC is right: one try per challenge.
+    bool fresh = challenges_.consume(nonce, now);
+    bool ok = fresh && const_time_equal(mac, challenge_mac(cfg_.api_key, nonce, method, path));
+    if (ok) {
+        limiter_.record_success(client);
+        return true;
+    }
+    if (limiter_.record_failure(client, now)) {
+        LogHub::instance().push("safety", "WARN",
+            "Too many wrong logins from " + (client.empty() ? std::string("unknown") : client) + ": access locked for 60 s");
+    }
+    return false;
+}
+
 std::string peer_address(int fd) {
     struct sockaddr_in sa;
     socklen_t len = sizeof(sa);
