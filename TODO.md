@@ -37,3 +37,12 @@ PS5_HOST=<ip> PS5_PIN=<pin> python host/tests/console_session.py challenge   # P
 ```
 
 The runner stops at the first failure or a step that takes over 15 minutes, collects `/health`, `/proc/active`, `/perf` and the daemon log, and writes a redacted log under `host/cache/console_logs/`. Part 2 steps and risks: `docs/CONSOLE_EXPERIMENTS.md`.
+
+## From an outside review (2026-12-23), in this order
+- [ ] Finish the Part 1 console tests and publish (above).
+- [ ] Console check of the page-protection restore (read of an execute-only page, then `GET /debug` / ptrace still usable); needs the ELF built from branch `review-fixes`.
+- [ ] One complete recorded demo on an offline game: find a value, patch it, XML patch that works, driven by the agent (the supervised research run, checklist item 10, never ran).
+- [ ] Patch porting on a real pair of dumps (needs two versions of one title; today only synthetic data).
+- [ ] Real crash address (Part 2 item 4).
+- [ ] 3-5 outside testers with other firmwares and games (all verification so far is firmware 13.60, one console).
+- [ ] Freeze for now: Lua, VFS and new SDK features (95 API routes is a lot for one maintainer); Part 2 items 2 and 5 stay experiments only.
