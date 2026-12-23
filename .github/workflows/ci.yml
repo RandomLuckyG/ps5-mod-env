@@ -52,6 +52,6 @@ jobs:
             n=$(basename "$f" .cpp)
             clang++ -std=c++17 -g -O1 -Wall -Wextra -Werror \
               -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
-              -Isrc "$f" -o "build/san/$n" -pthread
+              -Isrc -Isdk/include -Isdk/src "$f" -o "build/san/$n" -pthread
             "build/san/$n"
           done
