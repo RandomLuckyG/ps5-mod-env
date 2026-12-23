@@ -17,6 +17,13 @@ New in 1.2.0: the Patches & Plugins page has cards for file redirects (VFS) and 
 
 ---
 
+## Requirements
+
+- A jailbroken PS5 that can run payloads through `elfldr` (port 9021). Memory read/write, the scanner, FTP and the WebUI need nothing more. Remote calls, hooks, breakpoints, watchpoints, backtraces and plugin injection also need **kstuff** (ptrace) for your firmware.
+- Verified on firmware **13.60 only**. On any other firmware, send `ps5_mod_env_tester.elf` first and read the log it saves ([docs/FIRMWARE_COMPATIBILITY.md](docs/FIRMWARE_COMPATIBILITY.md)).
+- A PC on the same network with Python 3 for the host tools (no packages required). `.jxr` screenshot conversion uses Pillow when installed, otherwise Windows only.
+- The daemon lives in the console's memory: after a console restart, send the ELF again. Sending a newer ELF replaces the old daemon.
+
 ## Quick Start (30 Seconds)
 
 > **PIN:** on first start the daemon generates a 6-digit PIN, shows it in a PS5 notification and stores it in `/data/ps5_mod_env/config.json`. Pass it to the bridge with `--api-key` or the `PS5_API_KEY` environment variable, enter it when the WebUI asks, and use it as the FTP password. Five wrong attempts from one address lock that address for 60 seconds. If you missed the notification, the PIN is also in `/data/ps5_mod_env/pin.log`.
@@ -28,6 +35,7 @@ PS5_HOST=<PS5_IP> PS5_PORT=9021 make deploy
 # or using Python:
 python -c "import socket; s=socket.create_connection(('<PS5_IP>',9021)); s.sendall(open('dist/ps5_mod_env.elf','rb').read())"
 ```
+- **Check that it runs:** `curl http://<PS5_IP>:9500/health` answers `{"ok":true,...,"status":"up","version":"1.2.0"}` about 50 seconds after sending the ELF.
 - **Embedded WebUI:** Open `http://<PS5_IP>:9500/` in any browser (live telemetry, value/AOB scanner, memory watch/freeze/dissect, drag-and-drop SPRX upload, live logs, 1-click auto-refreshing screenshot).
 - **Screenshot Bridge to PC:**
   ```bash
@@ -122,6 +130,19 @@ Contributions, issue reports, and PRs are welcome!
 
 **Want to help?** Everything verified so far ran on one console and firmware (13.60). Test reports from other setups are very welcome: see [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md).
 
+## Troubleshooting
+
+| Symptom | Cause and what to do |
+|---|---|
+| `/health` does not answer after sending the ELF | Wait about 50 seconds. Check that `elfldr` listens on 9021 and that the jailbreak is still loaded. After a console restart, send the ELF again. |
+| `E_UNAUTHORIZED` | Wrong or missing PIN. Header `X-API-Key: <PIN>`. The PIN is in the start notification and in `/data/ps5_mod_env/pin.log`. Five wrong tries lock your address for 60 seconds. |
+| `E_NO_ACTIVE_GAME` | No game process. Start one; in a kstuff + shadowmount+ setup close the old one first and wait for this answer before launching. |
+| `E_LOADER_NOT_READY` on plugin injection | The game is still starting. Wait for its first screen and try once more. |
+| Hooks, remote calls or breakpoints fail, memory reads work | kstuff (ptrace) is missing or does not support your firmware. Run the firmware check. |
+| Everything fails on a firmware other than 13.60 | The SDK kernel offsets or kstuff may not cover it. Run the tester ELF and send the log. |
+| The daemon stops answering during a scan | Do not retry in a loop. Wait, and restart the console if it stays silent. Use windows or the image cache for big images. |
+| A mod broke the game | `POST /patch/rollback_all`, `POST /mods/disable`, `POST /vfs/unapply`, `POST /plugin_hooks/clear`, then relaunch. |
+
 ## Architecture & Ports
 
 | Service / Component | Port / Path | Purpose |
@@ -141,6 +162,11 @@ Contributions, issue reports, and PRs are welcome!
 
 > **Tip for AI Agents:**
 > Run memory tools (`ps5_mem_*`, scans, watchpoints, debugger, dumps) one at a time: several at once have hung the daemon and the console. Light reads (`ps5_snapshot`, `ps5_apps_list`, `ps5_storage_info`) and local host work (disassembly, XREF search) may run in parallel. See `AI_AGENT_GUIDE.md`. High-level helpers like `ps5_snapshot`, `ps5_delta`, `ps5_investigate`, and `ps5_dissect_struct` are provided for speed and convenience — feel free to use any combination of endpoints and host tools to get the user's task done quickly and thoroughly.
+
+### Step 0 (every session, before any playbook)
+1. `ps5_snapshot` → is a game running, which title and version? Only ONE game may run: to switch, `ps5_console_control kill`, wait for `E_NO_ACTIVE_GAME`, then `launch`.
+2. Firmware: if it is not 13.60, run the firmware check first (`POST /tester/run`, or send the tester ELF) and stop if a line fails: the log names the likely cause. Without kstuff only memory read/write works.
+3. Run memory tools (`ps5_mem_*`, scans, watchpoints, debugger, dumps) one at a time and wait for each answer. If the daemon stops answering, do not retry in a loop: tell the user.
 
 ### Playbook A: Find a Dynamic Game Value & Build a Permanent Patch / Cheat
 1. `ps5_snapshot` → confirm active `TitleID`, `PID`, `ImageBase`.
@@ -165,6 +191,25 @@ Contributions, issue reports, and PRs are welcome!
    - **`ps5_gen_header`** → exports `game_offsets.hpp`.
    - **`ps5_scaffold_sprx`** → generates a freestanding C++17 SPRX project (private 16 KB RX trampoline + file-backed RO `mmap` + zero libc imports).
    - Compile with `ps5-payload-sdk`, audit with **`ps5_verify_sprx`**, and live-inject via **`ps5_inject_sprx`**.
+
+### Playbook D: Search a Big Game (executable image over 32 MB)
+A live AOB scan refuses big images on purpose (it hung the console once). Do it on the PC instead:
+1. `ps5_snapshot` → note the title and version (the cache is keyed by both).
+2. From the `host/` folder: `python -m ps5mod.imagecache scan "48 8B ?? ?? 89" --host <IP> --pin <PIN> --verify`. The first run dumps the image (520 MB took about 86 s), later runs reuse the cache and take seconds. `--verify` checks every hit with one 16-byte live read.
+3. Hits are in code. Hits in changing data are left out unless you pass `--include-data`, and are then marked snapshot: do not patch from those.
+4. Turn a hit into a function: `ps5_disasm_local` on the cached dump, `ps5_scan_xrefs_local`, then Playbook C. Never use `include_image: true`.
+
+### Playbook E: After a Crash
+1. `GET /console/crash` → `signal`, `fault_addr`, `fault_module`, `fault_rip`, `fault_rva`, registers, and the report file under `/data/ps5_mod_env/crashes/`. (The WebUI Logs page shows the same.)
+2. If the fault is in the game image, disassemble around `fault_rva` with `ps5_disasm_local` on a dump (`dump-eboot`) and read the instruction that faulted.
+3. If you caused it (a patch, hook or plugin), remove it first: `ps5_hook_remove`, `POST /patch/rollback_all`, `POST /vfs/unapply`, `POST /plugin_hooks/clear`. Then relaunch the game and retest with `ps5_patch_probe` (auto-reverts).
+4. A fault inside a Sony library usually means a bad argument you passed, not a bug in that library. A console-wide kernel panic leaves no report (the daemon dies with the console).
+
+### Playbook F: Ship a Mod Package (files, patches, optional file redirects)
+1. Build the folder `/data/mods/<id>/` with a `mod.json` (schema in `docs/MOD_PACKAGES.md`) and its files.
+2. `POST /mods/validate {id}` → fix every reported conflict. `POST /mods/enable {id}` installs through a journal and rolls back by itself on any failure; `GET /mods/journal?id=` shows what happened. If the daemon was killed in the middle, `POST /mods/recover`.
+3. File redirects (`vfs` entries) are applied only when the owner has set `"vfs_apply": true` in `config.json` and restarted the daemon. Never switch it on yourself. Only files the game has not opened yet can be redirected, at most 8 per game. Check `GET /vfs/status`, then confirm with `ps5_grab_screenshot`.
+4. `POST /mods/disable {id}` restores every original file byte for byte. Always test disable as well as enable.
 
 ### Decision Matrix: XML Patch vs. SPRX Plugin
 - **Use XML Patch (`/data/user/patches/xml_prospero/<TitleID>.xml`)** for 2–20 byte edits: 60/120 FPS unlocks, disabling Motion Blur/Vignette, FOV constants, unlocking hidden debug menus, simple `NOP` cheats.
