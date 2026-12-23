@@ -20,3 +20,8 @@ Nothing in this section may start before "GATE 1" (publish of v1.1.2) is approve
 - [ ] 5. SDK hooks: permission design, owner approval before building.
 - [ ] 6. Optional challenge-response PIN login (PC work first; a console check at the end).
 - [ ] Carried over: snapshot scan with a larger cap, interrupted large mod copy, notification visibility, PPSA PKG install, supervised research run.
+
+## Final v1.1.2 ELF (deploy exactly this)
+
+- Source commit `081ade2`, `dist/ps5_mod_env.elf`, 1,083,528 bytes
+- SHA-256 `125323d81666e1c0a92344df59015635106f00f54e8cd0527c8db66192095236` (check with `sha256sum` before sending)

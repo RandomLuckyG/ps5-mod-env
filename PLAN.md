@@ -690,3 +690,8 @@ No new features. Done on the PC (tests, ASan/UBSan, ruff all green):
 5. CI found a Linux-only compile error in `scan_snapshot.hpp` (mixed `uint64_t`/`unsigned long long` pair); fixed.
 
 Console results: see the section below once the tests were run (TODO.md lists them). Nothing in this section is claimed to work on a PS5 yet.
+
+### Final ELF for the v1.1.2 console tests
+
+Built from source commit `081ade2` (branch `fix-1.1.2`; later commits only touch docs/TODO): `dist/ps5_mod_env.elf`, 1,083,528 bytes,
+SHA-256 `125323d81666e1c0a92344df59015635106f00f54e8cd0527c8db66192095236`. This exact file is the only one to deploy for the Part 1 console tests.
