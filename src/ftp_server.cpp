@@ -334,7 +334,12 @@ void FtpServer::handle_client(int ctrl_fd) {
         if (cmd == "USER") {
             ftp_send(ctrl_fd, "331 Password required (PIN)\r\n");
         } else if (cmd == "PASS") {
-            authed = SafetyGuard::instance().check_api_key(arg, peer_address(ctrl_fd));
+            // "PASS r:<nonce>:<mac>" = challenge login (nonce from "SITE CHALLENGE", signed over method FTP, path /);
+            // anything else is the PIN.
+            if (arg.compare(0, 2, "r:") == 0)
+                authed = SafetyGuard::instance().check_challenge_response(arg.substr(2), "FTP", "/", peer_address(ctrl_fd));
+            else
+                authed = SafetyGuard::instance().check_api_key(arg, peer_address(ctrl_fd), true);
             if (!authed) {
                 ftp_send(ctrl_fd, "530 Wrong PIN\r\n");
                 break;
@@ -343,6 +348,10 @@ void FtpServer::handle_client(int ctrl_fd) {
         } else if (cmd == "QUIT") {
             ftp_send(ctrl_fd, "221 Goodbye\r\n");
             break;
+        } else if (cmd == "SITE" && (arg == "CHALLENGE" || arg == "challenge") && !authed) {
+            std::string nonce = SafetyGuard::instance().issue_challenge();
+            if (nonce.empty()) ftp_send(ctrl_fd, "421 No challenge available\r\n");
+            else ftp_send(ctrl_fd, "200 " + nonce + "\r\n");
         } else if (!authed && cmd != "SYST" && cmd != "FEAT" && cmd != "NOOP" && cmd != "OPTS") {
             ftp_send(ctrl_fd, "530 Login required\r\n");
         } else if (cmd == "SYST") {

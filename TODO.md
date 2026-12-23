@@ -87,6 +87,5 @@ Future idea (not planned): /capture returns JPEG XR (4K, HDR). A PC-side helper 
 
 ## Big items left over (2026-12-23)
 - **VFS in the daemon and in mod packages (limitation 2, large):** the redirect is proven on a console with the PC-side detour (`host/ps5mod/vfs_hook.py`). Still to do: port the cave builder to C++ (several entries), apply it from the daemon when a game starts and the config switch `vfs_apply` (default off) is on, remove it on mod disable / game exit, and unit-test the C++ output against the Python golden bytes. The hook must be installed BEFORE the game opens the file (the game keeps files open), so it has to be applied right after launch; titles that open their files during the first seconds cannot be redirected this way.
-- **FTP with an encrypted login (limitation 6):** FTP sends the PIN in clear text; FTPS or an FTP login by challenge is a larger change.
 - **Plugin hooks (limitation 5):** design in `docs/SDK_DESIGN.md`, waiting for the owner's approval.
 - **Image cache of the writable data part (limitation 1):** code patterns are covered; a snapshot of changing data is not.

@@ -108,6 +108,17 @@ int main(int argc, char* argv[]) {
             char tmp[256];
             while (recv(s, tmp, sizeof(tmp), 0) > 0) {}
             for (int i = 0; i < 20; i++) usleep(250000); // let the old instance release :9500/:9501/:1337
+            // Still answering (an old build that refused the exit request, e.g. with require_challenge): stop it by force.
+            int s2 = socket(AF_INET, SOCK_STREAM, 0);
+            if (s2 >= 0 && connect(s2, reinterpret_cast<struct sockaddr*>(&a), sizeof(a)) == 0) {
+                pid_t stale = find_other_instance_pid();
+                if (stale > 1) {
+                    ps5mod::LogHub::instance().push("daemon", "WARN", "Old instance ignored the exit request: killing pid " + std::to_string(stale));
+                    kill(stale, SIGKILL);
+                    for (int i = 0; i < 8; i++) usleep(250000);
+                }
+            }
+            if (s2 >= 0) close(s2);
         } else {
             // Nothing answered on the HTTP port: an older instance may still be alive but wedged.
             pid_t stale = find_other_instance_pid();

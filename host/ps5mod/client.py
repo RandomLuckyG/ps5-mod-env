@@ -1,5 +1,6 @@
 """REST + binary TCP client for the ps5_mod_env daemon (stdlib only)."""
 
+import ftplib
 import hmac
 import hashlib
 import json
@@ -84,6 +85,16 @@ class PS5Client:
             ack = b""  # the daemon closes the socket on a wrong login or while locked out
         if ack != b"OK\n":
             raise ConnectionError("PS5 rejected the login (wrong PIN or secret, or locked out for 60 s)")
+
+    def ftp_login(self, ftp: "ftplib.FTP") -> None:
+        """Log in on an ftplib.FTP that is already connected: challenge login (SITE CHALLENGE, PASS r:<nonce>:<mac>) when
+        challenge_login/secret is set, else USER anonymous / PASS <PIN>."""
+        if not self.challenge_login:
+            ftp.login("anonymous", self.api_key)
+            return
+        nonce = ftp.sendcmd("SITE CHALLENGE")[4:].strip()
+        ftp.sendcmd("USER anonymous")
+        ftp.sendcmd(f"PASS r:{nonce}:{challenge_mac(self._mac_key(), nonce, 'FTP', '/')}")
 
     def request_json(self, method: str, path: str, body: Optional[Dict[str, Any]] = None,
                      params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

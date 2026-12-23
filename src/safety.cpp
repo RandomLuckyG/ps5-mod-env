@@ -50,10 +50,12 @@ static time_t monotonic_seconds() {
 
 // 5 wrong PINs from one client lock that client for 60 s; 30 wrong PINs from anyone within
 // 10 minutes lock everybody for 60 s (see attempt_limiter.hpp).
-bool SafetyGuard::check_api_key(const std::string& candidate, const std::string& client) const {
+bool SafetyGuard::check_api_key(const std::string& candidate, const std::string& client, bool ftp) const {
     MutexGuard g(&mu_);
     if (candidate.empty()) return false;  // no attempt, not a guess
-    if (cfg_.require_challenge) return false;  // the clear PIN is switched off (config.json require_challenge)
+    // Loopback is exempt: the next daemon instance asks this one to exit with the PIN (src/main.cpp), and nothing can sniff 127.0.0.1.
+    if (cfg_.require_challenge && !ftp && client != "127.0.0.1") return false;
+    if (cfg_.ftp_require_challenge && ftp) return false;   // FTP login by challenge only  // the clear PIN is switched off (config.json require_challenge)
     const int64_t now = static_cast<int64_t>(monotonic_seconds());
     if (!limiter_.allowed(client, now)) return false;
     const std::string& key = cfg_.api_key;
@@ -174,6 +176,7 @@ bool SafetyGuard::load_or_create_config() {
                 cfg_.auth_secret.clear();
             }
             cfg_.require_challenge = root.boolean("require_challenge", false) && !cfg_.auth_secret.empty();
+            cfg_.ftp_require_challenge = root.boolean("ftp_require_challenge", false) && !cfg_.auth_secret.empty();
             if (!is_pin(cfg_.api_key)) {
                 cfg_.api_key = generate_api_key();
                 save_config();
@@ -214,6 +217,7 @@ bool SafetyGuard::save_config() const {
         "  \"default_user_id\": " + std::to_string(cfg_.default_user_id) + ",\n"
         + (cfg_.auth_secret.empty() ? std::string() : "  \"auth_secret\": \"" + cfg_.auth_secret + "\",\n") +
         "  \"require_challenge\": " + std::string(cfg_.require_challenge ? "true" : "false") + ",\n"
+        "  \"ftp_require_challenge\": " + std::string(cfg_.ftp_require_challenge ? "true" : "false") + ",\n"
         "  \"api_key\": \"" + cfg_.api_key + "\"\n"
         "}\n";
     int fd = open(kConfigPath, O_WRONLY | O_CREAT | O_TRUNC, 0600);

@@ -127,7 +127,32 @@ class FakeBinary:
         c.close()
 
 
+class FakeFtp:
+    def __init__(self):
+        self.sent = []
+
+    def sendcmd(self, cmd):
+        self.sent.append(cmd)
+        return "200 " + "ab" * 16 if cmd == "SITE CHALLENGE" else "230 ok"
+
+    def login(self, user, pw):
+        self.sent.append(f"LOGIN {user} {pw}")
+
+
 class StrongSecret(unittest.TestCase):
+    def test_ftp_login_by_challenge(self):
+        f = FakeFtp()
+        PS5Client("127.0.0.1", PIN, secret=SECRET).ftp_login(f)
+        nonce = "ab" * 16
+        self.assertEqual(f.sent[0], "SITE CHALLENGE")
+        self.assertEqual(f.sent[2], f"PASS r:{nonce}:{challenge_mac(SECRET, nonce, 'FTP', '/')}")
+        self.assertNotIn(PIN, " ".join(f.sent))
+
+    def test_ftp_login_by_pin_by_default(self):
+        f = FakeFtp()
+        PS5Client("127.0.0.1", PIN).ftp_login(f)
+        self.assertEqual(f.sent, [f"LOGIN anonymous {PIN}"])
+
     def test_secret_implies_challenge_login_and_is_the_key(self):
         c = PS5Client("127.0.0.1", PIN, secret=SECRET)
         self.assertTrue(c.challenge_login)
