@@ -1,4 +1,5 @@
 #include "vfs_save.hpp"
+#include <vector>
 #include "backup_policy.hpp"
 #include <ctype.h>
 #include "safety.hpp"
@@ -35,10 +36,11 @@ static bool copy_file_simple(const std::string& src, const std::string& dst) {
         close(in_fd);
         return false;
     }
-    char buf[32768];
+    std::vector<char> bufv(32768);   // heap: a client thread's stack is small
+    char* const buf = bufv.data();
     ssize_t n;
     bool ok = true;
-    while ((n = read(in_fd, buf, sizeof(buf))) > 0) {
+    while ((n = read(in_fd, buf, bufv.size())) > 0) {
         if (write(out_fd, buf, static_cast<size_t>(n)) != n) {
             ok = false;
             break;

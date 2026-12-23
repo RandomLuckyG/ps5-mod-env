@@ -161,7 +161,7 @@ MemEngine& MemEngine::instance() {
 
 void MemEngine::start() {
     if (running_.exchange(true)) return;
-    pthread_create(&freeze_tid_, nullptr, freeze_thread_fn, this);
+    create_thread(&freeze_tid_, freeze_thread_fn, this, kBackgroundStackBytes);
 }
 
 void MemEngine::stop() {
