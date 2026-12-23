@@ -5,9 +5,9 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.1.2] - 2026-12-23
+## [1.1.1] - 2026-12-23
 
-Stability release, no new features. Console results for this exact build are in `PLAN.md` (Part 1 section).
+The first 1.1.1 beta (2026-12-22) was replaced by this build, which adds the stability changes below (no new features). Console results for this exact build are in `PLAN.md` (Part 1 section).
 
 ### Changed
 - Snapshot scans (`mode=unknown`): the default disk cap is **64 MB** (was 512 MB; only 64 MB was ever run on a console). `snapshot_cap_mb` still raises it (hard max 2 GB).
@@ -16,15 +16,15 @@ Stability release, no new features. Console results for this exact build are in 
 - Every daemon thread now has an explicit stack size (1 MB for HTTP, binary and FTP client threads, 512 KB for background threads); the 32 KB copy buffer of the save backup is on the heap.
 - Save backup: a backup whose files are identical to the newest earlier backup is not kept; the earlier backup's folder is returned and `unchanged: true` is set. Only the copy made in that call is removed; existing backups are never deleted.
 
-### Fixed
+### Fixed (since the first beta)
 - `RangeSet` lookup in `src/scan_snapshot.hpp` mixed `uint64_t` and `unsigned long long` in a `std::pair`; it compiled on Windows and failed on Linux CI.
-- Documentation: lines that still said "not verified" for things that were verified on Stormboy (see the 1.1.1 notes below).
+- Documentation: lines that still said "not verified" for things that were verified on Stormboy (see the notes below).
 
 ### Known limits
 - A kernel memory read that blocks forever cannot be interrupted from user space. The time limit and cancel take effect between chunks; a blocked read keeps the global kernel-memory lock, so every other memory access waits behind it. The one early stall seen in 1.1.1 did not repeat and its cause is unknown.
 - Suggested (not implemented, nothing is deleted automatically): keep the newest N backups per title (for example 10) and offer an explicit, owner-confirmed cleanup call.
 
-## [1.1.1] - 2026-12-22
+### Earlier 1.1.1 beta (2026-12-22)
 
 Console verification of this release (Stormboy, firmware 13.60) is recorded step by step in `PLAN.md`; what is still unverified is listed in the README ("Still to verify on a console").
 
@@ -44,11 +44,11 @@ Console verification of this release (Stormboy, firmware 13.60) is recorded step
 
 ### Fixed (stage 1)
 - JSON: a non-empty request body that is not valid JSON now returns `400 E_BAD_JSON` (error offset in the hint) instead of being treated as `{}`. Empty bodies and `/fs` are unchanged. **Console:** the live suite passed with it; no separate bad-JSON call was recorded.
-- FTP: `STOR` writes `<file>.part.<token>`, checks free space and the `ALLO` size, fsyncs and renames; any failure returns 426/451/452/550, removes the partial file and keeps the old one. `RETR` read/send errors return 426 instead of 226. Stale `.part` files (>1 h) are removed when the directory is next written and at the first FTP connection after start. `REST` resume still writes in place. Limit: without `ALLO`, a clean early close cannot be told from a finished upload. **Not verified on a console** **Verified on Stormboy (2026-12-22):** `ftp_integrity_live.py --yes` passed (complete upload, reset and early close keep the old file, no `.part` left).
+- FTP: `STOR` writes `<file>.part.<token>`, checks free space and the `ALLO` size, fsyncs and renames; any failure returns 426/451/452/550, removes the partial file and keeps the old one. `RETR` read/send errors return 426 instead of 226. Stale `.part` files (>1 h) are removed when the directory is next written and at the first FTP connection after start. `REST` resume still writes in place. Limit: without `ALLO`, a clean early close cannot be told from a finished upload. **Verified on Stormboy (2026-12-22):** `ftp_integrity_live.py --yes` passed (complete upload, reset and early close keep the old file, no `.part` left).
 
 - Plugin loader: `manual_map_elf` now parses the plugin through `src/elf_validate.hpp` (header, program headers, PT_LOAD ranges incl. `p_filesz > p_memsz` and overflow, dynamic and relocation tables, symbol/string indexes, section headers) **before** allocating in the game, and releases the game allocation when loading fails before `module_start` runs (never after). Tested with a malformed-ELF corpus, every truncation and a 40,000-iteration mutation fuzz under ASan/UBSan. **Verified on Stormboy:** two corrupt plugins were rejected with `E_ELF_INVALID`; `hello.sprx` loaded.
 
-- Scans: `mode=unknown` now snapshots all scannable memory into a temp file under `/data/ps5_mod_env/scan/` (disk cap 512 MB by default via `snapshot_cap_mb`, hard max 2 GB, 256 MB of free space always kept), refines it in chunks against live memory, and switches to the in-memory list once <= 500,000 candidates remain. Exact/range scans keep the 500,000-candidate list. `/scan/value` now reports `truncated`, `engine`, `scanned_bytes`, `scannable_bytes`, `cap_bytes`. The file is deleted on reset, a new scan, shutdown and at the next start. Device-memory guard unchanged. **Not verified on a console** **Verified on Stormboy only up to a 64 MB cap** (the 512 MB default was never run; v1.1.2 lowers it to 64 MB).
+- Scans: `mode=unknown` now snapshots all scannable memory into a temp file under `/data/ps5_mod_env/scan/` (disk cap 512 MB by default via `snapshot_cap_mb`, hard max 2 GB, 256 MB of free space always kept), refines it in chunks against live memory, and switches to the in-memory list once <= 500,000 candidates remain. Exact/range scans keep the 500,000-candidate list. `/scan/value` now reports `truncated`, `engine`, `scanned_bytes`, `scannable_bytes`, `cap_bytes`. The file is deleted on reset, a new scan, shutdown and at the next start. Device-memory guard unchanged. **Verified on Stormboy only up to a 64 MB cap** (the 512 MB default was never run; this build lowers it to 64 MB).
 
 - Save backup: the automatic first-write backup no longer reports success when it failed. A failed backup is retried (every 60 s at most) instead of being marked done, copy errors (disk full) count as failures, "no save data" is not a failure, and every successful write/patch/inject response carries `backup_warning` while the title is not covered. The write still proceeds (the backup is a safety net, not a gate). **Verified on Stormboy:** the automatic backup was created and the failure path produced the warning (via `backup_root`).
 

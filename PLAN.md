@@ -18,7 +18,7 @@ Update the **Status** table and the **Log** at the end after every stage.
 
 ## Status (updated at the v1.1.1 release, 2026-12-22)
 
-> **Status note (v1.1.2 docs pass):** every "NOT VERIFIED ON CONSOLE" marker in the stage sections below was written before the console sessions. The console sections further down ("Console session ...") and "Final state at v1.1.1" are the current truth: the live suite, `compat_check`, FTP integrity, mod packages, the 64 MB snapshot scan, plugins `hello`/`probe`, the save backup and its warning, and the crash mapper were all run on Stormboy. Still unverified: see the list in "Final state".
+> **Status note (v1.1.1 docs pass):** every "NOT VERIFIED ON CONSOLE" marker in the stage sections below was written before the console sessions. The console sections further down ("Console session ...") and "Final state at v1.1.1" are the current truth: the live suite, `compat_check`, FTP integrity, mod packages, the 64 MB snapshot scan, plugins `hello`/`probe`, the save backup and its warning, and the crash mapper were all run on Stormboy. Still unverified: see the list in "Final state".
 
 All stages are merged into `main` and released as **v1.1.1**. The list of what is still unverified is at the end of this file ("Final state").
 
@@ -42,7 +42,7 @@ recorded: owner left it blank): daemon builds with the SDK without warnings; `te
 2 skipped; unauthenticated 10 MB `PUT` rejected with 401 before the body is read; authenticated
 300 KB `PUT` works; 5 wrong PINs lock the client, the correct PIN works again after ~60 s.
 **Not verified:** per-IP isolation (needs a second host); the GitHub Actions workflow has never run
-(needs a push); `compat_check.py` (needs a running game). *Later: CI ran on GitHub (first Linux run failed on a type mix in `scan_snapshot.hpp`, fixed in 1.1.2); `compat_check.py` passed on Stormboy; per-IP isolation is still untested.*
+(needs a push); `compat_check.py` (needs a running game). *Later: CI ran on GitHub (first Linux run failed on a type mix in `scan_snapshot.hpp`, fixed in 1.1.1); `compat_check.py` passed on Stormboy; per-IP isolation is still untested.*
 Files: `.github/workflows/ci.yml`, `src/path_policy.hpp`, `src/attempt_limiter.hpp`, `tests/`,
 `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `.clang-format`, `.editorconfig`,
 `pyproject.toml`, edits in `net_server.*`, `safety.*`, `ftp_server.cpp`, `ps5_ai_bridge.py`, README.
@@ -673,7 +673,7 @@ Still to verify on a console (same list as the README):
 Not planned (owner decisions): Lua runtime (postponed), plugin-to-daemon hooks (design only), enabling VFS.
 Known leftovers on the console: `.meta`/`.dat` of one old screenshot (outside the write whitelist).
 
-## Part 1: stable v1.1.2 (branch `fix-1.1.2`, 2026-12-23) - PC work done, console tests pending
+## Part 1: stable v1.1.1 (replaces the first beta) (branch `fix-1.1.2`, 2026-12-23) - PC work done, console tests pending
 
 No new features. Done on the PC (tests, ASan/UBSan, ruff all green):
 1. Snapshot scan: default cap 64 MB; time limit (`time_limit_s`, default 60 s, max 600 s); cancel through `/scan/reset`; progress in the log every 5 s; a
@@ -691,7 +691,7 @@ No new features. Done on the PC (tests, ASan/UBSan, ruff all green):
 
 Console results: see the section below once the tests were run (TODO.md lists them). Nothing in this section is claimed to work on a PS5 yet.
 
-### Final ELF for the v1.1.2 console tests
+### Final ELF for the v1.1.1 console tests
 
-Built from source commit `081ade2` (branch `fix-1.1.2`; later commits only touch docs/TODO): `dist/ps5_mod_env.elf`, 1,083,528 bytes,
-SHA-256 `125323d81666e1c0a92344df59015635106f00f54e8cd0527c8db66192095236`. This exact file is the only one to deploy for the Part 1 console tests.
+Built from source commit the commit titled "release as 1.1.1" (branch `fix-1.1.2`; later commits only touch docs/TODO): `dist/ps5_mod_env.elf`, 1,083,528 bytes,
+SHA-256 `461280bac7c7be9e45fd9220dc3a7f30bad0bec6391f8300e6a2cdee1e28f741`. This exact file is the only one to deploy for the Part 1 console tests.
