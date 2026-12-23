@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <string>
 #include <utility>
@@ -21,6 +22,32 @@ namespace ps5mod {
 namespace scansnap {
 
 constexpr size_t kChunkBytes = 256 * 1024;
+
+// Limits and progress of one long scan. It is polled BETWEEN chunks: a read that blocks inside the kernel is not
+// interrupted by it (nothing in user space can interrupt such a call); it only guarantees that a scan that merely
+// reads slowly stops on time, can be cancelled, and reports progress.
+struct Control {
+    std::atomic<bool>* cancel = nullptr;
+    uint64_t deadline_ms = 0;                      // absolute time in now_ms() units, 0 = no limit
+    std::function<uint64_t()> now_ms;
+    std::function<void(const char* phase, uint64_t done, uint64_t total, uint64_t elapsed_ms)> progress;
+    uint64_t progress_every_ms = 5000;
+    uint64_t started_ms = 0, last_progress_ms = 0;
+
+    void start() { if (now_ms) { started_ms = now_ms(); last_progress_ms = started_ms; } }
+    // nullptr = go on, otherwise the reason to stop
+    const char* poll(const char* phase, uint64_t done, uint64_t total) {
+        if (cancel && cancel->load()) return "cancelled";
+        if (!now_ms) return nullptr;
+        const uint64_t t = now_ms();
+        if (deadline_ms && t >= deadline_ms) return "time_limit";
+        if (progress && t - last_progress_ms >= progress_every_ms) {
+            last_progress_ms = t;
+            progress(phase, done, total, t - started_ms);
+        }
+        return nullptr;
+    }
+};
 
 inline size_t value_size(int vid) {
     switch (vid) {
@@ -64,7 +91,8 @@ struct Stats {
     uint64_t scannable_bytes = 0;  // all bytes of the regions that were eligible
     uint64_t scanned_bytes = 0;    // bytes actually stored in the snapshot
     uint64_t cap_bytes = 0;
-    bool truncated = false;        // the cap stopped the snapshot before all regions were stored
+    bool truncated = false;        // the cap, the time limit or a cancel stopped the snapshot before all regions were stored
+    std::string stop_reason;       // "cap", "time_limit", "cancelled" or empty
 };
 
 struct Hit {
@@ -104,7 +132,7 @@ public:
     Snapshot& operator=(const Snapshot&) = delete;
 
     // Stores the regions (in the given order) until the cap is reached. Unreadable chunks are skipped.
-    bool build(const std::vector<Region>& regions, const ReadMem& rd, std::string& err) {
+    bool build(const std::vector<Region>& regions, const ReadMem& rd, std::string& err, Control* ctl = nullptr) {
         discard();
         f_ = fopen(path_.c_str(), "w+b");
         if (!f_) { err = "cannot create snapshot file " + path_; return false; }
@@ -119,7 +147,11 @@ public:
                 size_t len = static_cast<size_t>(std::min<uint64_t>(kChunkBytes, r.second - cur));
                 len -= len % sz_;
                 if (len == 0) break;
-                if (file_bytes + len > stats_.cap_bytes) { stats_.truncated = true; stop = true; break; }
+                if (file_bytes + len > stats_.cap_bytes) { stats_.truncated = true; stats_.stop_reason = "cap"; stop = true; break; }
+                if (ctl) {
+                    const char* why = ctl->poll("snapshot", file_bytes, std::min<uint64_t>(stats_.cap_bytes, stats_.scannable_bytes));
+                    if (why) { stats_.truncated = true; stats_.stop_reason = why; stop = true; break; }
+                }
                 if (!rd(r.first + cur, buf.data(), len)) continue;
                 if (fwrite(buf.data(), 1, len, f_) != len) {
                     err = "write to snapshot file failed (disk full?)";
@@ -141,12 +173,16 @@ public:
     }
 
     // mode: changed|diff|unchanged|increased|decreased|range|exact. Returns false on I/O error.
-    bool refine(const std::string& mode, double a, double b, const ReadMem& rd, std::string& err) {
+    bool refine(const std::string& mode, double a, double b, const ReadMem& rd, std::string& err, Control* ctl = nullptr) {
         if (!f_) { err = "snapshot is not open"; return false; }
         std::vector<uint8_t> oldb(kChunkBytes), newb(kChunkBytes);
         for (const Chunk& c : chunks_) {
             const uint64_t i0 = c.file_off / sz_, n = c.len / sz_;
             if (!any_alive(i0, n)) continue;
+            if (ctl) {
+                const char* why = ctl->poll("refine", c.file_off, stats_.scanned_bytes);
+                if (why) { err = std::string("scan stopped: ") + why; return false; }
+            }
             if (!seek64(c.file_off) || fread(oldb.data(), 1, c.len, f_) != c.len) { err = "snapshot read failed"; return false; }
             if (!rd(c.addr, newb.data(), c.len)) { clear_range(i0, n); continue; }   // memory vanished: drop them
             for (uint64_t k = 0; k < n; ++k) {

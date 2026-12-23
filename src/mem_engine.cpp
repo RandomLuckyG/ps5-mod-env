@@ -880,11 +880,46 @@ static inline double decode_vt(const uint8_t* p, int id) {
     }
 }
 
+// A scan holds scan_mu_ for its whole duration. A second scan does not wait for it (it would pin an HTTP worker
+// thread): it is refused at once. Status reads use pub_stats_ and never touch scan_mu_.
 bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string& vtype,
                            const std::string& val_a, const std::string& val_b,
                            size_t max_results, std::vector<ScanResult>& out, std::string& err,
-                           bool include_device, uint64_t snapshot_cap_bytes) {
+                           bool include_device, uint64_t snapshot_cap_bytes, uint64_t time_limit_s) {
     out.clear();
+    if (pthread_mutex_trylock(&scan_mu_) != 0) {
+        err = "busy: another scan is still running; POST /scan/reset stops it";
+        return false;
+    }
+    scan_cancel_.store(false);
+    constexpr uint64_t kDefaultLimitS = 60, kMaxLimitS = 600;
+    const uint64_t limit_s = time_limit_s ? std::min(time_limit_s, kMaxLimitS) : kDefaultLimitS;
+    scansnap::Control ctl;
+    ctl.cancel = &scan_cancel_;
+    ctl.now_ms = [] { return monotonic_ms(); };
+    ctl.start();
+    ctl.deadline_ms = ctl.started_ms + limit_s * 1000;
+    ctl.progress = [&](const char* phase, uint64_t done, uint64_t total, uint64_t elapsed_ms) {
+        LogHub::instance().push("scan", "INFO", std::string(phase) + ": " + std::to_string(done >> 20) + " of " +
+                                std::to_string(total >> 20) + " MB after " + std::to_string(elapsed_ms / 1000) + " s");
+    };
+    scan_ctl_ = &ctl;
+    const uint64_t t0 = ctl.started_ms;
+    bool ok = scan_value_locked(pid, mode, vtype, val_a, val_b, max_results, out, err, include_device, snapshot_cap_bytes);
+    scan_ctl_ = nullptr;
+    scan_publish();
+    LogHub::instance().push("scan", ok ? "INFO" : "WARN",
+                            std::string("scan ") + mode + (ok ? " done" : (" failed: " + err)) + " in " +
+                            std::to_string((monotonic_ms() - t0)) + " ms" +
+                            (scan_stats_.stop_reason.empty() ? std::string() : (" (stopped: " + scan_stats_.stop_reason + ")")));
+    pthread_mutex_unlock(&scan_mu_);
+    return ok;
+}
+
+bool MemEngine::scan_value_locked(pid_t pid, const std::string& mode, const std::string& vtype,
+                                  const std::string& val_a, const std::string& val_b,
+                                  size_t max_results, std::vector<ScanResult>& out, std::string& err,
+                                  bool include_device, uint64_t snapshot_cap_bytes) {
     DeviceReadsScope dev_scope(true);  // regions are filtered by is_scannable_vma below
     size_t sz = vtype_size(vtype);
     const int vid = vt_id(vtype);
@@ -896,7 +931,7 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
     // in a list (reported as truncated when the cap is hit). "unknown" scans use a disk-backed snapshot
     // (scan_snapshot.hpp) that covers all scannable memory up to a disk cap.
     constexpr size_t kCacheCap = 500000;
-    constexpr uint64_t kDefaultSnapCap = 512ULL << 20;
+    constexpr uint64_t kDefaultSnapCap = 64ULL << 20;   // 64 MB: what was verified on a console (v1.1.2)
     constexpr uint64_t kHardSnapCap = 2048ULL << 20;
     constexpr uint64_t kDiskReserve = 256ULL << 20;
     const size_t want_back = std::min<size_t>(std::max<size_t>(max_results, 64), 4096);
@@ -915,7 +950,6 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
         return r;
     };
 
-    MutexGuard g(&scan_mu_);
     const bool snap_active = snap_ && snap_->open() && scan_pid_ == pid && scan_vtype_ == vtype;
     bool is_refinement = (mode == "changed" || mode == "unchanged" || mode == "increased" ||
                           mode == "decreased" || mode == "diff" ||
@@ -936,7 +970,17 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
             std::string rerr;
             return read_mem(pid, addr, static_cast<uint8_t*>(buf), len, rerr);
         };
-        if (!snap_->refine(mode, target_a, target_b, rd, err)) return false;
+        if (!snap_->refine(mode, target_a, target_b, rd, err)) {
+            // A refinement that was stopped half way would leave the snapshot half refined: drop it.
+            if (err.compare(0, 14, "scan stopped: ") == 0) {
+                scan_stats_.stop_reason = err.substr(14);
+                snap_.reset();
+                scan_cache_.clear();
+                scan_pid_ = -1;
+                err += " (the scan was dropped; start a new one)";
+            }
+            return false;
+        }
         scan_stats_.candidates = snap_->alive();
         std::vector<scansnap::Hit> hits;
         if (snap_->alive() <= kCacheCap) {
@@ -961,8 +1005,18 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
         std::vector<ScanResult> next_cache;
         next_cache.reserve(std::min(scan_cache_.size(), max_results));
         std::vector<uint8_t> cur_bytes(sz);
+        size_t polled = 0;
         for (const auto& prev : scan_cache_) {
             std::string rerr;
+            if (scan_ctl_ && (++polled & 0xFFF) == 0) {
+                if (const char* why = scan_ctl_->poll("refine", polled, scan_cache_.size())) {
+                    scan_stats_.stop_reason = why;
+                    scan_cache_.clear();
+                    scan_pid_ = -1;
+                    err = std::string("scan stopped: ") + why + " (the scan was dropped; start a new one)";
+                    return false;
+                }
+            }
             if (!still_scannable.contains(prev.addr, sz)) continue;
             if (!read_mem(pid, prev.addr, cur_bytes.data(), sz, rerr)) continue;
             double old_v = decode_vt(prev.value.data(), vid);
@@ -1022,13 +1076,14 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
             std::string rerr;
             return read_mem(pid, addr, static_cast<uint8_t*>(buf), len, rerr);
         };
-        if (!snap_->build(regions, rd, err)) {
+        if (!snap_->build(regions, rd, err, scan_ctl_)) {
             snap_.reset();
             scan_pid_ = -1;
             return false;
         }
         const scansnap::Stats& st = snap_->stats();
         scan_stats_.truncated = st.truncated;
+        scan_stats_.stop_reason = st.stop_reason;
         scan_stats_.scanned_bytes = st.scanned_bytes;
         scan_stats_.scannable_bytes = st.scannable_bytes;
         scan_stats_.cap_bytes = st.cap_bytes;
@@ -1051,6 +1106,13 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
         if (truncated) continue;                   // keep counting the size, stop reading
         for (uint64_t cur = v.start; cur < v.end; cur += kChunk) {
             if (scan_cache_.size() >= max_results) { truncated = true; break; }
+            if (scan_ctl_) {
+                if (const char* why = scan_ctl_->poll("scan", scanned, scannable)) {
+                    scan_stats_.stop_reason = why;
+                    truncated = true;
+                    break;
+                }
+            }
             size_t to_read = static_cast<size_t>(std::min<uint64_t>(kChunk, v.end - cur));
             std::string rerr;
             if (!read_mem(pid, cur, buf.data(), to_read, rerr)) continue;
@@ -1074,6 +1136,7 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
         }
     }
     scan_stats_.truncated = truncated;
+    if (truncated && scan_stats_.stop_reason.empty()) scan_stats_.stop_reason = "cap";
     scan_stats_.scanned_bytes = scanned;
     scan_stats_.scannable_bytes = scannable;
     scan_stats_.candidates = scan_cache_.size();
@@ -1083,21 +1146,30 @@ bool MemEngine::scan_value(pid_t pid, const std::string& mode, const std::string
 }
 
 void MemEngine::scan_reset() {
+    scan_cancel_.store(true);          // a running scan stops at its next chunk and releases scan_mu_
     MutexGuard g(&scan_mu_);
+    scan_cancel_.store(false);
     scan_pid_ = -1;
     scan_cache_.clear();
     snap_.reset();   // deletes the snapshot file
     scan_stats_ = ScanStats();
+    scan_publish();
+}
+
+void MemEngine::scan_publish() {
+    MutexGuard g(&stat_mu_);
+    pub_stats_ = scan_stats_;
+    pub_cached_ = snap_ ? static_cast<size_t>(snap_->alive()) : scan_cache_.size();
 }
 
 size_t MemEngine::scan_cached_count() const {
-    MutexGuard g(&scan_mu_);
-    return snap_ ? static_cast<size_t>(snap_->alive()) : scan_cache_.size();
+    MutexGuard g(&stat_mu_);
+    return pub_cached_;
 }
 
 ScanStats MemEngine::scan_last_stats() const {
-    MutexGuard g(&scan_mu_);
-    return scan_stats_;
+    MutexGuard g(&stat_mu_);
+    return pub_stats_;
 }
 
 void MemEngine::scan_cleanup_dir() {

@@ -55,6 +55,7 @@ struct ScanStats {
     uint64_t cap_bytes = 0;          // snapshot disk cap (0 for list scans)
     uint64_t candidates = 0;
     std::string engine = "none";     // "snapshot" (disk spill) or "list"
+    std::string stop_reason;         // "cap", "time_limit", "cancelled" or empty
 };
 
 struct WatchpointHit {
@@ -149,7 +150,8 @@ public:
     bool scan_value(pid_t pid, const std::string& mode, const std::string& vtype,
                     const std::string& val_a, const std::string& val_b,
                     size_t max_results, std::vector<ScanResult>& out, std::string& err,
-                    bool include_device = false, uint64_t snapshot_cap_bytes = 0);
+                    bool include_device = false, uint64_t snapshot_cap_bytes = 0, uint64_t time_limit_s = 0);
+    // Stops a running scan at its next chunk (does not wait for the scan lock first), then clears the scan state.
     void scan_reset();
     size_t scan_cached_count() const;
     ScanStats scan_last_stats() const;
@@ -208,7 +210,17 @@ private:
     std::atomic<bool> running_{false};
     pthread_t freeze_tid_{};
 
-    mutable pthread_mutex_t scan_mu_ = PTHREAD_MUTEX_INITIALIZER;
+    bool scan_value_locked(pid_t pid, const std::string& mode, const std::string& vtype,
+                           const std::string& val_a, const std::string& val_b,
+                           size_t max_results, std::vector<ScanResult>& out, std::string& err,
+                           bool include_device, uint64_t snapshot_cap_bytes);
+    void scan_publish();   // copies the scan numbers under stat_mu_ so status reads never wait for a running scan
+    mutable pthread_mutex_t scan_mu_ = PTHREAD_MUTEX_INITIALIZER;   // held for the whole duration of a scan
+    mutable pthread_mutex_t stat_mu_ = PTHREAD_MUTEX_INITIALIZER;   // short; guards pub_stats_ / pub_cached_
+    std::atomic<bool> scan_cancel_{false};
+    scansnap::Control* scan_ctl_ = nullptr;   // only used while scan_mu_ is held
+    ScanStats pub_stats_;
+    size_t pub_cached_ = 0;
     pid_t scan_pid_ = -1;
     std::string scan_vtype_;
     std::vector<ScanResult> scan_cache_;
