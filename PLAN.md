@@ -709,3 +709,9 @@ Console results: see the section below once the tests were run (TODO.md lists th
 
 Built from `main` at merge commit `6caeda8` (not byte-reproducible; the earlier hash was lost when `dist/` was rebuilt; saved copy `../ps5-mod-env-artifacts/ps5_mod_env_part1_main_6caeda8.elf`): `dist/ps5_mod_env.elf`, 1,083,528 bytes,
 SHA-256 `843c22cad8bd740cf57fc5d2d9fb6aca9474715276ee52c6889a1641258ac084`. This exact file is the only one to deploy for the Part 1 console tests.
+
+### Part 2 item 2 (VFS) and the execute-only hook bug, 2026-12-23 (Stormboy, fw 13.60)
+
+- Crash report (new, daemon-only) for the first hook run: `exception 0xa0020328 (SYSTEM_XO_VIOLATION)`, `fault_rip` = libkernel `open`, `fault_addr` = `open+6`: the 14-byte hook jump `FF 25 00000000 <addr>` reads its address as data from execute-only text. Probably hidden before because an old page-protection write left that page readable. Fixed: `mov r11,imm64; jmp r11` (13 bytes) when the target page has no read bit.
+- Recorder run (hook alive, game survived): 11 `open` calls while "Continue" loaded level 1.
+- Redirect run: first run in a game that had already loaded the level: 0 hits (the game keeps the files open). Fresh launch + hook + Continue: 1 hit, level visibly changed (inverted textures), game alive, hook removed, original bytes identical. Fresh launch without hook: original look.

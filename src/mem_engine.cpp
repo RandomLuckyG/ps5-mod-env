@@ -1,4 +1,5 @@
 #include "mem_engine.hpp"
+#include "hook_encode.hpp"
 #include "x86_prologue.hpp"
 #include "patch_parse.hpp"
 #include <sys/stat.h>
@@ -1680,13 +1681,6 @@ std::vector<CallLogEntry> MemEngine::get_call_log(size_t limit) const {
     return std::vector<CallLogEntry>(call_log_.end() - static_cast<ptrdiff_t>(limit), call_log_.end());
 }
 
-// 14-byte x86-64 absolute indirect jump: FF 25 00 00 00 00 <u64 target>
-static void encode_abs_jmp14(uint8_t out[14], uint64_t target) {
-    out[0] = 0xFF; out[1] = 0x25;
-    out[2] = 0x00; out[3] = 0x00; out[4] = 0x00; out[5] = 0x00;
-    memcpy(out + 6, &target, 8);
-}
-
 bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target_addr, bool is_rva,
                              const std::string& mode, uint64_t detour_or_val, double float_val,
                              HookEntry& out, std::string& err_code, std::string& err_hint) {
@@ -1703,6 +1697,7 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
     uint64_t base = get_image_base(pid);
     uint64_t va = is_rva ? (base + target_addr) : target_addr;
     std::vector<uint8_t> patch;
+    bool patch_xo = false;
     uint64_t tramp = 0;
 
     if (mode == "ret_int") {
@@ -1730,8 +1725,19 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
         if (!alloc_private_trampoline(pid, 16384, tramp, err_code, err_hint)) {
             return false;
         }
-        patch.resize(14);
-        encode_abs_jmp14(patch.data(), detour_or_val);
+        // Execute-only target (VMA without the read bit): the jump must not read its operand from the code.
+        for (const auto& v : get_vm_map(pid)) {
+            if (va >= v.start && va + 14 <= v.end) { patch_xo = (v.prot & 1) == 0 && (v.prot & 4) != 0; break; }
+        }
+        if (patch_xo) {
+            patch.resize(13);
+            hookenc::xo_jmp13(patch.data(), detour_or_val);
+            LogHub::instance().push("daemon", "INFO", "Hook at " + hex_u64(va) +
+                                    ": execute-only code, using mov r11,imm64 / jmp r11 (clobbers r11)");
+        } else {
+            patch.resize(14);
+            hookenc::abs_jmp14(patch.data(), detour_or_val);
+        }
     }
 
     std::vector<uint8_t> orig(patch.size());
@@ -1747,12 +1753,12 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
         // boundary (14 bytes often cut one in half: the jump back would then land inside it and crash the game), and
         // none of those instructions may depend on its own address. When the decoder does not know the code it
         // falls back to the old behaviour (exactly 14 bytes) and logs a warning.
-        size_t stolen = 14;
+        size_t stolen = patch.size();
         uint8_t window[48];
         std::string verr;
         if (read_mem(pid, va, window, sizeof(window), verr)) {
             size_t n = 0;
-            x86p::Kind k = x86p::stolen_length(window, sizeof(window), 14, n);
+            x86p::Kind k = x86p::stolen_length(window, sizeof(window), patch.size(), n);
             if (k == x86p::Kind::Ok) {
                 stolen = n;
             } else if (k == x86p::Kind::PositionDependent) {
@@ -1771,7 +1777,7 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
         } else {
             memcpy(tramp_code.data(), window, stolen);
         }
-        encode_abs_jmp14(tramp_code.data() + stolen, va + stolen);
+        hookenc::abs_jmp14(tramp_code.data() + stolen, va + stolen);
         std::string werr;
         if (!write_mem_raw(pid, tramp, tramp_code.data(), tramp_code.size(), werr)) {
             err_code = "E_MEM_WRITE";
