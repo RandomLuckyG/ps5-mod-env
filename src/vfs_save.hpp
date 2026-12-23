@@ -30,7 +30,10 @@ public:
     // Save backup & restore
     // Test aid, set once at start from the config (validated by effective_backup_root); backups only.
     static void set_backup_root(const std::string& root);
-    bool backup_save(const std::string& title_id, std::string& backup_dir_out, std::string& err);
+    // `unchanged` (optional) is set when the save is identical to the newest earlier backup: that backup's folder is
+    // returned and the copy made now is removed (only that fresh copy; existing backups are never deleted).
+    bool backup_save(const std::string& title_id, std::string& backup_dir_out, std::string& err,
+                     bool* unchanged = nullptr);
     bool restore_save(const std::string& title_id, const std::string& snapshot_name, std::string& err);
     std::vector<std::string> list_backups(const std::string& title_id) const;
 

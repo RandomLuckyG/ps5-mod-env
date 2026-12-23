@@ -59,8 +59,9 @@ bool handle_vfs_save(const HttpRequest& req, const JsonVal& jbody, HttpResponse&
 
     if (req.method == "POST" && req.path == "/save/backup") {
         std::string dir, err;
-        bool ok = VfsSaveManager::instance().backup_save(jbody.str("title_id", ""), dir, err);
-        resp.body = ok ? ok_resp("{\"backup_dir\":" + json_str(dir) + "}") : err_resp("E_SAVE_BACKUP", err);
+        bool same = false;
+        bool ok = VfsSaveManager::instance().backup_save(jbody.str("title_id", ""), dir, err, &same);
+        resp.body = ok ? ok_resp("{\"backup_dir\":" + json_str(dir) + ",\"unchanged\":" + (same ? "true" : "false") + "}") : err_resp("E_SAVE_BACKUP", err);
         return true;
     }
     if (req.method == "POST" && req.path == "/save/restore") {
