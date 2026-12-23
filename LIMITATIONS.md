@@ -19,7 +19,6 @@ Status words: **by design** (will not change), **not possible** (explained), **u
 | 9 | Network watch: a long outage and the "daemon stops answering on its own port" case were never run | untested | Switch the console's network off for about two minutes with the daemon running; the second case cannot be caused on purpose. |
 | 10 | A game process stuck after `/console/kill` and `E_LOADER_NOT_READY` seen once or twice | likely cause fixed, never reproduced | The alive check counted a zombie as alive; it now uses the process state, kill waits and escalates. If it happens again: note `GET /logs`, `GET /proc/active` and the process state in the error text. |
 | 11 | The page-protection fallback of the memory reader (execute-only pages) never ran on a console | unproven | The normal kernel read always succeeded first. Reading 33 execute-only mappings left their protection unchanged. |
-| 12 | PKG install: only a PS4 package was installed; a PS5 (PPSA) package was never tested | untested | Install one through `POST /pkg/install`. |
 | 13 | Firmware and consoles: everything was tested on firmware 13.60, one console, two games | untested elsewhere | Outside testers on other firmware versions and titles. |
 | 14 | Lua scripting | postponed | `docs/LUA_DESIGN.md` (design only, no runtime). |
 
