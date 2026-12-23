@@ -177,8 +177,8 @@ bool SafetyGuard::load_or_create_config() {
             }
             cfg_.require_challenge = root.boolean("require_challenge", false) && !cfg_.auth_secret.empty();
             cfg_.ftp_require_challenge = root.boolean("ftp_require_challenge", false) && !cfg_.auth_secret.empty();
-            cfg_.vfs_apply = root.boolean("vfs_apply", false);
-            cfg_.plugin_hooks = root.boolean("plugin_hooks", false);
+            cfg_.vfs_apply = root.boolean("vfs_apply", PS5_MOD_ENV_OPTIN_DEFAULT);
+            cfg_.plugin_hooks = root.boolean("plugin_hooks", PS5_MOD_ENV_OPTIN_DEFAULT);
             if (!is_pin(cfg_.api_key)) {
                 cfg_.api_key = generate_api_key();
                 save_config();

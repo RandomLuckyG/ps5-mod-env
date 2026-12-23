@@ -527,7 +527,7 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     }
 
     if (req.method == "GET" && req.path == "/health") {
-        resp.body = ok_resp("{\"status\":\"up\",\"version\":" + json_str(PS5_MOD_ENV_VERSION) +
+        resp.body = ok_resp("{\"status\":\"up\",\"version\":" + json_str(PS5_MOD_ENV_VERSION) + ",\"flavor\":" + json_str(PS5_MOD_ENV_FLAVOR) +
                             ",\"http_port\":" + std::to_string(http_port_) +
                             ",\"bin_port\":" + std::to_string(bin_port_) +
                             ",\"ftp_port\":" + std::to_string(FtpServer::instance().active_port()) + "}");

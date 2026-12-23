@@ -8,6 +8,9 @@ versions follow [SemVer](https://semver.org/).
 ## [1.2.0] - 2026-12-23
 
 ### Added
+- Firmware check that runs on the console itself and writes `/data/ps5_mod_env/firmware_check.txt` (24 checks, each failure with its likely cause). Endpoints `POST /tester/run` and `GET /tester/report`, WebUI card "Firmware check" on the Logs page. Console-tested on 13.60 only.
+- Tester build (`make tester` gives `dist/ps5_mod_env_tester.elf`): opt-in features on by default and the check runs by itself after start and after a game starts. `/health` reports the build as `flavor`.
+- `docs/FIRMWARE_COMPATIBILITY.md`: what depends on the firmware, how to run the tester, how to read the log.
 - **WebUI:** cards for file redirects (VFS status, Apply, Remove the hook), plugin hooks (state, Remove all) and the last crash report; new screenshots; `host/tests/webui_check.mjs` drives headless Chrome through login, a wrong PIN and all six pages against a console (22 checks passed on Stormboy and Wukong).
 - **Plugin hooks (opt-in, `"plugin_hooks": true`):** `ps5mod_hook_ret_int` / `ps5mod_hook_remove` now work through the daemon (request files, per-plugin limit of 64, only for plugins the daemon injected, only inside the game image, hooks dropped when the game exits); `GET /plugin_hooks/status`, `POST /plugin_hooks/clear`; `PS5MOD_CAP_HOOKS` is set. Console-tested on Stormboy (16 checks).
 

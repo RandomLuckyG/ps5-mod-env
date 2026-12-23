@@ -69,6 +69,8 @@ Traffic is not encrypted: use it on a network you trust. Five wrong PINs from on
 
 ## ✅ Verified on hardware (v1.1.0 baseline, extended in v1.1.1)
 
+**Other firmwares:** only 13.60 has been tested. A tester build (`make tester`, `dist/ps5_mod_env_tester.elf`) runs a quick check on the console and saves a log you can send back; see [docs/FIRMWARE_COMPATIBILITY.md](docs/FIRMWARE_COMPATIBILITY.md).
+
 Tested on firmware 13.60: process/module/memory maps, read/write/freeze, value, AOB and pointer scans, private executable pages and remote calls, hardware watchpoints, breakpoints, single-step, patch probe/rollback, XML patch loading, hooks, plugin injection, suspend/resume/restart, save backup and restore, sending payloads, console reboot and shutdown, the virtual controller (including hands-free screenshots), FTP, WebUI and the MCP bridge. A **PS4 PKG (base + update) was installed from the host** with `ps5_pkg_install` and then launched.
 
 ### Title compatibility (CUSA = PS4, PPSA = PS5)

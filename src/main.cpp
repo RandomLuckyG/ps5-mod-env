@@ -122,7 +122,7 @@ int main(int argc, char* argv[]) {
         kernel_set_ucred_caps(me, kCaps);
     }
 
-    klog_puts("[ps5_mod_env] Starting standalone PS5 modding daemon v" PS5_MOD_ENV_VERSION);
+    klog_puts("[ps5_mod_env] Starting standalone PS5 modding daemon v" PS5_MOD_ENV_VERSION " (" PS5_MOD_ENV_FLAVOR " build)");
 
     ps5mod::LogHub::instance().start();
     int name_rc = set_process_name();

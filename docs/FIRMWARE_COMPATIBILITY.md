@@ -1,0 +1,51 @@
+# Firmware compatibility
+
+**Verified on a console: firmware 13.60 only** (PS4 and PS5 titles, kstuff + shadowmount+). On every other firmware the
+daemon has not been run by the author, so nothing below is a claim that it works there. The tester build and its log
+exist to turn "unknown" into "verified" quickly.
+
+## What depends on the firmware
+
+| Area | Depends on | Risk on other firmwares |
+|---|---|---|
+| Kernel memory path, process list, VM maps, app info | Kernel offsets in ps5-payload-sdk (the SDK table covers 1.00 to 14.22, an entry existing is not proof it is right) | Medium. If an offset is wrong, these fail first; the check shows it |
+| Remote call, hooks, breakpoints, watchpoints, backtrace, plugin injection | ptrace through kstuff | High. Needs a kstuff version that supports the firmware; without it memory read/write still works |
+| Launch / kill / suspend games, PKG install | Sony libraries resolved by name at run time (libSceSystemService, libSceAppInstUtil) | Low to medium. A missing name makes only that feature report "unavailable" |
+| Virtual pad, user service | Libraries linked into the payload (ScePad, SceUserService) | Medium. A missing import could stop the payload from loading at all |
+| Crash reports | Format of the kernel crash dump (checked on 13.60 only) | Medium. Reports may be empty or partly parsed |
+| Hook encoder | libkernel text protection (execute-only or readable) read at run time | Low |
+| FTP, HTTP, binary servers, config, WebUI, mods, VFS redirects | Only normal file and socket calls | Low |
+
+`install from an app folder` (sceAppInstUtilAppInstallTitleDir) is **not available on 13.60 either**; the daemon reports it as unavailable.
+
+## The tester ELF
+
+Build: `make tester` gives `dist/ps5_mod_env_tester.elf`. It is the normal daemon with two differences: the opt-in features
+(`vfs_apply`, `plugin_hooks`) default to on, and it runs the firmware check by itself.
+
+1. Send the ELF to port 9021 as usual and wait about 50 seconds.
+2. About 15 seconds after start the daemon runs **part 1** (no game needed, a few seconds) and shows a toast with the result.
+3. Start one game. About 25 seconds after it appears the daemon runs **part 2** (game memory, a remote call into the game,
+   a hook on a private page of the daemon's own, hook removal) and shows a second toast. The game's own code is not changed.
+4. The log is `/data/ps5_mod_env/firmware_check.txt`. Get it by FTP (port 1337, anonymous, the PIN as password) or from the
+   WebUI Logs page (card "Firmware check"). `GET /tester/report` returns the same text; `POST /tester/run` runs it again.
+   Every build (also the normal release) has the endpoint and the card.
+5. Send the log together with the exact firmware, the jailbreak and the kstuff version.
+
+The log never contains the console address or the PIN. Each failed line is followed by its likely cause, and the end of the
+log lists all problems with their likely causes.
+
+## How to read the log
+
+- Failures in the first block (kernel memory path, process list, VM map, module lookup): the SDK offsets for that firmware
+  are the likely cause. Nothing that touches games will be reliable.
+- Failures only in "private executable page", "remote call", "hook": kstuff is missing or does not support that firmware.
+  Memory read/write, FTP, WebUI and mods that only write memory still work.
+- Failures in "launch / close games" or "PKG install": Sony renamed or removed a function; only that feature is lost.
+- All lines PASS on firmware X means the daemon's own functions work there. It still is not the same as testing every
+  feature with a real game, and the author has not done that for X.
+
+## Result on 13.60 (author's console, 2026-12-23)
+
+Tester build 1.2.0 on a PS5 title (PPSA, kstuff + shadowmount+): **24 passed, 0 failed, 0 skipped**. Details of each
+feature test are in the changelog and `docs/FIXED_LIMITATIONS.md`. Other firmwares: **not tested**.

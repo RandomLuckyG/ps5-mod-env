@@ -96,6 +96,8 @@ POST /scan/value
 * /selftest/run
 POST /sprx/inject
 GET /sprx/list
+* /tester/report
+* /tester/run
 POST /vfs/add
 POST /vfs/apply
 GET /vfs/list

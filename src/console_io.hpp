@@ -70,6 +70,7 @@ public:
     bool shutdown_console(std::string& err);
     std::string list_installed_apps_json() const;
     bool install_pkg(const std::string& pkg_path, std::string& err, const std::string& ex_uri = "", const std::string& content_id = "");
+    static bool sony_function_present(int group, const char* sym);
     bool install_title_dir(const std::string& title_id, const std::string& base_dir, std::string& err);
     bool send_local_payload(const std::string& payload_path, uint16_t port, uint16_t& used_port_out, std::string& err);
     std::string get_storage_json() const;

@@ -6,6 +6,7 @@
 #include "net_server.hpp"
 #include "injector.hpp"
 #include "mem_engine.hpp"
+#include "firmware_check.hpp"
 #include "log_hub.hpp"
 #include "safety.hpp"
 
@@ -299,6 +300,7 @@ void ConsoleIO::watchdog_loop() {
         PluginHooks::instance().poll();   // hook requests of injected plugins (off unless config plugin_hooks)
         ProcInfo game;
         bool has_game = MemEngine::instance().get_active_game(game);
+        FirmwareCheck::instance().tick(has_game, has_game ? game.pid : -1);   // tester build only
         if (has_game) {
             // Auto-apply XML patches a few seconds after a new game process appears (if enabled in config.json)
             static pid_t auto_pid = -1;
@@ -364,6 +366,12 @@ static void* g_sys_svc_h = nullptr;
 static void* g_app_inst_h = nullptr;
 static const char* kSysSvcSprx  = "libSceSystemService.sprx";
 static const char* kAppInstSprx = "libSceAppInstUtil.sprx";
+
+// Same lookup the daemon uses for launch/kill/install; used by the firmware check. group: 0 = system service, 1 = app install.
+bool ConsoleIO::sony_function_present(int group, const char* sym) {
+    return group == 0 ? resolve_mod_fn<void*>(g_sys_svc_h, kSysSvcSprx, sym) != nullptr
+                      : resolve_mod_fn<void*>(g_app_inst_h, kAppInstSprx, sym) != nullptr;
+}
 
 // Wait until the process has really left (a zombie counts as gone). Returns true when it is gone.
 static bool wait_process_gone(pid_t pid, int timeout_ms) {

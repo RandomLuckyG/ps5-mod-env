@@ -256,6 +256,12 @@ img.shot{width:100%;border-radius:8px;margin-top:12px;display:none}
 
   <section id="logs">
     <div class="card">
+      <h2>Firmware check</h2>
+      <p class="hint">Quick self-check that runs on the console (about 10 seconds). Start a game first to include the game tests. The same text is saved to /data/ps5_mod_env/firmware_check.txt.</p>
+      <div class="row"><button onclick="fwRun()">Run check</button><button onclick="fwLoad()">Show last report</button></div>
+      <pre id="fwBox" class="empty">Not run yet.</pre>
+    </div>
+    <div class="card">
       <h2>Last crash report</h2>
       <p class="hint">Read from the kernel's own crash dump when a game dies: signal, fault address, registers and the module that holds the address.</p>
       <div id="crashBox" class="empty">Loading...</div>
@@ -461,6 +467,8 @@ async function loadPlugHooks(){
   $('phClearBtn').disabled=!s.enabled||!(s.plugins||[]).length;
 }
 async function plugHooksClear(){if(!confirm('Remove every hook that plugins installed?'))return;const r=await api('/plugin_hooks/clear',{});if(r.ok)toast('Removed '+r.data.removed+' hook(s)');loadPlugHooks()}
+async function fwRun(){$('fwBox').textContent='Running...';const r=await api('/tester/run',{});if(r.ok){$('fwBox').textContent=r.data.report;toast(r.data.summary)}else $('fwBox').textContent='Failed.'}
+async function fwLoad(){const r=await api('/tester/report',undefined,'GET',true);$('fwBox').textContent=(r.ok&&r.data.report)||'Nothing yet.'}
 async function loadCrash(){
   const r=await api('/console/crash',undefined,'GET',true),c=r.data||{};
   if(!r.ok){$('crashBox').textContent='Not available.';return}

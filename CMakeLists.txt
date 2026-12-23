@@ -19,6 +19,7 @@ set(SOURCES
     src/vfs_save.cpp
     src/vfs_apply.cpp
     src/plugin_service.cpp
+    src/firmware_check.cpp
     src/console_io.cpp
     src/selftest.cpp
     src/ftp_server.cpp
