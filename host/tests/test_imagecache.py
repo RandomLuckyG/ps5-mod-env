@@ -33,6 +33,8 @@ class FakeClient:
             self.reads.append((addr, body["size"]))
             off = addr - 0x400000
             return {"ok": True, "data": {"hex": self.image[off:off + body["size"]].hex()}}
+        if path.startswith("/proc/vmmap"):
+            return {"ok": True, "data": {"vmas": getattr(self, "vmas", [])}}
         return {"ok": False}
 
 
@@ -99,6 +101,55 @@ class ImageCacheTests(unittest.TestCase):
         c = FakeClient(info={"pid": 0})
         self.assertEqual(imagecache.scan_active(c, "00")["code"], "E_NO_ACTIVE_GAME")
         self.assertEqual(c.dumps, 0)
+
+class CodeDataTests(ImageCacheTests):
+    VMAS = [{"start": "0x400000", "end": "0x401800", "prot": 5},      # code: 0x0000-0x1800
+            {"start": "0x401800", "end": "0x402800", "prot": 3},      # writable data: 0x1800-0x2800
+            {"start": "0x500000", "end": "0x501000", "prot": 3}]      # outside the image: ignored
+
+    def test_volatile_ranges(self):
+        self.assertEqual(imagecache.volatile_ranges(self.VMAS, 0x400000, len(IMAGE)), [[0x1800, 0x2800]])
+        merged = imagecache.volatile_ranges([{"start": "0x400000", "end": "0x400100", "prot": 3},
+                                             {"start": "0x400100", "end": "0x400200", "prot": 3},
+                                             {"start": "0x400200", "end": "0x400300", "prot": 7}], 0x400000, 0x1000)
+        self.assertEqual(merged, [[0, 0x200]])   # writable+executable (RWX) counts as code
+
+    def test_stable_hash_ignores_writable_bytes(self):
+        a, b = Path(self.tmp.name) / "a.bin", Path(self.tmp.name) / "b.bin"
+        a.write_bytes(IMAGE)
+        changed = bytearray(IMAGE)
+        changed[0x1900] ^= 0xFF                                        # inside the writable range
+        b.write_bytes(bytes(changed))
+        r = [[0x1800, 0x2800]]
+        self.assertEqual(imagecache.stable_sha256(a, r), imagecache.stable_sha256(b, r))
+        changed[0x100] ^= 0xFF                                         # in code: must change the hash
+        b.write_bytes(bytes(changed))
+        self.assertNotEqual(imagecache.stable_sha256(a, r), imagecache.stable_sha256(b, r))
+
+    def test_scan_separates_code_and_data(self):
+        c = FakeClient()
+        c.vmas = self.VMAS
+        code = imagecache.scan_active(c, "10 11 12")                    # pattern occurs every 256 bytes
+        self.assertTrue(all(h["region"] == "code" and not h.get("snapshot") for h in code["hits"]))
+        self.assertTrue(all(int(h["offset"], 16) < 0x1800 for h in code["hits"]))
+        self.assertGreater(code["skipped_data_hits"], 0)
+        both = imagecache.scan_active(c, "10 11 12", include_data=True)
+        data = [h for h in both["hits"] if h["region"] == "data"]
+        self.assertTrue(data and all(h["snapshot"] for h in data))
+
+    def test_cache_survives_a_change_in_writable_data_only(self):
+        c = FakeClient()
+        c.vmas = self.VMAS
+        imagecache.scan_active(c, "10 11 12")
+        key = imagecache.cache_key(c.info)
+        img = imagecache.IMAGE_CACHE / (key + ".bin")
+        data = bytearray(img.read_bytes())
+        data[0x1900] ^= 0xFF
+        img.write_bytes(bytes(data))
+        self.assertIsNotNone(imagecache.cached_image(c.info))           # data changed: still valid
+        data[0x100] ^= 0xFF
+        img.write_bytes(bytes(data))
+        self.assertIsNone(imagecache.cached_image(c.info))              # code changed: dump again
 
 
 if __name__ == "__main__":
