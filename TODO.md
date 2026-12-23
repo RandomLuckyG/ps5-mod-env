@@ -68,3 +68,10 @@ ELF: `ps5_mod_env_part1_fix_ea7e9c0.elf`, 1,083,528 bytes, SHA-256 `f6d7745d8f1f
 - Black Myth: Wukong (PPSA23226): save backup, live suite, compat_check 19/20 (dump skipped on purpose): all passed.
 - Bug found and fixed on the console: 1 MB client-thread stacks (the build of main `6caeda8`) broke the daemon after the second 64 MB scan, 3 runs of 3; first 1.1.1 beta 5/5, default stack 5/5, 4 MB 5/5. Exact cause unknown.
 - Unknown / open: one compat_check `watchpoint/set` E_NET early on (not reproduced, 3 later passes); the live suite failed 2 checks when started within seconds of a deploy (daemon answers /health before system queries work; passed on repeat); several old daemon copies stay alive on the console until a reboot; the first console crash (whole console unreachable during scan 2) was probably the same bug but is not proven.
+
+## Part 2 console results (2026-12-23, Stormboy CUSA14233, fw 13.60)
+ELF from `review-fixes` `787296a`: `ps5_mod_env_review_fixes_787296a.elf`, SHA-256 `e9c48f0d391660bb36a0e05ccdd5a1962861aa33dc27535053cc9cdeeb36ada8`.
+- Experiment 6 (challenge login): PASSED (see LIMITATIONS.md item 6).
+- Page-protection restore: a read of an execute-only page and a write of the same bytes onto an r-x page both succeeded and no VMA changed its protection. Not proven: whether the XOM read fallback was actually used (the normal kernel read may have succeeded first); the write path needs PROT_WRITE so it ran its restore.
+- Full Stormboy session on this ELF: all steps passed, including 5 snapshot scans in a row.
+- Game switch: closing Wukong with `POST /console/kill` left no process, and launching Stormboy afterwards worked (close-then-launch verified once).
