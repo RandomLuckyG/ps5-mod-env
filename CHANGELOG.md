@@ -5,6 +5,25 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-23
+
+Stability release, no new features. Console results for this exact build are in `PLAN.md` (Part 1 section).
+
+### Changed
+- Snapshot scans (`mode=unknown`): the default disk cap is **64 MB** (was 512 MB; only 64 MB was ever run on a console). `snapshot_cap_mb` still raises it (hard max 2 GB).
+- `POST /scan/value` accepts `time_limit_s` (default 60 s, max 600 s). A scan that runs out of time stops and reports `stop_reason` (`cap`, `time_limit` or `cancelled`) and what it has.
+- `POST /scan/reset` cancels a running scan. A second scan while one runs is refused at once (`409 E_SCAN_BUSY`) instead of waiting; status reads (`/scan/status`) never wait for a running scan. Progress is logged every 5 s (source `scan`).
+- Every daemon thread now has an explicit stack size (1 MB for HTTP, binary and FTP client threads, 512 KB for background threads); the 32 KB copy buffer of the save backup is on the heap.
+- Save backup: a backup whose files are identical to the newest earlier backup is not kept; the earlier backup's folder is returned and `unchanged: true` is set. Only the copy made in that call is removed; existing backups are never deleted.
+
+### Fixed
+- `RangeSet` lookup in `src/scan_snapshot.hpp` mixed `uint64_t` and `unsigned long long` in a `std::pair`; it compiled on Windows and failed on Linux CI.
+- Documentation: lines that still said "not verified" for things that were verified on Stormboy (see the 1.1.1 notes below).
+
+### Known limits
+- A kernel memory read that blocks forever cannot be interrupted from user space. The time limit and cancel take effect between chunks; a blocked read keeps the global kernel-memory lock, so every other memory access waits behind it. The one early stall seen in 1.1.1 did not repeat and its cause is unknown.
+- Suggested (not implemented, nothing is deleted automatically): keep the newest N backups per title (for example 10) and offer an explicit, owner-confirmed cleanup call.
+
 ## [1.1.1] - 2026-12-22
 
 Console verification of this release (Stormboy, firmware 13.60) is recorded step by step in `PLAN.md`; what is still unverified is listed in the README ("Still to verify on a console").
@@ -24,25 +43,25 @@ Console verification of this release (Stormboy, firmware 13.60) is recorded step
 - `SECURITY.md`, `CONTRIBUTING.md`, `.clang-format`, `.editorconfig`, `pyproject.toml` (ruff config).
 
 ### Fixed (stage 1)
-- JSON: a non-empty request body that is not valid JSON now returns `400 E_BAD_JSON` (error offset in the hint) instead of being treated as `{}`. Empty bodies and `/fs` are unchanged. **Not verified on a console.**
-- FTP: `STOR` writes `<file>.part.<token>`, checks free space and the `ALLO` size, fsyncs and renames; any failure returns 426/451/452/550, removes the partial file and keeps the old one. `RETR` read/send errors return 426 instead of 226. Stale `.part` files (>1 h) are removed when the directory is next written and at the first FTP connection after start. `REST` resume still writes in place. Limit: without `ALLO`, a clean early close cannot be told from a finished upload. **Not verified on a console** (`host/tests/ftp_integrity_live.py` is ready).
+- JSON: a non-empty request body that is not valid JSON now returns `400 E_BAD_JSON` (error offset in the hint) instead of being treated as `{}`. Empty bodies and `/fs` are unchanged. **Console:** the live suite passed with it; no separate bad-JSON call was recorded.
+- FTP: `STOR` writes `<file>.part.<token>`, checks free space and the `ALLO` size, fsyncs and renames; any failure returns 426/451/452/550, removes the partial file and keeps the old one. `RETR` read/send errors return 426 instead of 226. Stale `.part` files (>1 h) are removed when the directory is next written and at the first FTP connection after start. `REST` resume still writes in place. Limit: without `ALLO`, a clean early close cannot be told from a finished upload. **Not verified on a console** **Verified on Stormboy (2026-12-22):** `ftp_integrity_live.py --yes` passed (complete upload, reset and early close keep the old file, no `.part` left).
 
-- Plugin loader: `manual_map_elf` now parses the plugin through `src/elf_validate.hpp` (header, program headers, PT_LOAD ranges incl. `p_filesz > p_memsz` and overflow, dynamic and relocation tables, symbol/string indexes, section headers) **before** allocating in the game, and releases the game allocation when loading fails before `module_start` runs (never after). Tested with a malformed-ELF corpus, every truncation and a 40,000-iteration mutation fuzz under ASan/UBSan. **Not verified on a console.**
+- Plugin loader: `manual_map_elf` now parses the plugin through `src/elf_validate.hpp` (header, program headers, PT_LOAD ranges incl. `p_filesz > p_memsz` and overflow, dynamic and relocation tables, symbol/string indexes, section headers) **before** allocating in the game, and releases the game allocation when loading fails before `module_start` runs (never after). Tested with a malformed-ELF corpus, every truncation and a 40,000-iteration mutation fuzz under ASan/UBSan. **Verified on Stormboy:** two corrupt plugins were rejected with `E_ELF_INVALID`; `hello.sprx` loaded.
 
-- Scans: `mode=unknown` now snapshots all scannable memory into a temp file under `/data/ps5_mod_env/scan/` (disk cap 512 MB by default via `snapshot_cap_mb`, hard max 2 GB, 256 MB of free space always kept), refines it in chunks against live memory, and switches to the in-memory list once <= 500,000 candidates remain. Exact/range scans keep the 500,000-candidate list. `/scan/value` now reports `truncated`, `engine`, `scanned_bytes`, `scannable_bytes`, `cap_bytes`. The file is deleted on reset, a new scan, shutdown and at the next start. Device-memory guard unchanged. **Not verified on a console** (`host/tests/scan_snapshot_live.py` is ready).
+- Scans: `mode=unknown` now snapshots all scannable memory into a temp file under `/data/ps5_mod_env/scan/` (disk cap 512 MB by default via `snapshot_cap_mb`, hard max 2 GB, 256 MB of free space always kept), refines it in chunks against live memory, and switches to the in-memory list once <= 500,000 candidates remain. Exact/range scans keep the 500,000-candidate list. `/scan/value` now reports `truncated`, `engine`, `scanned_bytes`, `scannable_bytes`, `cap_bytes`. The file is deleted on reset, a new scan, shutdown and at the next start. Device-memory guard unchanged. **Not verified on a console** **Verified on Stormboy only up to a 64 MB cap** (the 512 MB default was never run; v1.1.2 lowers it to 64 MB).
 
-- Save backup: the automatic first-write backup no longer reports success when it failed. A failed backup is retried (every 60 s at most) instead of being marked done, copy errors (disk full) count as failures, "no save data" is not a failure, and every successful write/patch/inject response carries `backup_warning` while the title is not covered. The write still proceeds (the backup is a safety net, not a gate). **Not verified on a console.**
+- Save backup: the automatic first-write backup no longer reports success when it failed. A failed backup is retried (every 60 s at most) instead of being marked done, copy errors (disk full) count as failures, "no save data" is not a failure, and every successful write/patch/inject response carries `backup_warning` while the title is not covered. The write still proceeds (the backup is a safety net, not a gate). **Verified on Stormboy:** the automatic backup was created and the failure path produced the warning (via `backup_root`).
 
 ### Added (stage 4)
-- `sdk/`: plugin SDK 0.1, experimental (C ABI, file log, notification, pattern search, virtual-pad read; hooks declared but unsupported), `hello` example and `probe` experiment plugin. Pure logic unit-tested on PC; **not verified on a console**.
+- `sdk/`: plugin SDK 0.1, experimental (C ABI, file log, notification, pattern search, virtual-pad read; hooks declared but unsupported), `hello` example and `probe` experiment plugin. Pure logic unit-tested on PC; **verified on Stormboy:** `hello` and `probe` ran inside the game (file log, AOB search, pad file). Not verified: whether the notification is visible.
 - `host/ps5mod/` Python package (`PS5Client`, `verify_sprx`, `convert_screenshot`); the CLI/MCP bridge re-exports it unchanged.
 - `docs/openapi.json` generated from the daemon sources with a drift test; `docs/SDK_DESIGN.md`.
 
 ### Added (stage 5)
-- `python -m ps5mod.port`: host-side patch porting between two versions of an executable (masked signatures, string cross-references, anchor votes) with per-line confidence and evidence; unresolved lines are never guessed and partially ported blocks keep the old `AppVer`. Tested on synthetic images only; **not verified on real game dumps**.
+- `python -m ps5mod.port`: host-side patch porting between two versions of an executable (masked signatures, string cross-references, anchor votes) with per-line confidence and evidence; unresolved lines are never guessed and partially ported blocks keep the old `AppVer`. Tested on synthetic images only; **still not verified on real game dumps**.
 
 ### Added (stage 6)
-- Mod packages: `mod.json` manifest, `GET /mods/list`, `GET /mods/journal`, `POST /mods/validate|enable|disable|recover`, WebUI card, journaled install with full rollback, conflict and dependency checks, recovery of interrupted installs at start. Logic tested on a PC with fault injection at every file operation; **not verified on a console**. VFS redirects are recorded only (experiment documented in `docs/VFS_EXPERIMENT.md`).
+- Mod packages: `mod.json` manifest, `GET /mods/list`, `GET /mods/journal`, `POST /mods/validate|enable|disable|recover`, WebUI card, journaled install with full rollback, conflict and dependency checks, recovery of interrupted installs at start. Logic tested on a PC with fault injection at every file operation; **verified on Stormboy:** enable over an existing file, byte-exact disable, recovery of an interrupted install and of an interrupted disable. VFS redirects are recorded only (experiment documented in `docs/VFS_EXPERIMENT.md`).
 
 ### Added (stage 7)
 - `python -m ps5mod.agent`: scripted, resumable research runner (limits, kill file, JSONL log, cleanup on every exit). Tested with a fake client only; **never run against a console**.
@@ -60,10 +79,10 @@ Console verification of this release (Stormboy, firmware 13.60) is recorded step
 - Host bridge: a wrong PIN on the binary stream now raises a clear "PS5 rejected the API key" error instead of a bare `EOFError`.
 
 ### Changed (stage 3)
-- `NetServer::dispatch()` (1,400 lines) is split into one handler file per area under `src/handlers/` (`ai`, `fs`, `logs`, `proc`, `mem`, `scan`, `hooks`, `debug`, `watch`, `exec`, `sprx`, `patch`, `vfs_save`, `console`, `selftest`, plus `util`). The code was moved verbatim (only `return resp;` became `return true;`), the route order is unchanged and `tests/routes.manifest` (95 routes, generated by `tests/gen_routes.py`) is identical before and after; a test also checks every endpoint in the README exists. `net_server.cpp` went from 2,085 to 643 lines. **Not verified on a console.**
+- `NetServer::dispatch()` (1,400 lines) is split into one handler file per area under `src/handlers/` (`ai`, `fs`, `logs`, `proc`, `mem`, `scan`, `hooks`, `debug`, `watch`, `exec`, `sprx`, `patch`, `vfs_save`, `console`, `selftest`, plus `util`). The code was moved verbatim (only `return resp;` became `return true;`), the route order is unchanged and `tests/routes.manifest` (95 routes, generated by `tests/gen_routes.py`) is identical before and after; a test also checks every endpoint in the README exists. `net_server.cpp` went from 2,085 to 643 lines. **Verified on Stormboy:** the live suite and `compat_check.py` pass on the refactored daemon.
 
 ### Changed (stage 2)
-- XML patch parsing and AOB pattern parsing/matching moved verbatim from `injector.cpp`/`mem_engine.cpp` into `src/patch_parse.hpp` (new `xml_split_blocks`, `aob_match_at`), covered by `tests/cpp/test_patch_parse.cpp` incl. every truncation and 20,000 random mutations under ASan/UBSan. `tests/run_all.py` now runs every `tests/cpp/test_*.cpp`; `tests/run_sanitized.py` runs them under ASan+UBSan. **Not verified on a console** (the daemon builds with the SDK).
+- XML patch parsing and AOB pattern parsing/matching moved verbatim from `injector.cpp`/`mem_engine.cpp` into `src/patch_parse.hpp` (new `xml_split_blocks`, `aob_match_at`), covered by `tests/cpp/test_patch_parse.cpp` incl. every truncation and 20,000 random mutations under ASan/UBSan. `tests/run_all.py` now runs every `tests/cpp/test_*.cpp`; `tests/run_sanitized.py` runs them under ASan+UBSan. The daemon runs on Stormboy with this code (live suite passed).
 
 ### Changed
 - Path whitelist logic moved from `safety.cpp` into the dependency-free `src/path_policy.hpp` (behaviour unchanged).

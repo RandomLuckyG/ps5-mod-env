@@ -17,7 +17,7 @@
 #include <atomic>
 
 #ifndef PS5_MOD_ENV_VERSION
-#define PS5_MOD_ENV_VERSION "1.1.1"
+#define PS5_MOD_ENV_VERSION "1.1.2"
 #endif
 
 // PS5 libkernel notification request

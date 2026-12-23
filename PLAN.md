@@ -18,6 +18,8 @@ Update the **Status** table and the **Log** at the end after every stage.
 
 ## Status (updated at the v1.1.1 release, 2026-12-22)
 
+> **Status note (v1.1.2 docs pass):** every "NOT VERIFIED ON CONSOLE" marker in the stage sections below was written before the console sessions. The console sections further down ("Console session ...") and "Final state at v1.1.1" are the current truth: the live suite, `compat_check`, FTP integrity, mod packages, the 64 MB snapshot scan, plugins `hello`/`probe`, the save backup and its warning, and the crash mapper were all run on Stormboy. Still unverified: see the list in "Final state".
+
 All stages are merged into `main` and released as **v1.1.1**. The list of what is still unverified is at the end of this file ("Final state").
 
 | Stage | Name | State |
@@ -40,7 +42,7 @@ recorded: owner left it blank): daemon builds with the SDK without warnings; `te
 2 skipped; unauthenticated 10 MB `PUT` rejected with 401 before the body is read; authenticated
 300 KB `PUT` works; 5 wrong PINs lock the client, the correct PIN works again after ~60 s.
 **Not verified:** per-IP isolation (needs a second host); the GitHub Actions workflow has never run
-(needs a push); `compat_check.py` (needs a running game).
+(needs a push); `compat_check.py` (needs a running game). *Later: CI ran on GitHub (first Linux run failed on a type mix in `scan_snapshot.hpp`, fixed in 1.1.2); `compat_check.py` passed on Stormboy; per-IP isolation is still untested.*
 Files: `.github/workflows/ci.yml`, `src/path_policy.hpp`, `src/attempt_limiter.hpp`, `tests/`,
 `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `.clang-format`, `.editorconfig`,
 `pyproject.toml`, edits in `net_server.*`, `safety.*`, `ftp_server.cpp`, `ps5_ai_bridge.py`, README.
@@ -670,3 +672,21 @@ Still to verify on a console (same list as the README):
 7. Installing a PS5 (PPSA) PKG; the supervised research run (checklist item 10).
 Not planned (owner decisions): Lua runtime (postponed), plugin-to-daemon hooks (design only), enabling VFS.
 Known leftovers on the console: `.meta`/`.dat` of one old screenshot (outside the write whitelist).
+
+## Part 1: stable v1.1.2 (branch `fix-1.1.2`, 2026-12-23) - PC work done, console tests pending
+
+No new features. Done on the PC (tests, ASan/UBSan, ruff all green):
+1. Snapshot scan: default cap 64 MB; time limit (`time_limit_s`, default 60 s, max 600 s); cancel through `/scan/reset`; progress in the log every 5 s; a
+   second scan is refused (409) instead of waiting; status reads never take the scan lock. Slow and blocked reads are reproduced in host tests with fake readers
+   (`tests/cpp/test_scan_snapshot.cpp`): cancel and status return within 200 ms while a read is blocked, the scan stops once the read returns.
+   **Honest limit:** a kernel read (`mdbg_copyout`, under the global `KMemLock`) that blocks forever cannot be interrupted from user space. Limit and cancel act
+   between chunks. While such a read blocks, every other kernel memory access queues behind the lock. The early console stall was not reproduced and its cause is unknown;
+   it is not shown that it was a blocked read.
+2. Threads: `create_thread()` with an explicit stack (1 MB client threads: HTTP, binary, FTP; 512 KB background threads) for every `pthread_create`; the 32 KB copy buffer
+   in `vfs_save.cpp` is on the heap. Audit: other stack buffers are <= 4 KB; `InstPlayGo` (~22 KB) was already heap-allocated.
+3. Save backups: a backup identical to the newest earlier one is dropped (only the fresh copy; nothing existing is deleted); `unchanged` flag in the response.
+   Retention proposal (not implemented): keep the newest N (e.g. 10) per title and offer an owner-confirmed cleanup call.
+4. Outdated "not verified" lines in CHANGELOG and PLAN corrected (status note at the top of PLAN, per-item results in CHANGELOG 1.1.1).
+5. CI found a Linux-only compile error in `scan_snapshot.hpp` (mixed `uint64_t`/`unsigned long long` pair); fixed.
+
+Console results: see the section below once the tests were run (TODO.md lists them). Nothing in this section is claimed to work on a PS5 yet.
