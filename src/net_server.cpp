@@ -509,15 +509,32 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
         return resp;
     }
 
-    // Everything below requires the API key. ?key= is accepted only for screenshots (<img> tags).
+    // Optional challenge-response login: ask for a one-time nonce, answer with X-Auth-Response (auth_challenge.hpp).
+    if (req.method == "GET" && req.path == "/auth/challenge") {
+        std::string nonce = SafetyGuard::instance().issue_challenge();
+        if (nonce.empty()) {
+            resp.status = 503;
+            resp.body = err_resp("E_CHALLENGE_UNAVAILABLE", "Too many open challenges or no random source; retry in a few seconds");
+            return resp;
+        }
+        resp.body = ok_resp("{\"nonce\":" + json_str(nonce) + ",\"ttl_s\":30,\"algorithm\":\"HMAC-SHA256\"," +
+                            "\"signs\":\"nonce + LF + METHOD + LF + path\",\"header\":\"X-Auth-Response: <nonce>:<hex mac>\"}");
+        return resp;
+    }
+
+    // Everything below requires the API key (or a challenge response). ?key= is accepted only for screenshots (<img> tags).
     std::string key = header_value(req, "x-api-key");
+    const std::string auth_resp = header_value(req, "x-auth-response");
     if (key.empty() && req.method == "GET" && req.path.compare(0, 8, "/capture") == 0 && req.params.count("key")) {
         key = req.params.at("key");
     }
-    if (!SafetyGuard::instance().check_api_key(key, req.peer)) {
+    const bool authed = !auth_resp.empty() && key.empty()
+                            ? SafetyGuard::instance().check_challenge_response(auth_resp, req.method, req.path, req.peer)
+                            : SafetyGuard::instance().check_api_key(key, req.peer);
+    if (!authed) {
         resp.status = 401;
         resp.body = err_resp("E_UNAUTHORIZED",
-            "Send the 6-digit PIN in X-API-Key (startup notification, or config.json). 5 wrong tries lock access for 60 s.");
+            "Send the 6-digit PIN in X-API-Key (startup notification, or config.json), or log in with GET /auth/challenge + X-Auth-Response. 5 wrong tries lock access for 60 s.");
         return resp;
     }
     JsonVal jbody;
