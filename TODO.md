@@ -1,5 +1,8 @@
 # TODO: work that needs the console (owner is away from it)
 
+**Order of work when the owner is at the console ("continue the process"):** (1) Part 1 session, Part 1 ELF only; (2) results into PLAN.md, owner approves (Gate 1); (3) replace the old v1.1.1 release with the tested ELF; (4) merge branch `review-fixes` through a pull request with green CI; (5) Part 2 experiments one at a time, each with the owner's approval of exact steps, risk and undo. Details: "CURRENT PROCESS" at the top of PLAN.md. Console address and PIN come only from the chat and go only into environment variables.
+
+
 Rules: stop at the first failure, hang or crash; no retry, redeploy or reboot; never write the console IP or PIN to a file; the exact ELF
 that was built and hashed for the release is the only one that may be deployed.
 Everything that can be done on a PC is done first; this list only holds what must wait for the console.
