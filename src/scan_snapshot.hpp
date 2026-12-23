@@ -83,7 +83,7 @@ public:
     bool contains(uint64_t addr, uint64_t len) const {
         if (!sorted_) { std::sort(r_.begin(), r_.end()); sorted_ = true; }
         if (len == 0 || addr + len < addr) return false;
-        auto it = std::upper_bound(r_.begin(), r_.end(), std::make_pair(addr, ~0ULL));
+        auto it = std::upper_bound(r_.begin(), r_.end(), std::make_pair(addr, ~static_cast<uint64_t>(0)));
         if (it == r_.begin()) return false;
         --it;
         return addr >= it->first && addr + len <= it->second;
