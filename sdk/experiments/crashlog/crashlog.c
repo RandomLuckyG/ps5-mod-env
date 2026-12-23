@@ -75,6 +75,18 @@ static void on_fault(int sig, siginfo_t* si, void* vctx) {
     /* returning re-executes the faulting instruction: it faults again and the old handler / default action runs */
 }
 
+#ifdef CRASHLOG_SELFTEST_XO
+/* A game thread reads a byte of libkernel's execute-only code: the kernel kills it with SYSTEM_XO_VIOLATION (no POSIX signal). */
+static void* crash_thread(void* arg) {
+    (void)arg;
+    volatile unsigned char* p = (volatile unsigned char*)(uintptr_t)&sigaction;
+    ps5mod_log_hex("INFO", "XO-SELFTEST reading code byte at", (uint64_t)(uintptr_t)p);
+    unsigned char v = *p;
+    ps5mod_log_hex("INFO", "XO-SELFTEST read survived, value", v);
+    return NULL;
+}
+#endif
+
 #ifdef CRASHLOG_SELFTEST_THREAD
 /* A real crash inside the game: a new thread of the game process executes `ud2`; the signal is delivered to THAT thread. */
 static void* crash_thread(void* arg) {
@@ -113,7 +125,7 @@ int module_start(size_t argc, const void* argv) {
         return -3;
     }
     ps5mod_log("INFO", "crash handler installed for SIGILL, SIGBUS, SIGSEGV, SIGFPE");
-#ifdef CRASHLOG_SELFTEST_THREAD
+#if defined(CRASHLOG_SELFTEST_THREAD) || defined(CRASHLOG_SELFTEST_XO)
     pthread_t th;
     int pr = pthread_create(&th, NULL, crash_thread, NULL);
     ps5mod_log_hex("INFO", "pthread_create(0=ok)", (uint64_t)(int64_t)pr);

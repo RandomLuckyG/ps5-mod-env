@@ -30,7 +30,7 @@ $(OUT)/probe.sprx: experiments/probe/probe.c $(OUT)/libps5mod.a
 	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
 	$(STRIP) --strip-all $@
 
-experiments: $(OUT)/crashlog.sprx $(OUT)/crashlog_selftest.sprx $(OUT)/crashlog_thread_selftest.sprx
+experiments: $(OUT)/crashlog.sprx $(OUT)/crashlog_selftest.sprx $(OUT)/crashlog_thread_selftest.sprx $(OUT)/crashlog_xo_selftest.sprx
 
 $(OUT)/crashlog.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5mod.a
 	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
@@ -44,6 +44,11 @@ $(OUT)/crashlog_selftest.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5mod.
 # A new game thread executes ud2: the game dies from its own thread (console experiment only).
 $(OUT)/crashlog_thread_selftest.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5mod.a
 	$(CC) $(CFLAGS) -DCRASHLOG_SELFTEST_THREAD $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
+	$(STRIP) --strip-all $@
+
+# A game thread reads libkernel's execute-only code: SYSTEM_XO_VIOLATION (console experiment only).
+$(OUT)/crashlog_xo_selftest.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5mod.a
+	$(CC) $(CFLAGS) -DCRASHLOG_SELFTEST_XO $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
 	$(STRIP) --strip-all $@
 
 clean:

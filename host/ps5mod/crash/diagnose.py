@@ -117,6 +117,15 @@ def diagnose(crash: Dict[str, Any], ctx: Optional[Dict[str, Any]] = None) -> Dic
             _add(suspects, "patch", ident, 0.70, f"fault address is {d} bytes from the patched address {p.get('addr')}")
         elif d <= 0x400:
             _add(suspects, "patch", ident, 0.30, f"patched address is {d} bytes away (same function, probably)")
+    if crash.get("signal"):
+        fault["signal"] = crash["signal"]
+    if _hex(crash.get("fault_addr")):
+        fault["fault_addr"] = crash["fault_addr"]
+        if crash.get("fault_module"):
+            fault["fault_addr_module"] = crash["fault_module"]
+    if "XO_VIOLATION" in str(crash.get("signal", "")):
+        notes.append("execute-only violation: the code at rip READ memory that is execute-only (typically a hook or detour reading libkernel code); "
+                     "fault_addr is the address it read")
     for j in ctx.get("mod_journals", []):
         if j.get("state") != "enabled":
             continue
