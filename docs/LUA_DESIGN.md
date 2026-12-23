@@ -2,7 +2,7 @@
 
 **Postponed by the owner (2026-12-22).** Nothing is built or vendored until the owner reopens this.
 
-Status: **design only.** No Lua source is vendored and no runtime exists. PLAN.md asked for an owner decision at the start of
+Status: **design only.** No Lua source is vendored and no runtime exists. docs/PLAN_ARCHIVE.md asked for an owner decision at the start of
 this stage; the autonomous run could not wait, so the recommended option below is recorded as the default and nothing is
 built on it until the owner confirms.
 

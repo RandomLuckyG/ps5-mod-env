@@ -13,7 +13,7 @@
 // Rules: every destination passes the daemon's write whitelist and is not inside the daemon's own state
 // directory or another package; nothing is changed before validation and conflict checks pass; any failure rolls
 // everything back; a crash is repaired by recover(). Plugins are never injected here, and the "vfs" entries are
-// only recorded: nothing applies them to a game (see PLAN.md, stage 6).
+// applied to a running game only when config "vfs_apply" is on (see docs/FIXED_LIMITATIONS.md item 2).
 
 #include <stdint.h>
 

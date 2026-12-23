@@ -4,7 +4,7 @@
  * default action) takes it: the game dies exactly as it would without this plugin. Nothing is swallowed.
  *
  * Build: make -C sdk experiments   (crashlog.sprx = handler only; crashlog_selftest.sprx also executes `ud2` on
- * purpose from module_start, so the game DIES on load: only for the console experiment in docs/CONSOLE_EXPERIMENTS.md).
+ * purpose from module_start, so the game DIES on load: only for a console experiment).
  *
  * STATUS: run in Stormboy on 2026-12-23: `sigaction` works, the handler fired, signal and fault address were right and
  * the register layout was decoded from a raw dump (crash_ctx.h). Not yet run on a crash that really kills the game. The handler only calls log functions that
