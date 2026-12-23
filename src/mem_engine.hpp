@@ -127,6 +127,9 @@ public:
 
     // XOM-safe memory R/W
     bool read_mem(pid_t pid, uint64_t addr, void* out, size_t len, std::string& err) const;
+    // Overwrites code while the game's threads are stopped (ptrace) and no thread sits inside the new bytes; retries a
+    // few times, falls back to a plain write (with a log line) when the threads cannot be stopped.
+    bool write_code_quiesced(pid_t pid, uint64_t addr, const void* data, size_t len, std::string& err);
     bool write_mem(pid_t pid, uint64_t addr, const void* data, size_t len,
                    std::string& err_code, std::string& err_hint);
     bool write_mem_raw(pid_t pid, uint64_t addr, const void* data, size_t len, std::string& err);

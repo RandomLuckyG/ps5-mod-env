@@ -4,6 +4,7 @@
 #include "x86_prologue.hpp"
 #include "hook_policy.hpp"
 #include "hook_state.hpp"
+#include "hook_quiesce.hpp"
 #include "patch_parse.hpp"
 #include <sys/stat.h>
 #include <dirent.h>
@@ -709,6 +710,41 @@ bool MemEngine::write_mem_raw(pid_t pid, uint64_t addr, const void* data, size_t
         err = "Memory write failed at " + hex_u64(addr) + " len=" + std::to_string(len);
     }
     return ok;
+}
+
+bool MemEngine::write_code_quiesced(pid_t pid, uint64_t addr, const void* data, size_t len, std::string& err) {
+    MutexGuard g(&wp_mu_);
+    for (int attempt = 0; attempt < 25; ++attempt) {
+        if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
+            LogHub::instance().push("daemon", "WARN", "Code write at " + hex_u64(addr) + ": game threads could not be stopped (" +
+                                    ptrace_fail_text("PT_ATTACH") + "), writing without stopping them");
+            return write_mem_raw(pid, addr, data, len, err);
+        }
+        int status = 0;
+        if (!wait_attach_stop(pid, status)) {
+            ps5_ptrace(PT_DETACH, pid, reinterpret_cast<caddr_t>(1), 0);
+            kill(pid, SIGCONT);
+            LogHub::instance().push("daemon", "WARN", "Code write at " + hex_u64(addr) + ": game did not stop, writing without stopping it");
+            return write_mem_raw(pid, addr, data, len, err);
+        }
+        int num = ps5_ptrace(PT_GETNUMLWPS, pid, nullptr, 0);
+        std::vector<lwpid_t> lwps(num > 0 ? static_cast<size_t>(num) : 0);
+        if (num > 0) ps5_ptrace(PT_GETLWPLIST, pid, reinterpret_cast<caddr_t>(lwps.data()), num);
+        std::vector<uint64_t> rips;
+        for (lwpid_t t : lwps) {
+            struct reg regs{};
+            if (ps5_ptrace(PT_GETREGS, t, reinterpret_cast<caddr_t>(&regs), 0) == 0) rips.push_back(static_cast<uint64_t>(regs.r_rip));
+        }
+        if (!hookquiesce::rip_inside_patch(rips, addr, len)) {
+            bool ok = write_mem_raw(pid, addr, data, len, err);
+            detach_resume(pid);
+            return ok;
+        }
+        detach_resume(pid);   // a thread is inside the bytes: let it run on and look again
+        usleep(3000);
+    }
+    err = "a game thread kept running inside the bytes to patch; nothing was written";
+    return false;
 }
 
 bool MemEngine::write_mem(pid_t pid, uint64_t addr, const void* data, size_t len,
@@ -1823,8 +1859,15 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
         }
     }
 
-    if (!write_mem(pid, va, patch.data(), patch.size(), err_code, err_hint)) {
-        return false;
+    {   // same checks and first-write backup as write_mem, but with the game's threads stopped
+        std::string bpath;
+        SafetyGuard::instance().ensure_first_write_backup(pi.title_id, bpath);
+        std::string qerr;
+        if (!write_code_quiesced(pid, va, patch.data(), patch.size(), qerr)) {
+            err_code = "E_MEM_WRITE";
+            err_hint = qerr;
+            return false;
+        }
     }
 
     HookEntry he;
@@ -1861,8 +1904,8 @@ bool MemEngine::remove_hook(uint64_t id, std::string& err_code, std::string& err
         return false;
     }
     std::string werr;
-    if (!write_mem_raw(target.pid, target.target_addr,
-                       target.orig_bytes.data(), target.orig_bytes.size(), werr)) {
+    if (!write_code_quiesced(target.pid, target.target_addr,
+                             target.orig_bytes.data(), target.orig_bytes.size(), werr)) {
         {   // the bytes were not restored: the hook is still in place, so it must stay removable
             MutexGuard g(&hook_mu_);
             hookstate::release_claim(hooks_, id);
