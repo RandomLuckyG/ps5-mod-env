@@ -138,6 +138,32 @@
         }
       }
     },
+    "/auth/challenge": {
+      "get": {
+        "operationId": "get_auth_challenge",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        },
+        "parameters": [
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/capture": {
       "get": {
         "operationId": "get_capture",
@@ -817,17 +843,7 @@
             "$ref": "#/components/responses/Envelope"
           }
         },
-        "security": [],
-        "parameters": [
-          {
-            "name": "key",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
+        "security": []
       }
     },
     "/hook/install": {

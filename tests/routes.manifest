@@ -3,6 +3,7 @@ GET /ai/capabilities
 GET /ai/delta
 GET /ai/snapshot
 GET /apps/list
+GET /auth/challenge
 GET /capture
 PREFIX /capture
 GET /capture/live
