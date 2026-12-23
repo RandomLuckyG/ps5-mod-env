@@ -718,3 +718,6 @@ SHA-256 `843c22cad8bd740cf57fc5d2d9fb6aca9474715276ee52c6889a1641258ac084`. This
 
 ### VFS in the daemon (2026-12-23, Stormboy, fw 13.60)
 `vfs_apply: true` + enabled mod `vfs_demo` (redirect of `sharedassets3.assets.resS`, inverted first half): daemon hook active 2 s after the launch, 1 hit at "Continue", visible change; `POST /mods/disable` removed the hook (bytes of `open` original, no active hooks); fresh run without the mod: original look; `vfs_apply` off: `/vfs/apply` = `E_VFS_DISABLED`. Found on the way: a new daemon instance stacked a second hook on one left in the running game by the previous instance (now refused with a clear message); the console changed network while the daemon ran and the daemon had to be started again (network watch added, see below).
+
+### Network watch (2026-12-23, Stormboy)
+After the owner changed the console's network again, the daemon logged `Network changed or the daemon stopped answering: reopening the servers (addresses: ...)`, showed the toast with its address, and HTTP, FTP (PIN login 230) and the binary port (`AUTH` OK) answered on the new address without a redeploy. Not tested: a long outage, or the daemon-stopped-answering path (no way to cause it on purpose).

@@ -11,7 +11,7 @@ versions follow [SemVer](https://semver.org/).
 - **VFS redirects, off by default** (`config.json` `"vfs_apply": true`): hook on libkernel `open`, applied to the redirects of enabled mod packages; `GET /vfs/status`, `POST /vfs/apply`, `POST /vfs/unapply`.
 - **Challenge login everywhere:** large request bodies, the binary stream and FTP; optional `auth_secret`, `require_challenge`, `ftp_require_challenge` in `config.json`.
 - **Image cache** for large executable images (`ps5mod.imagecache`).
-- **Network watch (not yet run on a console):** the daemon re-opens its listening sockets when the console changes network, loses it and gets it back, or stops answering on its own port.
+- **Network watch (verified on Stormboy: after a network change the daemon logged "reopening the servers", showed a toast with its address, and HTTP, FTP and the binary port all answered without a redeploy):** the daemon re-opens its listening sockets when the console changes network, loses it and gets it back, or stops answering on its own port.
 
 ### Fixed
 - **Hooks on execute-only code** (libkernel text) killed the game with `SYSTEM_XO_VIOLATION`: the jump now uses `mov r11, imm64; jmp r11` there.
