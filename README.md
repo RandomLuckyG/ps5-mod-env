@@ -1,10 +1,10 @@
 # PS5 Mod Env — AI-Native PS5 Modding, Debugging & RE Studio
 
-A lean, crash-proof PlayStation 5 homebrew modding & reverse-engineering environment built for **both human modders and autonomous AI coding agents** (via MCP / REST / CLI / WebUI).
+A lean PlayStation 5 homebrew modding & reverse-engineering environment built for **both human modders and autonomous AI coding agents** (via MCP / REST / CLI / WebUI).
 
 - **PS5 Daemon (`dist/ps5_mod_env.elf`):** All-in-one standalone stripped C++17 ELF built with `ps5-payload-sdk` (`-Os`, about 1.07 MB in the current build; the v1.1.0 release was 870 KB), loaded via `elfldr` (`:9021`) alongside `kstuff`. Protected by a per-console **6-digit PIN** on HTTP `:9500` (REST API + embedded WebUI), raw TCP binary stream `:9501`, and **built-in high-speed FTP server `:1337`** (auto-fallback `:2121`) — no external `ftpsrv` required.
 - **Host CLI & MCP Server (`host/ps5_ai_bridge.py`):** Zero-required-dependency Python 3 bridge that offloads heavy reverse engineering (x86-64 disassembly, ASCII/UTF-16 string & `LEA [rip+disp32]` XREF search, Ghidra/IDA symbol maps, `XML`/`JSON`/`.shn`/`.mc4`/Cheat Engine `.CT` conversion, x86-64 patch assembly presets, `.jxr` HDR → JPEG/PNG conversion, Sony NID preflight auditing, `game_offsets.hpp` & freestanding SPRX scaffolding) to the PC.
-- **PS5 → PC Screenshot Bridge:** Streams the latest captured PS5 screenshot over TCP :9501 and converts HDR .jxr captures to JPEG/PNG on the host (note: currently requires triggering a capture via the PS5 Share menu first; fully hands-free capture is in progress).
+- **PS5 → PC Screenshot Bridge:** Streams the latest captured PS5 screenshot over TCP :9501 and converts HDR .jxr captures to JPEG/PNG on the host (a capture can be triggered without touching the console through the virtual controller: open the pad and press Create; verified on Stormboy, firmware 13.60).
 
 ---
 
@@ -89,15 +89,16 @@ The Console tab has a virtual controller panel (open, close, D-pad, face buttons
 
 Files go in `/data/user/patches/xml_prospero/<TitleID>.xml` (PS4: `xml_orbis`). `GET /patch/xml_list?title_id=` lists the patches, `POST /patch/xml_enable` saves a selection, `POST /patch/load_xml {title_id, names:[...]}` applies the named patches (`["*"]` = every patch that matches the game version). Verified on GTA VI 01.002.001 with the VI-Patch file (33 patches): list, select, apply, conflict check and rollback. `Address` is a link-time virtual address (ImageBase defaults to 0x400000). The files have no enable flag and some patches are alternatives (60 FPS / 40 FPS), so choose by name.
 
-## Mod packages (host-tested only, not yet run on a console)
+## Mod packages (verified on a console: enable, byte-exact disable, interrupted-install recovery)
 
-A package is a folder `/data/mods/<id>/` with a `mod.json` (schema in `docs/MOD_PACKAGES.md`) plus its files. `POST /mods/enable {id}` validates it, checks conflicts with the other enabled mods (same destination, patch bytes that disagree, same VFS path), then installs it through a journal; `POST /mods/disable {id}` restores every original file. A failure at any step rolls everything back, and an install interrupted by a crash is undone when the daemon starts (or `POST /mods/recover`). Plugins are never injected automatically and the `vfs` entries are only recorded, because nothing applies VFS redirects to a game yet. The journal logic is tested on a PC with a failure injected at every file operation and a simulated crash at every step; the real file system layer has not run on a console.
+A package is a folder `/data/mods/<id>/` with a `mod.json` (schema in `docs/MOD_PACKAGES.md`) plus its files. `POST /mods/enable {id}` validates it, checks conflicts with the other enabled mods (same destination, patch bytes that disagree, same VFS path), then installs it through a journal; `POST /mods/disable {id}` restores every original file. A failure at any step rolls everything back, and an install interrupted by a crash is undone when the daemon starts (or `POST /mods/recover`). Plugins are never injected automatically and the `vfs` entries are only recorded, because nothing applies VFS redirects to a game yet. The journal logic is tested on a PC with a failure injected at every file operation and a simulated crash at every step; the file system layer ran on Stormboy (firmware 13.60): enable over an existing file, byte-exact disable, and recovery of an interrupted install and of an interrupted disable. Not covered: a daemon killed in the middle of a real, large copy.
 
 ## ⚠️ Known Limitations
 
 - **Scanning large memory areas:** games keep most of their data in direct memory (VM type `DEVICE`, several GB). Reading it can hang the daemon and the console, so scans skip it by default; `include_device: true` opts in and should only be used on small titles. For the same reason a live AOB scan does not read executable images larger than 32 MB: search a dump of the image on the host or pass a window with `start` / `end`. `include_image: true` scans the whole image, but it is **not stable**: on a 210 MB title it worked once and hung the daemon (and the game) the next time, so avoid it. Plain `/mem/read` refuses direct-memory pages unless `allow_device: true`.
 - **VFS redirects and overlay (`/vfs/*`, `/overlay`):** the settings are stored, but nothing applies them to the game yet. A detour inside the game's `open()` that swaps the path pointer was run once on one title without crashing it (`docs/VFS_EXPERIMENT.md`, `PLAN.md`); that a game then reads a *different* file was not shown, so this stays off.
 - **Crash reports have no fault address on firmware 13.60:** the kernel log only says which signal killed the game, so the crash mapper (`python -m ps5mod.crash`) can only list the hooks, patches, plugins and mods that were active (confidence 0.20, "co-occurrence only"). Real address evidence needs the daemon to catch the signal while the process still exists (not built).
+- **One game at a time (kstuff + shadowmount+ setups):** at most ONE game may be running. Never launch a second title while another is running: `POST /console/launch` then failed with `sceLncUtilLaunchApp rc=0x80940010`, the running game was closed, and the second game stopped at its splash screen. To switch titles: `GET /proc/active`, if a game runs close it with `POST /console/kill` (no `pid` = the active game), wait until `/proc/active` answers `E_NO_ACTIVE_GAME`, and only then `POST /console/launch`. This close-then-launch order worked once on a console (Wukong closed, Stormboy launched).
 - **Snapshot scans** default to a 64 MB cap (`snapshot_cap_mb`, hard max 2 GB; larger caps were never run on a console), stop after `time_limit_s` (default 60 s, max 600 s) and can be cancelled with `/scan/reset`. A kernel read that blocks forever cannot be interrupted from user space: the limit and cancel act between chunks, and a blocked read holds the kernel-memory lock so other memory access waits. One early run stalled in the refinement step and did not repeat; its cause is unknown.
 - **Plugin file logs** work only because the daemon creates `/data/ps5_mod_env/plugin_logs` at start (a game process cannot create it). In-process hooks from a plugin are refused by design.
 - **Hooks:** the trampoline displaces whole instructions and refuses RIP-relative or relative-branch prologues (`E_HOOK_UNSAFE_PROLOGUE`); an instruction the small decoder does not know falls back to the old 14-byte copy with a warning in the log.
@@ -117,6 +118,8 @@ Contributions, issue reports, and PRs are welcome!
 5. Patch porting (`host/ps5mod/port/`) on a real pair of dumps of two versions of one title.
 6. Whether the on-screen notification from a plugin is visible (the call returns OK).
 7. Installing a PS5 (PPSA) PKG (carried over from earlier).
+
+**Want to help?** Everything verified so far ran on one console and firmware (13.60). Test reports from other setups are very welcome: see [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md).
 
 ## Architecture & Ports
 
@@ -191,7 +194,7 @@ Contributions, issue reports, and PRs are welcome!
 - **Watchpoints, Hooks, Remote Exec & Debugger:** `POST /watchpoint/set`, `POST /watchpoint/clear`, `POST /exec/alloc_cave`, `POST /exec/call`, `GET /exec/log`, `POST /hook/install`, `POST /hook/remove`, `GET /hook/list`, `POST /debug/pause`, `POST /debug/resume`, `GET /debug/regs`, `POST /debug/step`
 - **SPRX & Patcher:** `POST /sprx/inject`, `GET /sprx/list`, `POST /patch/apply`, `POST /patch/probe`, `POST /patch/rollback`, `POST /patch/rollback_all`, `POST /patch/clear_cache`, `GET /patch/list`, `POST /patch/load_xml`
 - **VFS, Saves & Console IO:** `POST /vfs/add`, `DELETE /vfs/remove`, `GET /vfs/list`, `POST /save/backup`, `POST /save/restore`, `GET /save/list`, `POST /console/kill`, `POST /console/launch`, `POST /console/restart`, `POST /console/reboot`, `POST /pad/inject`, `POST /pad/combo`, `POST /pad/record/start`, `POST /pad/record/stop`, `POST /pad/replay`, `GET /capture`, `GET /capture/live`, `GET /perf`, `GET/POST /overlay`
-- **Mod packages (not yet run on a console):** `GET /mods/list`, `GET /mods/journal?id=`, `POST /mods/validate`, `POST /mods/enable`, `POST /mods/disable`, `POST /mods/recover`
+- **Mod packages:** `GET /mods/list`, `GET /mods/journal?id=`, `POST /mods/validate`, `POST /mods/enable`, `POST /mods/disable`, `POST /mods/recover`
 
 ### Raw TCP Binary Stream (`<PS5_IP>:9501`)
 Send `AUTH <key>` first (reply `OK`), then a newline-terminated command; receive an 8-byte little-endian `uint64` length followed by raw bytes:

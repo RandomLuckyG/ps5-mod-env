@@ -2,6 +2,7 @@
 
 #include "common.hpp"
 #include "attempt_limiter.hpp"
+#include "auth_challenge.hpp"
 #include "backup_policy.hpp"
 #include <sys/types.h>
 #include <unordered_set>
@@ -36,6 +37,13 @@ public:
     // `client` (peer IP, see peer_address()) keys the lockout, so one noisy host cannot lock out the owner.
     bool check_api_key(const std::string& candidate, const std::string& client = "") const;
 
+    // Optional challenge-response login (see auth_challenge.hpp). issue_challenge() returns a one-time nonce
+    // ("" if the table is full or no random source); check_challenge_response() verifies "<nonce>:<hmac>" for this
+    // request. A wrong response counts as a wrong PIN for the lockout. X-API-Key keeps working.
+    std::string issue_challenge() const;
+    bool check_challenge_response(const std::string& value, const std::string& method, const std::string& path,
+                                  const std::string& client) const;
+
     // Filesystem write/delete/rename whitelist (/data/ and /mnt/usb0/ only)
     bool canonicalize_path(const std::string& raw, std::string& out) const;
     bool is_write_path_allowed(const std::string& raw, std::string& canon_out, std::string& err_reason) const;
@@ -64,6 +72,7 @@ private:
     mutable pthread_mutex_t mu_ = PTHREAD_MUTEX_INITIALIZER;
     DaemonConfig cfg_;
     mutable AttemptLimiter limiter_;
+    mutable ChallengeStore challenges_;
     BackupTracker backups_;
 };
 

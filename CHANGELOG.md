@@ -5,6 +5,13 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (not yet run on a console)
+- Memory read/write fallbacks now restore the page protection exactly as it was. Before, the read fallback for execute-only pages left `PROT_READ` set, and the write fallback restored `orig | PROT_READ`.
+
+### Documentation
+- `AI_AGENT_GUIDE.md` starts with the safety rules (memory tools one at a time) instead of "full freedom to run tools in parallel".
+- README: removed "crash-proof"; mod packages and hands-free screenshots are described as what was actually verified on Stormboy.
+
 ## [1.1.1] - 2026-12-23
 
 The first 1.1.1 beta (2026-12-22) was replaced by this build, which adds the stability changes below (no new features). Console results for this exact build are in `PLAN.md` (Part 1 section).
