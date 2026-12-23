@@ -5,7 +5,7 @@ Rules for console work: never write the console IP or PIN to a file; deploy exac
 
 ## Needs the owner at the console
 - [ ] Network watch: switch the console's network off for about two minutes with the daemon running, then back on (LIMITATIONS 9).
-- [ ] Install the PKG through the daemon (heavy transfer; do it last; a PS5/PPSA package has never been tested: LIMITATIONS 12).
+- [ ] PS5 PKG from USB: the installer accepted it (LIMITATIONS 12). Confirm that the installation finishes and that the title launches.
 - [ ] Plugin hooks: install 64 hooks on Stormboy and remove them (LIMITATIONS 3).
 
 ## Feature work
