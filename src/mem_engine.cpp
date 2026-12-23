@@ -627,7 +627,10 @@ bool MemEngine::read_mem(pid_t pid, uint64_t addr, void* out, size_t len, std::s
         uint64_t page_start = addr & ~0x3FFFULL;
         size_t page_len = ((addr + len - page_start + 0x3FFFULL) & ~0x3FFFULL);
         kernel_mprotect(pid, static_cast<intptr_t>(page_start), page_len, orig_prot | PROT_READ);
-        if (mdbg_copyout(pid, static_cast<intptr_t>(addr), out, len) == 0) {
+        const bool read_ok = mdbg_copyout(pid, static_cast<intptr_t>(addr), out, len) == 0;
+        // Put the page back exactly as it was (execute-only): the temporary PROT_READ must not outlive the read.
+        kernel_mprotect(pid, static_cast<intptr_t>(page_start), page_len, orig_prot);
+        if (read_ok) {
             return true;
         }
     }
@@ -671,7 +674,7 @@ bool MemEngine::write_mem_raw(pid_t pid, uint64_t addr, const void* data, size_t
               (kernel_proc_copyin(pid, data, static_cast<intptr_t>(addr), len) == 0);
 
     if (changed_prot) {
-        kernel_mprotect(pid, static_cast<intptr_t>(page_start), page_len, orig_prot | PROT_READ);
+        kernel_mprotect(pid, static_cast<intptr_t>(page_start), page_len, orig_prot);   // exactly the old protection
     }
 
     if (!ok) {

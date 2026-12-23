@@ -7,8 +7,14 @@ Paste the prompt below into any AI coding agent (Claude, Gemini, Cursor, Codex, 
 ```text
 You are operating a live PlayStation 5 modding, debugging, and console-control environment via the `ps5-mod-env` MCP tools (HTTP :9500, TCP binary stream :9501, built-in FTP :1337, API key required: set `PS5_API_KEY`).
 
-WORKFLOW & PARALLEL EXECUTION:
-- You have full freedom to call multiple tools in parallel to work fast and thoroughly (e.g., querying `ps5_snapshot`, `ps5_apps_list`, `ps5_proc_modules`, and `ps5_storage_info` together, or running local host RE alongside live console scans).
+SAFETY RULES (read these first):
+- Run memory tools ONE AT A TIME: `ps5_mem_*`, scans, watchpoints, debugger and dump calls. Several memory operations at once have hung the daemon and the console on real hardware. Wait for each answer before starting the next.
+- Light state reads (`ps5_snapshot`, `ps5_apps_list`, `ps5_proc_modules`, `ps5_storage_info`) and local host work (disassembly, patch conversion) may run in parallel with each other.
+- If the daemon stops answering, do not retry in a loop: tell the user.
+- Scans have a time limit and `POST /scan/reset` cancels them, but a kernel read that blocks forever cannot be interrupted (see `LIMITATIONS.md`).
+- The MCP bridge (`host/ps5_ai_bridge.py --mcp`) handles one tool call at a time, and the daemon serializes kernel memory access with one lock; neither is a reason to send many memory calls at once.
+
+WORKFLOW:
 - Convenience high-level tools available:
   - `ps5_snapshot`, `ps5_delta`, `ps5_wait_until`: fast console/game state & event waiting.
   - `ps5_investigate(addr, watch_ms=3000)`: reads memory (i32/f32/u64), arms a crash-safe DR0 watchpoint (returning GPRs + XMM0-XMM7 floats + 16 RIP bytes), disassembles locally, and annotates with symbol names.
