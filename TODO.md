@@ -58,3 +58,6 @@ Real results so far (logs in host/cache/console_logs/, git-ignored):
 - **The console stopped answering during snapshot scan 2 of 5** (health, HTTP and elfldr port 9021 all timed out afterwards). Cause unknown. Daemon log and game state from the moment of the crash were not collected because the console was already unreachable.
 - Not run: scans 3-5, Wukong. Part 1 is NOT verified on a console until 5 scans in a row pass.
 - Runner fixes made on the PC: compat_check exit code ignores deliberate SKIPs; failures print the error hint.
+
+## Console rule found 2026-12-23: one game at a time
+With kstuff + shadowmount+ only one game can run. Launching Black Myth: Wukong (PPSA23226) through `POST /console/launch` while Stormboy (CUSA14233) was running failed with `sceLncUtilLaunchApp rc=0x80940010`, closed Stormboy, and a manual start of Wukong then hung at its splash screen. Documented in README and AI_AGENT_GUIDE.md. Idea (not done): make `/console/launch` refuse while a game is running. The Wukong part of the Part 1 console tests is NOT done yet.
