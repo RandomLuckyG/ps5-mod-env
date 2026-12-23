@@ -1,0 +1,185 @@
+#
+# A user thread receives a fatal signal
+#
+# exception: 0xa0020328 (SYSTEM_XO_VIOLATION)
+# thread ID: 101959
+# thread name: UnityPreload
+# proc ID: 157
+# proc name: eboot.bin
+# fault address: 000000080000e026 (xotext:"libkernel.sprx"+0xe026)
+#
+# registers:
+# rax: 0000000000000000  rbx: 0000000000000000
+# rcx: 00000000ffffffff  rdx: 0000000000000000
+# rsi: 0000000000000000  rdi: 0000000001a6d7b0
+# rbp: 00000007ee952610  rsp: 00000007ee952608
+# r8 : 0000000000000000  r9 : 0000000000000000
+# r10: 0000000000000000  r11: 0000000000000000
+# r12: 0000000000000001  r13: 0000000001a8f790
+# r14: 00000007ee95266c  r15: 0000000001a812d0
+# rip: 000000080000e020  eflags: 00010246
+# lbf: ffffffffffffffff  lbt: ffffffffffffffff
+# lb0: ffffffffffffffff  lb1: ffffffffffffffff
+# lb2: 0000000800000380  lb3: 0000000800003730
+# lb4: 00000008000054e0  lb5: 00000008000054a9
+# lb6: 0000000800004ee9  lb7: 0000000800004ec0
+#
+# backtrace:
+copyin: UnityPreload has nonsleeping lock
+# 000000008003a2b6
+# 000000008001cc88
+# 000000008001c090
+# 0000000080035a5f
+# 0000000080034e8c
+# 0000000080034b5d
+# 0000000080034b0a
+# 0000000080034897
+# 0000000080023ed2
+# 0000000080024177
+# 0000000080003733
+# 000000008000bc28
+# 0000000001285ada
+# 00000000009e188e
+# 00000000007f3949
+# 00000000009817ec
+# 0000000000981db5
+# 0000000000ae763a
+# 0000000000adb8d2
+# 0000000000adb071
+# 0000000000adccf9
+# 000000000097b9b6
+# 0000000000973ace
+# 000000000097afc9
+# 00000000009d1682
+# 000000080000763d
+# 0000000000000000
+#
+# dynamic libraries:
+# /app0/eboot.bin
+#    text: 0000000000400000:0000000001954000 nsegs: 3
+#  fingerprint: fecbdc522b4bfb695e24d991eb08183100000000
+# /C31Px32q8M/common/lib/libkernel.sprx
+#  xotext: 0000000800000000:0000000800048000 nsegs: 4
+#  fingerprint: dc088297572186a79f13c8e227026d0d00000000
+# /C31Px32q8M/common/lib/libSceLibcInternal.sprx
+#  xotext: 00000008000a4000:00000008001cc000 nsegs: 4
+#  fingerprint: acfdf1b620da82b65f2b9093d5a0a9c100000000
+# /C31Px32q8M/common/lib/libSceSysmodule.sprx
+#  xotext: 000000080026c000:0000000800278000 nsegs: 4
+#  fingerprint: 8c45c3c069fbe1d95e9a88f2f62aa8cd00000000
+# /app0/sce_module/libSceFios2.prx
+#    text: 0000000080000000:0000000080060000 nsegs: 3
+#  fingerprint: 139a853b4fa5a874c055546fb0f3898f00000000
+# /app0/sce_module/libc.prx
+#    text: 0000000080190000:000000008027c000 nsegs: 3
+#  fingerprint: 03ce9d21844faa54681aca74830c0cec00000000
+# /C31Px32q8M/common/lib/libSceNet.sprx
+#  xotext: 0000000800298000:00000008002cc000 nsegs: 4
+#  fingerprint: f25b9a2e61053dc416a646ceab6632ad00000000
+# /C31Px32q8M/common/lib/libSceIpmi.sprx
+#  xotext: 0000000800480000:0000000800488000 nsegs: 4
+#  fingerprint: 96d39272d7c609cff76f753d276da21500000000
+# /C31Px32q8M/common/lib/libSceMbus.sprx
+#  xotext: 00000008004a4000:00000008004ac000 nsegs: 4
+#  fingerprint: a2c5439419bf946a79a6f0bce126be2000000000
+# /C31Px32q8M/common/lib/libSceRegMgr.sprx
+#  xotext: 00000008004b8000:00000008004bc000 nsegs: 4
+#  fingerprint: 0b245022e8bc9934e28442182b3fcbc900000000
+# /C31Px32q8M/common/lib/libSceRtc.sprx
+#  xotext: 00000008004c8000:00000008004cc000 nsegs: 4
+#  fingerprint: e103bd528a759575de48c8805857b2f700000000
+# /C31Px32q8M/common/lib/libSceRazorCpu.sprx
+#  xotext: 00000008004d8000:00000008004e4000 nsegs: 4
+#  fingerprint: d57f718fa5b8959d1eecc424ccd5072100000000
+# /C31Px32q8M/common/lib/libSceAvSetting.sprx
+#  xotext: 00000008004f4000:0000000800508000 nsegs: 4
+#  fingerprint: 4f2439c76201d2d1e7376b296ca1a7c200000000
+# /C31Px32q8M/common/lib/libSceVideoOut.sprx
+#  xotext: 0000000800518000:0000000800538000 nsegs: 4
+#  fingerprint: f80b437cdf7237ec46c67e1e86dde55b00000000
+# /C31Px32q8M/common/lib/libSceGnmDriverForNeoMode.sprx
+#  xotext: 0000000800550000:000000080055c000 nsegs: 4
+#  fingerprint: 4d6cc801006b39151c1c9db46d2600a000000000
+# /C31Px32q8M/common/lib/libSceAudioOut.sprx
+#  xotext: 0000000800574000:00000008005c8000 nsegs: 4
+#  fingerprint: 639361d1b5fd08537b7910ea84bd106200000000
+# /C31Px32q8M/common/lib/libSceAudioIn.sprx
+#  xotext: 000000080094c000:0000000800954000 nsegs: 4
+#  fingerprint: 8fffd48e6389f4de9ede127590db49ab00000000
+# /C31Px32q8M/common/lib/libSceAjm.sprx
+#  xotext: 0000000800960000:0000000800964000 nsegs: 4
+#  fingerprint: 0414c9cfe8709f47110d9f860f63531800000000
+# /C31Px32q8M/common/lib/libScePad.sprx
+#  xotext: 0000000800970000:000000080098c000 nsegs: 4
+#  fingerprint: 087ecf8c6ab9ffdd4f497efaa261e6a700000000
+# /C31Px32q8M/common/lib/libSceCamera.sprx
+#  xotext: 00000008009a4000:00000008009c8000 nsegs: 4
+#  fingerprint: c3e35ff49b215cc102134e95317f50e600000000
+# /C31Px32q8M/common/lib/libSceNetCtl.sprx
+#  xotext: 0000000800a08000:0000000800a10000 nsegs: 4
+#  fingerprint: a54bf0f72669bfd3d5262a7976da483900000000
+# /C31Px32q8M/common/lib/libSceHttp.sprx
+#  xotext: 0000000800a1c000:0000000800a4c000 nsegs: 4
+#  fingerprint: fca93e922486f48895b5485fb413c10000000000
+# /C31Px32q8M/common/lib/libSceSsl.sprx
+#  xotext: 0000000800a64000:0000000800b58000 nsegs: 4
+#  fingerprint: caf692eeab7cf888e48eb362f6fcc14400000000
+# /C31Px32q8M/common/lib/libSceNpCommon.sprx
+#  xotext: 0000000800bd0000:0000000800c04000 nsegs: 4
+#  fingerprint: 112fe1df76b730a7eeef45fea6f4c9b900000000
+# /C31Px32q8M/common/lib/libSceNpManager.sprx
+#  xotext: 0000000800c20000:0000000800c64000 nsegs: 4
+#  fingerprint: 32c4520ba59a39a3872643ea48d68b5800000000
+# /C31Px32q8M/common/lib/libSceNpWebApi.sprx
+#  xotext: 0000000800c84000:0000000800c98000 nsegs: 4
+#  fingerprint: 3fc74b05476268023806c14ac45bc82e00000000
+# /C31Px32q8M/common/lib/libSceSaveData.sprx
+#  xotext: 0000000800ca8000:0000000800cf0000 nsegs: 4
+#  fingerprint: 8877ca448c1bdb11e8edc5b1e61efd4700000000
+# /C31Px32q8M/common/lib/libSceSystemService.sprx
+#  xotext: 0000000800d10000:0000000800d3c000 nsegs: 4
+#  fingerprint: 1b72a8d2c8a28fb2cbc60e1f0fccc84e00000000
+# /C31Px32q8M/common/lib/libSceUserService.sprx
+#  xotext: 0000000800d64000:0000000800d74000 nsegs: 4
+#  fingerprint: bbdedf0423ebe6f6d6dd6d79b51c980300000000
+# /C31Px32q8M/common/lib/libSceCommonDialog.sprx
+#  xotext: 0000000800d84000:0000000800d88000 nsegs: 4
+#  fingerprint: 22568759342d23850e6a3e1bdbe11d7d00000000
+# /C31Px32q8M/common/lib/libSceSysUtil.sprx
+#  xotext: 0000000800d94000:0000000800d98000 nsegs: 4
+#  fingerprint: b0a877ec09c7a685bbbede67e1405fc000000000
+# /C31Px32q8M/common/lib/libSceDiscMap.sprx
+#  xotext: 0000000800da4000:0000000800da8000 nsegs: 4
+#  fingerprint: 5192b16194b3741844c7f6c8d796267800000000
+# /app0/Media/Modules/PS4Util.prx
+#    text: 0000000080290000:0000000080294000 nsegs: 3
+#  fingerprint: 70eee799dcc67b8bae18e2a5697e853800000000
+# /app0/Media/Modules/Il2CppUserAssemblies.prx
+#    text: 000000008029c000:0000000081bec000 nsegs: 3
+#  fingerprint: 29e3742418084590cb0ca4369cddcbf500000000
+# /C31Px32q8M/common/lib/libSceAppContent.sprx
+#  xotext: 0000000800db4000:0000000800db8000 nsegs: 4
+#  fingerprint: d8e74d3b98d115141c42e28daa28738400000000
+# /C31Px32q8M/common/lib/libSceIme.sprx
+#  xotext: 0000000800dc8000:0000000800de0000 nsegs: 4
+#  fingerprint: bda335ec4255c4a12563eafee13c5a1900000000
+# /C31Px32q8M/common/lib/libSceMove.sprx
+#  xotext: 0000000800e0c000:0000000800e14000 nsegs: 4
+#  fingerprint: bb10dee8f36c211b0c3a2b647aa712cd00000000
+# /C31Px32q8M/common/lib/libSceMouse.sprx
+#  xotext: 0000000800e24000:0000000800e28000 nsegs: 4
+#  fingerprint: c7c1933d2c89770b677c9c3e5c60586b00000000
+# /app0/Media/Plugins/UnityNpToolkit2.prx
+#    text: 0000000081eb0000:0000000081ed4000 nsegs: 3
+#  fingerprint: 7ded5250e5e623de41339dc26d41733800000000
+# /app0/sce_module/libSceNpToolkit2.prx
+#    text: 0000000081edc000:0000000081f8c000 nsegs: 3
+#  fingerprint: ff3efdcd042b30575c567d76f9f7a43f00000000
+# /C31Px32q8M/common/lib/libSceNpTrophy.sprx
+#  xotext: 0000000801030000:0000000801050000 nsegs: 4
+#  fingerprint: da40d6fef6917efd417247fc1a01ce9e00000000
+# /C31Px32q8M/common/lib/libSceNpProfileDialog.sprx
+#  xotext: 0000000800e34000:0000000800e38000 nsegs: 4
+#  fingerprint: 3261c79806a63525068e8b4bb3e0a94f00000000
+mDBG: Sending signal(pid: 157, tid: 101959, signo: 0xa0020328)
+<118>[Syscore App] App Crash : PID=0x9d, reason=0xa0020328

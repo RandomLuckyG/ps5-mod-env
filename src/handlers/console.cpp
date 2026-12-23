@@ -169,6 +169,9 @@ bool handle_console(const HttpRequest& req, const JsonVal& jbody, HttpResponse& 
                             ",\"fault_rip\":" + json_str(hex_u64(c.fault_rip)) +
                             ",\"fault_rva\":" + json_str(hex_u64(c.fault_rva)) +
                             ",\"registers\":" + json_str(c.registers) +
+                            ",\"signal\":" + json_str(c.signal_text) +
+                            ",\"fault_addr\":" + json_str(hex_u64(c.fault_addr)) +
+                            ",\"fault_module\":" + json_str(c.fault_module) +
                             ",\"report_path\":" + json_str(c.report_path) +
                             ",\"crash_dir_ready\":" + std::string(ConsoleIO::instance().crash_dir_ready() ? "true" : "false") +
                             ",\"klog_excerpt\":" + json_str(c.klog_excerpt) + "}");

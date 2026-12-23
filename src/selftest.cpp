@@ -91,6 +91,9 @@ std::string SelfTest::run_all_json() {
         bool dir_ok = ConsoleIO::instance().crash_dir_ready();
         bool sig_ok = LogHub::is_fatal_klog_signature("Fatal trap 12: page fault while in kernel mode") &&
                       LogHub::is_fatal_klog_signature("SceShellCore crashed with SIGSEGV rip=0x401234") &&
+                      LogHub::is_fatal_klog_signature("# exception: 0xa0020328 (SYSTEM_XO_VIOLATION)") &&
+                      LogHub::is_fatal_klog_signature("# signal: 4 (SIGILL)") &&
+                      !LogHub::is_fatal_klog_signature("# A user thread receives a fatal signal") &&
                       !LogHub::is_fatal_klog_signature("normal kernel boot message");
         bool ok = dir_ok && sig_ok;
         checks.push_back({"panic_watch_init", ok,
