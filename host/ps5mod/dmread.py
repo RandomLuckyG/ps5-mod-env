@@ -61,11 +61,12 @@ def check_request(vmas: List[Dict[str, Any]], addr: int, length: int) -> Dict[st
 
 
 def parse_done(text: str) -> Dict[str, Any]:
-    m = re.fullmatch(r"OK ([0-9a-f]+) (\d+)\s*", text)
+    m = re.fullmatch(r"OK (\d+) ([0-9a-f]+) (\d+)\s*", text)
     if m:
-        return {"ok": True, "addr": int(m.group(1), 16), "len": int(m.group(2))}
-    if text.startswith("ERR "):
-        return {"ok": False, "error": text[4:].strip()}
+        return {"ok": True, "id": int(m.group(1)), "addr": int(m.group(2), 16), "len": int(m.group(3))}
+    m = re.fullmatch(r"ERR (\d+) (.*?)\s*", text, re.S)
+    if m:
+        return {"ok": False, "id": int(m.group(1)), "error": m.group(2)}
     raise DirectReadFailed(f"unrecognised answer from the plugin: {text!r}")
 
 
@@ -99,8 +100,8 @@ def read_direct(client: Any, pid: int, addr: int, length: int, plugin: Optional[
     timeout_s = max(1.0, min(float(timeout_s), MAX_TIMEOUT_S))
     plugin = plugin or Path(__file__).resolve().parents[2] / "sdk" / "build" / "dmread.sprx"
     _ensure_plugin(client, pid, plugin)
-    client.request_raw("PUT", "/fs", raw_body=b"", params={"path": DONE_PATH})  # clear the old answer
-    st, body = client.request_raw("PUT", "/fs", raw_body=f"{addr:x} {length}\n".encode(), params={"path": REQ_PATH})
+    req_id = int(time.time() * 1000) % 1_000_000_000   # answers carry the id: an old answer is never taken for this one
+    st, body = client.request_raw("PUT", "/fs", raw_body=f"{req_id} {addr:x} {length}\n".encode(), params={"path": REQ_PATH})
     if st != 200:
         raise DirectReadFailed(f"could not write the request file (HTTP {st}): {body[:200]!r}")
     deadline = time.monotonic() + timeout_s
@@ -108,8 +109,10 @@ def read_direct(client: Any, pid: int, addr: int, length: int, plugin: Optional[
     while time.monotonic() < deadline:
         st, body = client.request_raw("GET", "/fs", params={"path": DONE_PATH})
         if st == 200 and body.strip():
-            text = body.decode("ascii", "replace")
-            break
+            cand = body.decode("ascii", "replace")
+            if re.match(rf"(OK|ERR) {req_id}\b", cand):
+                text = cand
+                break
         time.sleep(0.25)
     if not text:
         raise DirectReadFailed(f"no answer within {timeout_s:.0f} s (the read may be stalled; nothing was retried)")

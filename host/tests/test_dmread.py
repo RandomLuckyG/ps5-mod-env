@@ -42,8 +42,8 @@ class CheckRequest(unittest.TestCase):
             dmread.check_request(VMAS, 0x1000, 16)
 
     def test_parse_done(self):
-        self.assertEqual(dmread.parse_done("OK fe0200000 4096\n"), {"ok": True, "addr": 0xFE0200000, "len": 4096})
-        self.assertEqual(dmread.parse_done("ERR bad request file\n")["error"], "bad request file")
+        self.assertEqual(dmread.parse_done("OK 77 fe0200000 4096\n"), {"ok": True, "id": 77, "addr": 0xFE0200000, "len": 4096})
+        self.assertEqual(dmread.parse_done("ERR 5 bad request file\n"), {"ok": False, "id": 5, "error": "bad request file"})
         with self.assertRaises(dmread.DirectReadFailed):
             dmread.parse_done("garbage")
 

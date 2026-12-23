@@ -2,10 +2,10 @@
  * daemon's kernel copy refuses (direct-memory / DEVICE mappings). Read-only: it never writes game memory.
  *
  * Protocol (files under /data/ps5_mod_env/plugin_logs/):
- *   dmread.req   text "<hex addr> <decimal len>\n", written by the host AFTER it checked the VM map (page readable,
+ *   dmread.req   text "<id> <hex addr> <decimal len>\n", written by the host AFTER it checked the VM map (page readable,
  *                inside ONE mapping, len <= 4096).
  *   dmread.bin   the bytes (written first), then
- *   dmread.done  "OK <addr> <len>\n" or "ERR <reason>\n" (written last: the host waits for this file).
+ *   dmread.done  "OK <id> <addr> <len>\n" or "ERR <id> <reason>\n" (written last: the host waits for this file).
  * The plugin is injected ONCE per game run. Its thread polls for dmread.req every 100 ms, deletes the request, serves
  * it, and keeps polling; dmread.ready holds the game's pid while it runs, dmread.stop ends the thread.
  * The read runs in its own thread so a stalled page never blocks the injector; the host gives up after its timeout
@@ -24,6 +24,17 @@
 
 static unsigned char g_buf[DM_MAX];
 
+static uint64_t g_id;   /* request id: the host matches it, so a stale answer or request can never be mistaken for a new one */
+
+static uint64_t parse_dec(const char* b, size_t* i, int* ok) {
+    uint64_t v = 0;
+    int d = 0;
+    for (; b[*i] >= '0' && b[*i] <= '9'; ++*i) { v = v * 10 + (uint64_t)(b[*i] - '0'); ++d; }
+    while (b[*i] == ' ') ++*i;
+    *ok = d > 0;
+    return v;
+}
+
 static int parse_req(uint64_t* addr, uint64_t* len) {
     char b[96];
     int fd = open(DM_DIR "/dmread.req", O_RDONLY);
@@ -35,6 +46,8 @@ static int parse_req(uint64_t* addr, uint64_t* len) {
     size_t i = 0;
     uint64_t a = 0, l = 0;
     int digits = 0;
+    g_id = parse_dec(b, &i, &digits);   /* "<id> <hex addr> <len>" */
+    if (!digits) return -1;
     if (b[i] == '0' && (b[i + 1] == 'x' || b[i + 1] == 'X')) i += 2;
     for (; b[i]; ++i) {
         char c = b[i];
@@ -62,6 +75,20 @@ static void put_done(const char* text) {
     close(fd);
 }
 
+static void put_u64(char* out, size_t* pos, uint64_t v, int hex);
+
+static void put_err(const char* why) {
+    char msg[120];
+    size_t pos = 0;
+    msg[pos++] = 'E'; msg[pos++] = 'R'; msg[pos++] = 'R'; msg[pos++] = ' ';
+    put_u64(msg, &pos, g_id, 0);
+    msg[pos++] = ' ';
+    while (*why && pos < sizeof(msg) - 2) msg[pos++] = *why++;
+    msg[pos++] = '\n';
+    msg[pos] = 0;
+    put_done(msg);
+}
+
 static void put_u64(char* out, size_t* pos, uint64_t v, int hex) {
     char t[20];
     int n = 0;
@@ -75,20 +102,22 @@ static void serve_one(void) {
     uint64_t addr = 0, len = 0;
     int pr = parse_req(&addr, &len);
     unlink(DM_DIR "/dmread.req");   /* one request = one read, never served twice */
-    if (pr != 0) { put_done("ERR bad request file\n"); return; }
-    if (len == 0 || len > DM_MAX) { put_done("ERR length must be 1..4096\n"); return; }
-    if (addr + len < addr) { put_done("ERR address overflow\n"); return; }
+    if (pr != 0) { put_err("bad request file"); return; }
+    if (len == 0 || len > DM_MAX) { put_err("length must be 1..4096"); return; }
+    if (addr + len < addr) { put_err("address overflow"); return; }
     ps5mod_log_hex("INFO", "reading from inside the game, addr", addr);
     const volatile unsigned char* p = (const volatile unsigned char*)(uintptr_t)addr;
     for (uint64_t i = 0; i < len; ++i) g_buf[i] = p[i];   /* a stall would hang HERE, in this thread only */
     int fd = open(DM_DIR "/dmread.bin", O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (fd < 0) { put_done("ERR cannot write dmread.bin\n"); return; }
+    if (fd < 0) { put_err("cannot write dmread.bin"); return; }
     ssize_t w = write(fd, g_buf, (size_t)len);
     close(fd);
-    if (w != (ssize_t)len) { put_done("ERR short write\n"); return; }
+    if (w != (ssize_t)len) { put_err("short write"); return; }
     char msg[80];
     size_t pos = 0;
     msg[pos++] = 'O'; msg[pos++] = 'K'; msg[pos++] = ' ';
+    put_u64(msg, &pos, g_id, 0);
+    msg[pos++] = ' ';
     put_u64(msg, &pos, addr, 1);
     msg[pos++] = ' ';
     put_u64(msg, &pos, len, 0);
@@ -129,8 +158,9 @@ int module_start(size_t argc, const void* argv) {
     ps5mod_log_open("dmread");
     unlink(DM_DIR "/dmread.done");
     unlink(DM_DIR "/dmread.stop");
+    unlink(DM_DIR "/dmread.req");   /* a request left over from an earlier run must not be served */
     pthread_t th;
-    if (pthread_create(&th, NULL, worker, NULL) != 0) put_done("ERR pthread_create failed\n");
+    if (pthread_create(&th, NULL, worker, NULL) != 0) put_err("pthread_create failed");
     return 0;
 }
 
