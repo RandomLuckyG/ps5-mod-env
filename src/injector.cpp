@@ -209,8 +209,16 @@ bool Injector::inject_sprx(pid_t pid, const std::string& sprx_path, bool force_m
     if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) {
         return false;
     }
-    if (!check_loader_ready(pid, err_hint)) {
+    // A game that was just launched may need a moment to map libkernel and the eboot: wait up to 5 s, but only while
+    // the process is still alive (a dead or zombie process never becomes ready).
+    bool ready = check_loader_ready(pid, err_hint);
+    for (int i = 0; !ready && i < 25 && MemEngine::instance().is_process_alive(pid); ++i) {
+        usleep(200000);
+        ready = check_loader_ready(pid, err_hint);
+    }
+    if (!ready) {
         err_code = "E_LOADER_NOT_READY";
+        err_hint += " (process state: " + (MemEngine::instance().process_state(pid).empty() ? std::string("gone") : MemEngine::instance().process_state(pid)) + ")";
         return false;
     }
 

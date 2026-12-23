@@ -362,6 +362,15 @@ static void* g_app_inst_h = nullptr;
 static const char* kSysSvcSprx  = "libSceSystemService.sprx";
 static const char* kAppInstSprx = "libSceAppInstUtil.sprx";
 
+// Wait until the process has really left (a zombie counts as gone). Returns true when it is gone.
+static bool wait_process_gone(pid_t pid, int timeout_ms) {
+    for (int waited = 0;; waited += 100) {
+        if (!MemEngine::instance().is_process_alive(pid)) return true;
+        if (waited >= timeout_ms) return false;
+        usleep(100000);
+    }
+}
+
 bool ConsoleIO::kill_game(pid_t pid, std::string& err) {
     uint32_t app_id = 0;
     if (pid <= 0) {
@@ -376,17 +385,31 @@ bool ConsoleIO::kill_game(pid_t pid, std::string& err) {
         ProcInfo pi;
         if (MemEngine::instance().get_process_info(pid, pi)) app_id = pi.app_id;
     }
+    bool asked = false;
     if (app_id != 0) {
         auto p_init = resolve_mod_fn<int (*)()>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilInitialize");
         auto p_kill = resolve_mod_fn<int (*)(uint32_t)>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilKillApp");
         if (p_init) p_init();
         if (p_kill && p_kill(app_id) == 0) {
             LogHub::instance().push("daemon", "WARN", "Killed app_id=" + std::to_string(app_id) + " via sceLncUtilKillApp");
-            return true;
+            asked = true;
         }
     }
-    if (kill(pid, SIGKILL) != 0) {
+    // The call above only ASKS the system to close the app. Check that the process really left; if not, escalate to
+    // SIGKILL, and if it is still there, report it instead of claiming success (a stuck eboot.bin was seen once).
+    if (asked && wait_process_gone(pid, 8000)) return true;
+    if (asked) {
+        LogHub::instance().push("daemon", "WARN", "PID " + std::to_string(pid) + " still present 8 s after sceLncUtilKillApp (state " +
+                                MemEngine::instance().process_state(pid) + "): sending SIGKILL");
+    }
+    if (MemEngine::instance().is_process_alive(pid) && kill(pid, SIGKILL) != 0 && errno != ESRCH) {
         err = "Failed to kill PID " + std::to_string(pid);
+        return false;
+    }
+    if (!wait_process_gone(pid, 8000)) {
+        err = "PID " + std::to_string(pid) + " is still present after SIGKILL (state " + MemEngine::instance().process_state(pid) +
+              "); do not launch another game until it has gone";
+        LogHub::instance().push("daemon", "ERROR", err);
         return false;
     }
     LogHub::instance().push("daemon", "WARN", "Killed game PID " + std::to_string(pid));
@@ -458,8 +481,8 @@ bool ConsoleIO::restart_game(std::string& err) {
         return false;
     }
     std::string tid = g.title_id;
-    if (!kill_game(g.pid, err)) return false;
-    usleep(800000);
+    if (!kill_game(g.pid, err)) return false;  // returns only once the old process has really left
+    usleep(300000);
     return launch_game(tid, err);
 }
 

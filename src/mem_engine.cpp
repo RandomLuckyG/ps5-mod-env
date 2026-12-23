@@ -1,4 +1,5 @@
 #include "mem_engine.hpp"
+#include "proc_state.hpp"
 #include "hook_encode.hpp"
 #include "x86_prologue.hpp"
 #include "patch_parse.hpp"
@@ -271,6 +272,7 @@ bool MemEngine::get_active_game(ProcInfo& out) const {
     const ProcInfo* best = nullptr;
     for (const auto& p : procs) {
         if (!SafetyGuard::instance().is_game_process(p.title_id)) continue;
+        if (p.state == "ZOMB") continue;  // an exited game that is not reaped yet is not the active game
         if (!best || p.rss_bytes > best->rss_bytes) {
             best = &p;
         }
@@ -282,9 +284,32 @@ bool MemEngine::get_active_game(ProcInfo& out) const {
     return true;
 }
 
+std::string MemEngine::process_state(pid_t pid) const {
+    if (pid <= 0) return "";
+    // KERN_PROC_PID did not answer on a console (tested 2026-12-23: every live game looked gone), so use the same
+    // whole-table sysctl as list_processes, without its per-process app-info calls.
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, nullptr, &sz, nullptr, 0) != 0 || sz == 0) return "";
+    std::vector<uint8_t> buf(sz + 4096);
+    size_t actual = buf.size();
+    if (sysctl(mib, 4, buf.data(), &actual, nullptr, 0) != 0) return "";
+    size_t off = 0;
+    while (off + sizeof(int) <= actual) {
+        auto* ki = reinterpret_cast<const struct kinfo_proc*>(buf.data() + off);
+        if (ki->ki_structsize <= 0) break;
+        if (ki->ki_pid == pid) return proc_state_name(ki->ki_stat);
+        off += static_cast<size_t>(ki->ki_structsize);
+    }
+    return "";
+}
+
 bool MemEngine::is_process_alive(pid_t pid) const {
     if (pid <= 0) return false;
-    return kill(pid, 0) == 0 || errno == EPERM;
+    if (kill(pid, 0) != 0 && errno != EPERM) return false;
+    // kill(pid, 0) also succeeds for a zombie (exited, not yet reaped): such a process has no memory or libraries left
+    // and must not count as alive, or injection and "active game" would target a dead process.
+    return proc_state_is_alive(process_state(pid));
 }
 
 std::vector<VmaEntry> MemEngine::get_vm_map(pid_t pid) const {

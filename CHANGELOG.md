@@ -5,6 +5,9 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (2026-12-23)
+- A zombie process no longer counts as alive or as the active game; `/console/kill` verifies that the process left, escalates to SIGKILL and reports an error instead of claiming success; the plugin loader waits up to 5 s for a freshly launched game and says the process state in `E_LOADER_NOT_READY`. Console-tested on Stormboy (kill/launch/inject cycles).
+
 ### Added (Part 2; verified on a console unless stated)
 - **Crash reports from the kernel's own crash dump:** signal or exception, fault address, registers, backtrace and modules, without any plugin (SIGILL and an execute-only violation verified on Stormboy). `GET /console/crash` has `signal`, `fault_addr`, `fault_module`.
 - **Small reads of direct (DEVICE) memory from inside the game:** `ps5mod.dmread` + `sdk/experiments/dmread` (up to 4 KB per request).
