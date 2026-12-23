@@ -23,5 +23,5 @@ Nothing in this section may start before "GATE 1" (publish of v1.1.1) is approve
 
 ## Final v1.1.1 ELF (deploy exactly this)
 
-- Source commit: "release as 1.1.1" (see `git log`), `dist/ps5_mod_env.elf`, 1,083,528 bytes
-- SHA-256 `461280bac7c7be9e45fd9220dc3a7f30bad0bec6391f8300e6a2cdee1e28f741` (check with `sha256sum` before sending)
+- Built from `main` at merge commit `6caeda8` (the build is not byte-reproducible, so a rebuild gives another hash; the first hash recorded earlier was lost when `dist/` was rebuilt). Saved copy: `../ps5-mod-env-artifacts/ps5_mod_env_part1_main_6caeda8.elf` (outside the repo), 1,083,528 bytes
+- SHA-256 `843c22cad8bd740cf57fc5d2d9fb6aca9474715276ee52c6889a1641258ac084` (check with `sha256sum` before sending)

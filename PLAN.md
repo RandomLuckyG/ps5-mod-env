@@ -693,5 +693,5 @@ Console results: see the section below once the tests were run (TODO.md lists th
 
 ### Final ELF for the v1.1.1 console tests
 
-Built from source commit the commit titled "release as 1.1.1" (branch `fix-1.1.2`; later commits only touch docs/TODO): `dist/ps5_mod_env.elf`, 1,083,528 bytes,
-SHA-256 `461280bac7c7be9e45fd9220dc3a7f30bad0bec6391f8300e6a2cdee1e28f741`. This exact file is the only one to deploy for the Part 1 console tests.
+Built from `main` at merge commit `6caeda8` (not byte-reproducible; the earlier hash was lost when `dist/` was rebuilt; saved copy `../ps5-mod-env-artifacts/ps5_mod_env_part1_main_6caeda8.elf`): `dist/ps5_mod_env.elf`, 1,083,528 bytes,
+SHA-256 `843c22cad8bd740cf57fc5d2d9fb6aca9474715276ee52c6889a1641258ac084`. This exact file is the only one to deploy for the Part 1 console tests.
