@@ -26,7 +26,7 @@ Evidence comes from `PLAN.md` (console sessions on Stormboy, CUSA14233, firmware
 - **Evidence:** README "Known Limitations" (several GB of game data live in `DEVICE` mappings; `allow_device: true` is refused by default).
 - **Possible fixes:** read small blocks from inside the game process (a plugin that reads its own address space) instead of kernel copy; check the mapping permissions first; tiny limits and a timeout.
 - **Smallest experiment:** a plugin reads 4 KB from a readable direct-memory page after the daemon verified the page protection from the VM map; log the result, no writes.
-- **Status:** open. Needs Gate 2.
+- **Status: partly fixed (2026-12-23, Stormboy fw 13.60), one step still to re-run.** `sdk/experiments/dmread` + `host/ps5mod/dmread.py`: the host checks the VM map first (range inside ONE mapping, type DEVICE only, read bit set, at most 4096 bytes), then a read-only plugin reads the bytes inside the game in its own thread; the host waits with a timeout and never retries. Console results: the kernel path refused `0x210400000` as designed; the in-game read returned 4096 bytes in 0.7 s, a second read of the same range was byte-identical, a read at `0x250400000` worked (all zeros), the game stayed up. **Not yet shown:** the second and third injection of the first plugin version: the third failed with `E_LOADER_NOT_READY` (the daemon could not find libkernel in the game), and the following `/console/kill` left a stuck `eboot.bin` that needed a console reboot (cause not isolated; the same stuck state happened once without any plugin). The plugin is now injected once per game run and serves requests in a loop; that version is built and unit-tested (`host/tests/test_dmread.py`) but not yet run on a console. A stalled page would hang only the plugin's thread.
 
 ## 4. Crash reports have no fault address (fixed)
 
@@ -42,7 +42,7 @@ Evidence comes from `PLAN.md` (console sessions on Stormboy, CUSA14233, firmware
 - **Evidence:** `docs/SDK_DESIGN.md` (hooks declared, unsupported); `hello` and `probe` plugins ran on the console without hooks.
 - **Possible fixes:** a capability list in the plugin manifest (`hook:<module>:<symbol>`), enabled per plugin by the owner, with the daemon doing the install and removal.
 - **Smallest experiment:** none until the design is approved.
-- **Status:** open. **The permission design will be shown first and nothing is built until you approve it.**
+- **Status:** design written, **waiting for the owner's approval; nothing is built.** Design: `docs/SDK_DESIGN.md` section "Open question: hooks from a plugin" (daemon-mediated hooks: the plugin writes a request file, the daemon applies it through its existing hook engine only while `config.json plugin_hooks` is true, only for PIDs of plugins it injected itself, rate-limited, all hooks removed when the plugin unloads or the game exits).
 
 ## 6. The PIN travels in every request
 
