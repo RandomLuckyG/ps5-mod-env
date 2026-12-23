@@ -61,3 +61,10 @@ Real results so far (logs in host/cache/console_logs/, git-ignored):
 
 ## Console rule found 2026-12-23: one game at a time
 With kstuff + shadowmount+ only one game can run. Launching Black Myth: Wukong (PPSA23226) through `POST /console/launch` while Stormboy (CUSA14233) was running failed with `sceLncUtilLaunchApp rc=0x80940010`, closed Stormboy, and a manual start of Wukong then hung at its splash screen. Rule (README, AI_AGENT_GUIDE.md): the agent closes the running game first (`POST /console/kill`), waits for `E_NO_ACTIVE_GAME`, then launches; this order is NOT verified on a console. Idea (not done): make `/console/launch` refuse while a game is running. The Wukong part of the Part 1 console tests is NOT done yet.
+
+## Part 1 console results, final (2026-12-23) — waiting for owner approval (GATE 1)
+ELF: `ps5_mod_env_part1_fix_ea7e9c0.elf`, 1,083,528 bytes, SHA-256 `f6d7745d8f1f72222589f7474a12141165409034e5efc3e4b59e726b3971ccd5`, built from branch `part1-stack-fix` commit `ea7e9c0` (main `6caeda8` + 4 MB client stacks). Not byte-reproducible; the copy is in `../ps5-mod-env-artifacts/`.
+- Stormboy (CUSA14233, fw 13.60): 66 checks passed, 0 failed: live suite, compat_check 19/20 (dump skipped on purpose), FTP integrity, mods round trip, hello plugin, **5 snapshot scans of 64 MB in a row**.
+- Black Myth: Wukong (PPSA23226): save backup, live suite, compat_check 19/20 (dump skipped on purpose): all passed.
+- Bug found and fixed on the console: 1 MB client-thread stacks (the build of main `6caeda8`) broke the daemon after the second 64 MB scan, 3 runs of 3; first 1.1.1 beta 5/5, default stack 5/5, 4 MB 5/5. Exact cause unknown.
+- Unknown / open: one compat_check `watchpoint/set` E_NET early on (not reproduced, 3 later passes); the live suite failed 2 checks when started within seconds of a deploy (daemon answers /health before system queries work; passed on repeat); several old daemon copies stay alive on the console until a reboot; the first console crash (whole console unreachable during scan 2) was probably the same bug but is not proven.
