@@ -1,7 +1,8 @@
 # Mod packages
 
-Status: logic tested on a PC (journal, rollback, conflicts, fault injection); **the REST layer and the real file
-system code have not run on a console.** VFS redirects are recorded only.
+Status: logic tested on a PC (journal, rollback, conflicts, fault injection); **the REST layer and the file system code
+ran on a console (Stormboy, 2026-12-22): enable over an existing file, byte-exact disable, recovery of an interrupted install and of
+an interrupted disable.** VFS redirects are recorded only.
 
 ## Layout
 
