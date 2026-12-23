@@ -1449,7 +1449,7 @@ bool ConsoleIO::set_overlay(bool enabled, const std::string& text, int x, int y)
         overlay_x_ = x;
         overlay_y_ = y;
     }
-    // Persist overlay config to /data/ps5_mod_env/overlay.json for companion HUD SPRX
+    // Write a copy of the overlay config to /data/ps5_mod_env/overlay.json (informational; GET /overlay answers from memory)
     std::string j = get_overlay_json();
     int fd = open("/data/ps5_mod_env/overlay.json", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
