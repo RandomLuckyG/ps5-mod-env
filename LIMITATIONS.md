@@ -10,7 +10,7 @@ Evidence comes from `PLAN.md` (console sessions on Stormboy, CUSA14233, firmware
 - **Evidence:** README "Known Limitations": `include_image: true` on a 210 MB title worked once and hung the next time. Live AOB scans refuse images over 32 MB. The cause of the hang was never isolated.
 - **Possible fixes:** (a) dump the image once to the PC (FTP/HTTP, 250-550 MB), cache it by title id + version, scan on the PC and write only the found addresses back; (b) read in small, time-limited chunks (done for snapshot scans in 1.1.1).
 - **Smallest experiment:** dump one small title's image once, compare its hash with a second dump, scan it on the PC for a known pattern and check the address with a 16-byte `/mem/read`.
-- **Status:** open. PC work (host-side cache + automatic scan) is planned next; a dump needs the console (Gate 2).
+- **Status:** PC work done (`host/ps5mod/imagecache.py`: dump once, cache by title id + version + image size with a hash check, scan with `??` wildcards on the PC, optional 16-byte live check per hit; `python -m ps5mod.imagecache scan "48 8B ?? 89" --verify`). Tested on a PC with a fake console only; the smallest experiment on a console has not been run yet, so this is not fixed.
 
 ## 2. VFS redirects are only recorded, not applied
 
