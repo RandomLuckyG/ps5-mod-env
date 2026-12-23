@@ -7,6 +7,9 @@ versions follow [SemVer](https://semver.org/).
 
 ## [1.2.0] - 2026-12-23
 
+### Verified
+- PKG install of a large PS5 (PPSA) package from USB works: installed through `POST /pkg/install`, the game starts (confirmed by the owner on the console; firmware 13.60).
+
 ### Added
 - Firmware check that runs on the console itself and writes `/data/ps5_mod_env/firmware_check.txt` (24 checks, each failure with its likely cause). Endpoints `POST /tester/run` and `GET /tester/report`, WebUI card "Firmware check" on the Logs page. Console-tested on 13.60 only.
 - Tester build (`make tester` gives `dist/ps5_mod_env_tester.elf`): opt-in features on by default and the check runs by itself after start and after a game starts. `/health` reports the build as `flavor`.
