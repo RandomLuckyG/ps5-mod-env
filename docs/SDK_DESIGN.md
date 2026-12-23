@@ -74,7 +74,7 @@ Prerequisites: a small offline game, the daemon running, `sdk/build/probe.sprx` 
 2. Read `/data/ps5_mod_env/plugin_logs/probe.log` with `GET /fs?path=...`.
 3. Expected lines: `PASS 1 file log`, `PASS 2 notification` (a toast appears), `3 virtual pad file` is `FAIL` unless a pad
    was opened (`/pad/open`) and `/pad/combo` sent first, `PASS 4 pattern search`, then `abi` and `caps`.
-4. Record the outcome per step in PLAN.md. A step that fails keeps its capability bit cleared in a later release.
+4. Record the outcome per step in docs/PLAN_ARCHIVE.md. A step that fails keeps its capability bit cleared in a later release.
 
 Risk: this loads a plugin into a running game (the same operation the daemon already offers). Use an offline game with
 no online features, and keep the injection manual (`manual_map=false` first).

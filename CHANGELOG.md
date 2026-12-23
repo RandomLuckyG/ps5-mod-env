@@ -43,7 +43,7 @@ versions follow [SemVer](https://semver.org/).
 
 ## [1.1.1] - 2026-12-23
 
-The first 1.1.1 beta (2026-12-22) was replaced by this build, which adds the stability changes below (no new features). Console results for this exact build are in `PLAN.md` (Part 1 section).
+The first 1.1.1 beta (2026-12-22) was replaced by this build, which adds the stability changes below (no new features). Console results for this exact build are in `docs/PLAN_ARCHIVE.md` (Part 1 section).
 
 ### Fixed
 - **1 MB client-thread stacks broke the daemon on a console.** A build with 1 MB stacks lost its system access (it listed only its own process, could not open directories, reported "0 MB free" and "no active game") after the second 64 MB snapshot scan, 3 runs out of 3 on Stormboy (firmware 13.60); the same scans passed 5 of 5 on the first 1.1.1 beta and with the platform default stack. With 4 MB client stacks 5 scans in a row passed. The exact cause was not found; the stack size was the only difference in the bisect, so 4 MB is the tested value and a test now refuses a smaller one.
@@ -65,7 +65,7 @@ The first 1.1.1 beta (2026-12-22) was replaced by this build, which adds the sta
 
 ### Earlier 1.1.1 beta (2026-12-22)
 
-Console verification of this release (Stormboy, firmware 13.60) is recorded step by step in `PLAN.md`; what is still unverified is listed in the README ("Still to verify on a console").
+Console verification of this release (Stormboy, firmware 13.60) is recorded step by step in `docs/PLAN_ARCHIVE.md`; what is still unverified is listed in the README ("Still to verify on a console").
 
 ### Fixed (verified on a console, 2026-12-22)
 - FTP: transfer buffers moved to the heap and the client threads get an explicit 1 MB stack; the rewritten loops had killed the daemon at the first data connection.
