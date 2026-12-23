@@ -577,6 +577,8 @@ class TestPluginImportAudit(unittest.TestCase):
     def test_libkernel_names_are_accepted(self):
         self.assertIn("mmap", bridge._LIBKERNEL_SYSCALLS)
         self.assertNotIn("malloc", bridge._LIBKERNEL_SYSCALLS)
+        self.assertIn("sigaction", bridge._LIBKERNEL_SYSCALLS)      # crash logger plugin
+        self.assertNotIn("sigemptyset", bridge._LIBKERNEL_SYSCALLS)  # libc, not libkernel
 
 
 if __name__ == "__main__":

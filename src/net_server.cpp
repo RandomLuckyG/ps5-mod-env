@@ -10,6 +10,7 @@
 #include "webui.hpp"
 #include "handlers/handlers.hpp"
 #include <signal.h>
+#include <strings.h>
 #include <ps5/kernel.h>
 #include <map>
 
@@ -334,6 +335,9 @@ void NetServer::handle_http_client(int fd) {
     // unauthenticated client cannot make the daemon buffer tens of MB per connection.
     constexpr size_t kMaxPreAuthBody = 64 * 1024;
     std::string key_header;
+    std::string auth_resp_header;
+    std::string pre_method, pre_path;
+    bool preauth_ok = false;
     bool preauth_rejected = false;
     const std::string peer = peer_address(fd);
 
@@ -354,6 +358,11 @@ void NetServer::handle_http_client(int fd) {
                     if (line.size() > 10) {
                         std::string lowk = line.substr(0, 10);
                         for (char& c : lowk) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+                        if (line.size() > 16 && strncasecmp(line.c_str(), "x-auth-response:", 16) == 0) {
+                            auth_resp_header = line.substr(16);
+                            while (!auth_resp_header.empty() && isspace(static_cast<unsigned char>(auth_resp_header.front())))
+                                auth_resp_header.erase(0, 1);
+                        }
                         if (lowk == "x-api-key:") {
                             key_header = line.substr(10);
                             while (!key_header.empty() && isspace(static_cast<unsigned char>(key_header.front())))
@@ -370,10 +379,25 @@ void NetServer::handle_http_client(int fd) {
                     p = nl + 2;
                 }
                 if (content_length > kMaxBody) break;
-                if (content_length > kMaxPreAuthBody &&
-                    !SafetyGuard::instance().check_api_key(key_header, peer)) {
-                    preauth_rejected = true;
-                    break;
+                if (content_length > kMaxPreAuthBody) {
+                    // Large body: log in first, either with the PIN or with a challenge response signed over method + path.
+                    std::string line1 = raw.substr(0, raw.find("\r\n"));
+                    size_t a = line1.find(' '), b = a == std::string::npos ? a : line1.find(' ', a + 1);
+                    if (b != std::string::npos) {
+                        pre_method = line1.substr(0, a);
+                        pre_path = line1.substr(a + 1, b - a - 1);
+                        size_t q = pre_path.find('?');
+                        if (q != std::string::npos) pre_path.resize(q);
+                    }
+                    if (!auth_resp_header.empty() && key_header.empty()) {
+                        preauth_ok = SafetyGuard::instance().check_challenge_response(auth_resp_header, pre_method, pre_path, peer);
+                    } else {
+                        preauth_ok = SafetyGuard::instance().check_api_key(key_header, peer);
+                    }
+                    if (!preauth_ok) {
+                        preauth_rejected = true;
+                        break;
+                    }
                 }
                 if (raw.size() >= hdr_end + 4 + content_length) break;
             }
@@ -386,6 +410,7 @@ void NetServer::handle_http_client(int fd) {
 
     HttpRequest req;
     req.peer = peer;
+    req.preauthenticated = preauth_ok;
     size_t first_nl = raw.find("\r\n");
     std::string req_line = raw.substr(0, first_nl);
     size_t sp1 = req_line.find(' ');
@@ -434,7 +459,7 @@ void NetServer::handle_http_client(int fd) {
     if (preauth_rejected) {
         resp.status = 401;
         resp.body = err_resp("E_UNAUTHORIZED",
-            "Bodies over 64 KB need a valid 6-digit PIN in X-API-Key before they are read.");
+            "Bodies over 64 KB need a valid login (X-API-Key, or X-Auth-Response from GET /auth/challenge) before they are read.");
     } else if (content_length > kMaxBody) {
         resp.status = 413;
         resp.body = err_resp("E_TOO_LARGE", "Request body exceeds 32 MB; use FTP :1337");
@@ -502,7 +527,7 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     }
 
     if (req.method == "GET" && req.path == "/health") {
-        resp.body = ok_resp("{\"status\":\"up\",\"version\":" + json_str(PS5_MOD_ENV_VERSION) +
+        resp.body = ok_resp("{\"status\":\"up\",\"version\":" + json_str(PS5_MOD_ENV_VERSION) + ",\"flavor\":" + json_str(PS5_MOD_ENV_FLAVOR) +
                             ",\"http_port\":" + std::to_string(http_port_) +
                             ",\"bin_port\":" + std::to_string(bin_port_) +
                             ",\"ftp_port\":" + std::to_string(FtpServer::instance().active_port()) + "}");
@@ -528,7 +553,7 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     if (key.empty() && req.method == "GET" && req.path.compare(0, 8, "/capture") == 0 && req.params.count("key")) {
         key = req.params.at("key");
     }
-    const bool authed = !auth_resp.empty() && key.empty()
+    const bool authed = req.preauthenticated ? true : !auth_resp.empty() && key.empty()
                             ? SafetyGuard::instance().check_challenge_response(auth_resp, req.method, req.path, req.peer)
                             : SafetyGuard::instance().check_api_key(key, req.peer);
     if (!authed) {
@@ -597,8 +622,23 @@ void NetServer::handle_bin_client(int fd) {
     while (read_line(cmd_line)) {
         if (cmd_line == "QUIT") break;
         if (!authed) {
-            if (cmd_line.compare(0, 5, "AUTH ") != 0 || !SafetyGuard::instance().check_api_key(cmd_line.substr(5), peer_address(fd))) break;
+            if (cmd_line == "CHALLENGE") {   // challenge login for the binary stream: sign nonce + LF + "BIN" + LF + "/"
+                std::string nonce = SafetyGuard::instance().issue_challenge();
+                if (nonce.empty()) break;
+                nonce += "\n";
+                send_all(fd, nonce.data(), nonce.size());
+                continue;
+            }
+            const bool by_response = cmd_line.compare(0, 6, "AUTHR ") == 0;
+            if (by_response) {
+                if (!SafetyGuard::instance().check_challenge_response(cmd_line.substr(6), "BIN", "/", peer_address(fd))) break;
+            } else if (cmd_line.compare(0, 5, "AUTH ") != 0 || !SafetyGuard::instance().check_api_key(cmd_line.substr(5), peer_address(fd))) {
+                break;
+            }
             authed = true;
+            const char* ok_msg = "OK\n";
+            send_all(fd, ok_msg, strlen(ok_msg));
+            continue;
         }
         if (cmd_line.compare(0, 4, "AUTH") == 0) {
             const char* ok_msg = "OK\n";

@@ -155,12 +155,16 @@ static void test_journal_roundtrip() {
     j.entries.push_back(a);
     Range r; r.title_id = "PPSA01234"; r.app_ver = "01.00"; r.start = 0x45ec831; r.bytes_hex = "9090";
     j.ranges.push_back(r);
-    j.vfs.push_back("/app0/x"); j.deps.push_back("lib");
+    j.vfs.push_back("/app0/x"); j.vfs_to.push_back("/data/mods/x/x"); j.titles.push_back("PPSA01234"); j.deps.push_back("lib");
     Journal k;
     CHECK(journal_from_json(journal_to_json(j), k));
     CHECK(k.id == "x" && k.version == "1.2" && k.state == "enabled" && k.entries.size() == 1 && k.entries[0].dest == "/data/a\"q" && k.entries[0].had_original &&
           k.entries[0].state == "written" && k.ranges.size() == 1 && k.ranges[0].start == 0x45ec831 && k.ranges[0].bytes_hex == "9090" && k.vfs[0] == "/app0/x" &&
-          k.deps[0] == "lib");
+          k.vfs_to[0] == "/data/mods/x/x" && k.titles[0] == "PPSA01234" && k.deps[0] == "lib");
+    // a journal from before vfs_to existed loads, and contributes no redirects
+    Journal old;
+    CHECK(journal_from_json("{\"id\":\"o\",\"version\":\"1\",\"state\":\"enabled\",\"vfs\":[\"/app0/y\"],\"deps\":[]}", old));
+    CHECK(old.vfs_to.empty() && enabled_vfs_for_title({old}, "PPSA01234").empty());
     CHECK(!journal_from_json("nope", k) && !journal_from_json("{\"id\":\"BAD ID\"}", k));
 }
 
@@ -218,9 +222,17 @@ static void test_install_cycle_and_conflicts() {
     r = mm.install("vfs1", o);
     CHECK(r.ok);
     bool vfs_note = false;
-    for (const auto& d : r.details) if (d.find("recorded only") != std::string::npos) vfs_note = true;
+    for (const auto& d : r.details) if (d.find("vfs_apply") != std::string::npos) vfs_note = true;
     CHECK(vfs_note);
     CHECK(mm.install("vfs2", o).code == "E_MOD_CONFLICT");
+    {   // the enabled mod's redirect is what the daemon would apply, for its own title only
+        auto pairs = enabled_vfs_for_title(mm.all_journals(), "PPSA01234");
+        CHECK(pairs.size() == 1 && pairs[0].first == "/app0/a.pak" && pairs[0].second == "/data/mods/vfs1/a.pak");
+        CHECK(enabled_vfs_for_title(mm.all_journals(), "PPSA09999").empty());
+        CHECK(mm.disable("vfs1").ok);
+        CHECK(enabled_vfs_for_title(mm.all_journals(), "PPSA01234").empty());   // disabled mod: no redirect left
+        CHECK(mm.install("vfs1", o).ok);
+    }
 
     // version gate
     InstallOptions wrong;

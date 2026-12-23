@@ -108,6 +108,7 @@ public:
     bool get_process_info(pid_t pid, ProcInfo& out) const;
     bool get_active_game(ProcInfo& out) const;
     bool is_process_alive(pid_t pid) const;
+    std::string process_state(pid_t pid) const;  // "RUN", "SLEEP", "ZOMB", ... or "" when the pid does not exist
     std::string read_app_version(const std::string& title_id) const;
 
     std::vector<VmaEntry> get_vm_map(pid_t pid) const;

@@ -15,6 +15,7 @@ trusted home network. Understand what that means before exposing it:
 - Request hardening in place: `Host`/`Origin` checks (no DNS-rebinding / cross-site calls), no CORS headers, write
   whitelist limited to `/data/` and `/mnt/usb0/`, game-process lock, atomic uploads.
 - `unsafe_mode: true` removes the game-process lock. Leave it off unless you know why you need it.
+- Optional features, all OFF by default and switched on only by editing `config.json`: `auth_secret` + `require_challenge` (the PIN stops travelling in clear text; see docs/FIXED_LIMITATIONS.md item 6), `vfs_apply` (the daemon hooks `open` in the running game) and `plugin_hooks` (a plugin the daemon injected may ask the daemon to patch a function to return a constant; requests are validated, limited to 64 per plugin and to the game image, and the game-process lock and write whitelist still apply). The directory `/data/ps5_mod_env/plugin_requests` is world-writable so a game process can create request files; a file for a process without a plugin of this daemon is deleted unanswered.
 
 ## Reporting a vulnerability
 

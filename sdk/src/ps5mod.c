@@ -22,7 +22,7 @@ static pm_notify_request g_req; /* static: zero-initialised without needing mems
 
 uint32_t ps5mod_abi_version(void) { return PS5MOD_ABI_VERSION; }
 
-uint32_t ps5mod_capabilities(void) { return PS5MOD_CAP_LOG | PS5MOD_CAP_NOTIFY | PS5MOD_CAP_AOB | PS5MOD_CAP_PAD; }
+uint32_t ps5mod_capabilities(void) { return PS5MOD_CAP_LOG | PS5MOD_CAP_NOTIFY | PS5MOD_CAP_AOB | PS5MOD_CAP_PAD | PS5MOD_CAP_HOOKS; }
 
 int ps5mod_check_abi(uint32_t wanted) { return pm_check_abi(wanted, PS5MOD_ABI_MAJOR, PS5MOD_ABI_MINOR); }
 
@@ -87,12 +87,53 @@ int ps5mod_pad_read_virtual(ps5mod_pad_state* out) {
     return pm_parse_pad(buf, out);
 }
 
+static uint32_t g_hook_seq;
+
+/* Writes one request file, waits up to 3 s for the daemon's answer file, removes both. */
+static int pm_hook_call(const char* req, size_t n, uint32_t* id) {
+    char qpath[128], rpath[128], ans[64];
+    if (n == 0) return PS5MOD_E_INVALID;
+    uint32_t pid = (uint32_t)getpid(), seq = ++g_hook_seq;
+    if (!pm_hook_path(pid, seq, "req", qpath, sizeof(qpath)) || !pm_hook_path(pid, seq, "res", rpath, sizeof(rpath))) return PS5MOD_E_TOO_LONG;
+    mkdir("/data/ps5_mod_env", 0755);
+    mkdir("/data/ps5_mod_env/plugin_requests", 0755);
+    int fd = open(qpath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return PS5MOD_E_IO;
+    ssize_t w = write(fd, req, n);   /* one write: the daemon ignores a request that does not end with a newline */
+    close(fd);
+    if (w != (ssize_t)n) { unlink(qpath); return PS5MOD_E_IO; }
+    for (int i = 0; i < 30; ++i) {
+        usleep(100000);
+        int rf = open(rpath, O_RDONLY);
+        if (rf < 0) continue;
+        ssize_t got = read(rf, ans, sizeof(ans) - 1);
+        close(rf);
+        if (got <= 0) continue;
+        int rc = pm_parse_hook_result(ans, (size_t)got, id);
+        if (rc == PS5MOD_E_NOT_FOUND) continue;   /* answer not complete yet */
+        unlink(rpath);
+        return rc;
+    }
+    unlink(qpath);   /* no answer: the daemon is not running, or plugin hooks are off and it ignores files */
+    return PS5MOD_E_IO;
+}
+
 int ps5mod_hook_ret_int(uint64_t image_rva, int64_t value, ps5mod_hook* out) {
-    (void)image_rva; (void)value; (void)out;
-    return PS5MOD_E_UNSUPPORTED; /* design only, see docs/SDK_DESIGN.md */
+    char req[64];
+    uint32_t id = 0;
+    if (!out) return PS5MOD_E_INVALID;
+    size_t n = pm_format_hook_ret_int(image_rva, value, req, sizeof(req));
+    int rc = pm_hook_call(req, n, &id);
+    if (rc == PS5MOD_OK) { out->id = id; out->reserved = 0; }
+    return rc;
 }
 
 int ps5mod_hook_remove(ps5mod_hook* hook) {
-    (void)hook;
-    return PS5MOD_E_UNSUPPORTED;
+    char req[32];
+    if (!hook || hook->id == 0) return PS5MOD_E_INVALID;
+    size_t n = pm_format_hook_remove(hook->id, req, sizeof(req));
+    uint32_t id = 0;
+    int rc = pm_hook_call(req, n, &id);
+    if (rc == PS5MOD_OK) hook->id = 0;
+    return rc;
 }

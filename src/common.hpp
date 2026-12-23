@@ -17,7 +17,17 @@
 #include <atomic>
 
 #ifndef PS5_MOD_ENV_VERSION
-#define PS5_MOD_ENV_VERSION "1.1.1"
+#define PS5_MOD_ENV_VERSION "1.2.0"
+#endif
+
+// "tester" build (make tester): same sources, but the opt-in features (VFS redirects, plugin hooks) are ON unless
+// config.json says otherwise, so a tester on another firmware exercises everything. Release builds: "release".
+#ifdef PS5_MOD_ENV_TESTER
+#define PS5_MOD_ENV_FLAVOR "tester"
+#define PS5_MOD_ENV_OPTIN_DEFAULT true
+#else
+#define PS5_MOD_ENV_FLAVOR "release"
+#define PS5_MOD_ENV_OPTIN_DEFAULT false
 #endif
 
 // PS5 libkernel notification request

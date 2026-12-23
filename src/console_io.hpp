@@ -48,6 +48,9 @@ struct CrashReport {
     std::string registers;
     std::string klog_excerpt;
     std::string report_path;
+    std::string signal_text;     // "signal 4 (SIGILL)" or "exception 0x... (SYSTEM_XO_VIOLATION)" from the kernel dump
+    uint64_t fault_addr = 0;     // data/code address the CPU faulted on, when the kernel gives one
+    std::string fault_module;    // module that holds the fault address (or rip)
 };
 
 class ConsoleIO {
@@ -67,6 +70,7 @@ public:
     bool shutdown_console(std::string& err);
     std::string list_installed_apps_json() const;
     bool install_pkg(const std::string& pkg_path, std::string& err, const std::string& ex_uri = "", const std::string& content_id = "");
+    static bool sony_function_present(int group, const char* sym);
     bool install_title_dir(const std::string& title_id, const std::string& base_dir, std::string& err);
     bool send_local_payload(const std::string& payload_path, uint16_t port, uint16_t& used_port_out, std::string& err);
     std::string get_storage_json() const;
@@ -75,6 +79,7 @@ public:
     CrashReport last_crash() const;
     void on_fatal_klog_line(const std::string& trigger_line);
     bool crash_dir_ready() const;
+    void note_kernel_dump(const std::string& first_line);   // called by the log reader; builds nothing
 
     // Virtual DualSense controller (OS-level libScePad virtual device + IPC fallback)
     bool init_virtual_pad(std::string& detail_out);
@@ -120,6 +125,12 @@ private:
     uint64_t last_klog_id_ = 0;
     uint64_t last_panic_flush_ms_ = 0;
     CrashReport last_crash_;
+    // A kernel crash dump arrives line by line over about a second. The log reader only notes its first line; the
+    // watchdog builds the report once the log has been quiet for a moment (guarded by mu_).
+    std::string pending_dump_line_;
+    uint64_t pending_dump_ms_ = 0;
+    uint64_t pending_dump_last_id_ = 0;
+    uint64_t pending_dump_quiet_since_ms_ = 0;
 
     PadState pad_state_;
     bool recording_ = false;

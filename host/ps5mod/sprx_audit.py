@@ -21,6 +21,8 @@ _NID_RE = re.compile(r"^[A-Za-z0-9+\-_]{11}(#[A-Za-z0-9+\-_]+#[A-Za-z0-9+\-_]+)?
 _LIBKERNEL_SYSCALLS = frozenset({
     "mmap", "munmap", "mprotect", "open", "close", "read", "write", "lseek",
     "usleep", "nanosleep", "getpid", "ioctl", "stat", "fstat", "mkdir", "unlink",
+    "pthread_create",  # crash logger thread self-test only
+    "sigaction",  # crash logger plugin; if libkernel does not export it the injector refuses the load cleanly
 })
 
 

@@ -4,6 +4,7 @@ PS5_PORT        ?= 9021
 
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 
+.DEFAULT_GOAL := all
 TARGET_DIR := dist
 TARGET     := $(TARGET_DIR)/ps5_mod_env.elf
 TARGET_DBG := $(TARGET_DIR)/ps5_mod_env.debug.elf
@@ -16,6 +17,9 @@ SRCS := \
 	src/mem_engine.cpp \
 	src/injector.cpp \
 	src/vfs_save.cpp \
+	src/vfs_apply.cpp \
+	src/plugin_service.cpp \
+	src/firmware_check.cpp \
 	src/console_io.cpp \
 	src/selftest.cpp \
 	src/ftp_server.cpp \
@@ -42,10 +46,14 @@ OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SRCS))
 
 CXXFLAGS := -std=c++17 -Os -ffunction-sections -fdata-sections \
             -fno-exceptions -fno-rtti -Wall -Wextra -Wno-unused-parameter \
-            -Isrc -DPS5_MOD_ENV_VERSION=\"1.1.1\"
+            -Isrc -DPS5_MOD_ENV_VERSION=\"1.2.0\" $(EXTRA_DEFS)
 LDFLAGS  := -Wl,--gc-sections -lpthread -lScePad -lSceUserService -ldl
 
-.PHONY: all clean deploy info
+.PHONY: all clean deploy info tester
+
+# Tester build: opt-in features default to ON; separate object directory and output file (dist/ps5_mod_env_tester.elf).
+tester:
+	$(MAKE) TARGET=$(TARGET_DIR)/ps5_mod_env_tester.elf TARGET_DBG=$(TARGET_DIR)/ps5_mod_env_tester.debug.elf OBJ_DIR=build/obj-tester EXTRA_DEFS=-DPS5_MOD_ENV_TESTER=1 all
 
 all: $(TARGET)
 

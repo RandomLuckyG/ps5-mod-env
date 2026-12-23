@@ -50,9 +50,12 @@ static time_t monotonic_seconds() {
 
 // 5 wrong PINs from one client lock that client for 60 s; 30 wrong PINs from anyone within
 // 10 minutes lock everybody for 60 s (see attempt_limiter.hpp).
-bool SafetyGuard::check_api_key(const std::string& candidate, const std::string& client) const {
+bool SafetyGuard::check_api_key(const std::string& candidate, const std::string& client, bool ftp) const {
     MutexGuard g(&mu_);
     if (candidate.empty()) return false;  // no attempt, not a guess
+    // Loopback is exempt: the next daemon instance asks this one to exit with the PIN (src/main.cpp), and nothing can sniff 127.0.0.1.
+    if (cfg_.require_challenge && !ftp && client != "127.0.0.1") return false;
+    if (cfg_.ftp_require_challenge && ftp) return false;   // FTP login by challenge only  // the clear PIN is switched off (config.json require_challenge)
     const int64_t now = static_cast<int64_t>(monotonic_seconds());
     if (!limiter_.allowed(client, now)) return false;
     const std::string& key = cfg_.api_key;
@@ -93,9 +96,10 @@ bool SafetyGuard::check_challenge_response(const std::string& value, const std::
     const int64_t now = static_cast<int64_t>(monotonic_seconds());
     if (!limiter_.allowed(client, now)) return false;
     if (cfg_.api_key.empty()) return false;
+    const std::string& hmac_key = pick_challenge_key(cfg_.auth_secret, cfg_.api_key);
     // The nonce is used up whether or not the MAC is right: one try per challenge.
     bool fresh = challenges_.consume(nonce, now);
-    bool ok = fresh && const_time_equal(mac, challenge_mac(cfg_.api_key, nonce, method, path));
+    bool ok = fresh && const_time_equal(mac, challenge_mac(hmac_key, nonce, method, path));
     if (ok) {
         limiter_.record_success(client);
         return true;
@@ -166,6 +170,15 @@ bool SafetyGuard::load_or_create_config() {
             cfg_.auto_load_plugins = root.boolean("auto_load_plugins", false);
             cfg_.default_user_id = static_cast<int32_t>(root.i64("default_user_id", -1));
             cfg_.api_key = root.str("api_key");
+            cfg_.auth_secret = root.str("auth_secret");
+            if (!cfg_.auth_secret.empty() && !is_auth_secret(cfg_.auth_secret)) {
+                LogHub::instance().push("safety", "WARN", "config.json auth_secret ignored: it must be 32..128 hex characters");
+                cfg_.auth_secret.clear();
+            }
+            cfg_.require_challenge = root.boolean("require_challenge", false) && !cfg_.auth_secret.empty();
+            cfg_.ftp_require_challenge = root.boolean("ftp_require_challenge", false) && !cfg_.auth_secret.empty();
+            cfg_.vfs_apply = root.boolean("vfs_apply", PS5_MOD_ENV_OPTIN_DEFAULT);
+            cfg_.plugin_hooks = root.boolean("plugin_hooks", PS5_MOD_ENV_OPTIN_DEFAULT);
             if (!is_pin(cfg_.api_key)) {
                 cfg_.api_key = generate_api_key();
                 save_config();
@@ -204,6 +217,11 @@ bool SafetyGuard::save_config() const {
         "  \"auto_load_patches\": " + std::string(cfg_.auto_load_patches ? "true" : "false") + ",\n"
         "  \"auto_load_plugins\": " + std::string(cfg_.auto_load_plugins ? "true" : "false") + ",\n"
         "  \"default_user_id\": " + std::to_string(cfg_.default_user_id) + ",\n"
+        + (cfg_.auth_secret.empty() ? std::string() : "  \"auth_secret\": \"" + cfg_.auth_secret + "\",\n") +
+        "  \"require_challenge\": " + std::string(cfg_.require_challenge ? "true" : "false") + ",\n"
+        "  \"ftp_require_challenge\": " + std::string(cfg_.ftp_require_challenge ? "true" : "false") + ",\n"
+        "  \"vfs_apply\": " + std::string(cfg_.vfs_apply ? "true" : "false") + ",\n"
+        "  \"plugin_hooks\": " + std::string(cfg_.plugin_hooks ? "true" : "false") + ",\n"
         "  \"api_key\": \"" + cfg_.api_key + "\"\n"
         "}\n";
     int fd = open(kConfigPath, O_WRONLY | O_CREAT | O_TRUNC, 0600);

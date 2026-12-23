@@ -19,6 +19,11 @@ struct DaemonConfig {
     bool auto_load_plugins = false;
     int32_t default_user_id = -1;
     std::string api_key;  // 6-digit PIN required by HTTP, binary stream and FTP
+    std::string auth_secret;       // optional, 32..128 hex chars: HMAC key for challenge logins instead of the PIN
+    bool plugin_hooks = false;  // true: request files of plugins this daemon injected are applied as hooks (docs/SDK_DESIGN.md)
+    bool vfs_apply = false;  // true: redirects of enabled mods / the VFS table are applied to the running game (hook on open)
+    bool ftp_require_challenge = false;  // true (with a valid auth_secret): FTP refuses the clear PIN too (login: SITE CHALLENGE, PASS r:<nonce>:<mac>)
+    bool require_challenge = false;  // true: HTTP and the binary stream refuse the clear PIN (challenge login only; FTP is not affected)
 };
 
 // realpath() of the deepest existing ancestor + the rest (used by the write whitelist and the mod installer)
@@ -35,7 +40,8 @@ public:
 
     // Constant-time compare; an empty stored key rejects everything (fail closed).
     // `client` (peer IP, see peer_address()) keys the lockout, so one noisy host cannot lock out the owner.
-    bool check_api_key(const std::string& candidate, const std::string& client = "") const;
+    // `ftp` = the FTP login: FTP has no challenge login, so require_challenge does not switch its PIN off.
+    bool check_api_key(const std::string& candidate, const std::string& client = "", bool ftp = false) const;
 
     // Optional challenge-response login (see auth_challenge.hpp). issue_challenge() returns a one-time nonce
     // ("" if the table is full or no random source); check_challenge_response() verifies "<nonce>:<hmac>" for this

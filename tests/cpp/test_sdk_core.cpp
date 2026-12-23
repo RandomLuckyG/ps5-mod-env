@@ -108,6 +108,30 @@ int main() {
     CHECK(pm_check_abi(0x00010001, 1, 3) == PS5MOD_OK);                // from 1.0: older minor works
     CHECK(pm_check_abi(0x00010004, 1, 3) == PS5MOD_E_UNSUPPORTED);
 
+
+    // ---- daemon-mediated hooks: request/answer files ----
+    {
+        char b[160];
+        CHECK(pm_hook_path(321, 7, "req", b, sizeof(b)) > 0 && strcmp(b, "/data/ps5_mod_env/plugin_requests/321-7.req") == 0);
+        CHECK(pm_hook_path(4294967295u, 4294967295u, "res", b, sizeof(b)) > 0 && strcmp(b, "/data/ps5_mod_env/plugin_requests/4294967295-4294967295.res") == 0);
+        CHECK(pm_hook_path(1, 1, "req", b, 20) == 0);                       // does not fit: refused, never truncated
+        size_t n = pm_format_hook_ret_int(0x1234, -1, b, sizeof(b));
+        CHECK(n == 42 && memcmp(b, "ret_int 0000000000001234 ffffffffffffffff\n", n) == 0);   // length returned, no NUL added
+        CHECK(pm_format_hook_ret_int(0x1234, 5, b, 20) == 0);               // too small
+        CHECK(pm_format_hook_remove(42, b, sizeof(b)) == 10 && memcmp(b, "remove 42\n", 10) == 0);
+        CHECK(pm_format_hook_remove(0, b, sizeof(b)) == 9 && memcmp(b, "remove 0\n", 9) == 0);
+        uint32_t id = 0;
+        CHECK(pm_parse_hook_result("OK 17\n", 6, &id) == PS5MOD_OK && id == 17);
+        CHECK(pm_parse_hook_result("OK 17", 5, &id) == PS5MOD_E_NOT_FOUND);  // no newline yet: not complete
+        CHECK(pm_parse_hook_result("OK \n", 4, &id) == PS5MOD_E_IO);
+        CHECK(pm_parse_hook_result("OK 99999999999\n", 15, &id) == PS5MOD_E_IO);
+        CHECK(pm_parse_hook_result("ERR disabled\n", 13, &id) == PS5MOD_E_UNSUPPORTED);
+        CHECK(pm_parse_hook_result("ERR invalid\n", 12, &id) == PS5MOD_E_INVALID);
+        CHECK(pm_parse_hook_result("ERR refused\n", 12, &id) == PS5MOD_E_IO);
+        CHECK(pm_parse_hook_result("garbage\n", 8, &id) == PS5MOD_E_IO);
+        CHECK(pm_parse_hook_result("", 0, &id) == PS5MOD_E_NOT_FOUND);
+    }
+
     printf("%d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

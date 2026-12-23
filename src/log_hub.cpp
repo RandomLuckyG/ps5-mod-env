@@ -87,6 +87,9 @@ bool LogHub::is_fatal_klog_signature(const std::string& line) {
             return false;
         }
     }
+    // First lines of the kernel's crash dump for a game thread: "# signal: 4 (SIGILL)" (matched below by name) and
+    // "# exception: 0xa0020328 (SYSTEM_XO_VIOLATION)", which has no signal name in it.
+    if (low.compare(0, 12, "# exception:") == 0) return true;
     if (low.find("fatal trap") != std::string::npos) return true;
     if (low.find("kernel panic") != std::string::npos || low.find("panic:") != std::string::npos) return true;
     if (low.find("double fault") != std::string::npos || low.find("general protection fault") != std::string::npos) return true;

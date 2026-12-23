@@ -139,4 +139,82 @@ static inline int pm_parse_pad(const char* text, ps5mod_pad_state* out) {
     return PS5MOD_OK;
 }
 
+
+/* ---- daemon-mediated hooks (docs/SDK_DESIGN.md) ----
+ * The plugin writes /data/ps5_mod_env/plugin_requests/<pid>-<seq>.req (one line, ends with a newline); the daemon
+ * (only while config.json has "plugin_hooks": true) answers with <pid>-<seq>.res: "OK <id>\n" or "ERR <word>\n". */
+#define PS5MOD_REQ_DIR "/data/ps5_mod_env/plugin_requests/"
+
+static inline size_t pm_put_dec(char* o, size_t cap, size_t pos, uint64_t v) {
+    char tmp[20]; size_t n = 0;
+    do { tmp[n++] = (char)('0' + (v % 10)); v /= 10; } while (v && n < sizeof(tmp));
+    if (pos + n > cap) return 0;
+    for (size_t i = 0; i < n; ++i) o[pos + i] = tmp[n - 1 - i];
+    return pos + n;
+}
+
+static inline size_t pm_put_str(char* o, size_t cap, size_t pos, const char* s) {
+    size_t n = pm_strlen(s);
+    if (pos == 0 && n == 0) return 0;
+    if (pos + n > cap) return 0;
+    for (size_t i = 0; i < n; ++i) o[pos + i] = s[i];
+    return pos + n;
+}
+
+static inline size_t pm_put_hex(char* o, size_t cap, size_t pos, uint64_t v) {   /* always 16 digits */
+    if (pos + 16 > cap) return 0;
+    for (int i = 0; i < 16; ++i) o[pos + i] = "0123456789abcdef"[(v >> (60 - 4 * i)) & 0xF];
+    return pos + 16;
+}
+
+/* PS5MOD_REQ_DIR "<pid>-<seq>.<ext>"; returns the length or 0 when it does not fit. ext is "req" or "res". */
+static inline size_t pm_hook_path(uint32_t pid, uint32_t seq, const char* ext, char* out, size_t cap) {
+    size_t p = pm_put_str(out, cap, 0, PS5MOD_REQ_DIR);
+    if (!p) return 0;
+    if (!(p = pm_put_dec(out, cap, p, pid))) return 0;
+    if (!(p = pm_put_str(out, cap, p, "-"))) return 0;
+    if (!(p = pm_put_dec(out, cap, p, seq))) return 0;
+    if (!(p = pm_put_str(out, cap, p, "."))) return 0;
+    if (!(p = pm_put_str(out, cap, p, ext))) return 0;
+    if (p + 1 > cap) return 0;
+    out[p] = 0;
+    return p;
+}
+
+/* "ret_int <rva hex16> <value hex16>\n" */
+static inline size_t pm_format_hook_ret_int(uint64_t rva, int64_t value, char* out, size_t cap) {
+    size_t p = pm_put_str(out, cap, 0, "ret_int ");
+    if (!p || !(p = pm_put_hex(out, cap, p, rva)) || !(p = pm_put_str(out, cap, p, " "))) return 0;
+    if (!(p = pm_put_hex(out, cap, p, (uint64_t)value)) || !(p = pm_put_str(out, cap, p, "\n"))) return 0;
+    return p;
+}
+
+/* "remove <id>\n" */
+static inline size_t pm_format_hook_remove(uint32_t id, char* out, size_t cap) {
+    size_t p = pm_put_str(out, cap, 0, "remove ");
+    if (!p || !(p = pm_put_dec(out, cap, p, id)) || !(p = pm_put_str(out, cap, p, "\n"))) return 0;
+    return p;
+}
+
+/* Parses the daemon's answer. PS5MOD_OK (and *id) for "OK <id>"; otherwise a negative code:
+ *   "ERR disabled" -> PS5MOD_E_UNSUPPORTED (the operator has not enabled plugin hooks), "ERR invalid" -> PS5MOD_E_INVALID,
+ *   anything else (refused, failed, unknown) -> PS5MOD_E_IO. Text that is not an answer yet -> PS5MOD_E_NOT_FOUND. */
+static inline int pm_parse_hook_result(const char* text, size_t n, uint32_t* id) {
+    if (n < 3 || text[n - 1] != '\n') return PS5MOD_E_NOT_FOUND;
+    if (text[0] == 'O' && text[1] == 'K' && text[2] == ' ') {
+        uint64_t v = 0; size_t i = 3, digits = 0;
+        for (; i < n && text[i] >= '0' && text[i] <= '9' && digits < 10; ++i, ++digits) v = v * 10 + (uint64_t)(text[i] - '0');
+        if (digits == 0 || v > 0xFFFFFFFFull) return PS5MOD_E_IO;
+        if (id) *id = (uint32_t)v;
+        return PS5MOD_OK;
+    }
+    if (n >= 4 && text[0] == 'E' && text[1] == 'R' && text[2] == 'R' && text[3] == ' ') {
+        const char* w = text + 4; size_t wn = n - 5;   /* without the newline */
+        if (wn == 8 && w[0] == 'd' && w[1] == 'i' && w[2] == 's') return PS5MOD_E_UNSUPPORTED;
+        if (wn == 7 && w[0] == 'i' && w[1] == 'n' && w[2] == 'v') return PS5MOD_E_INVALID;
+        return PS5MOD_E_IO;
+    }
+    return PS5MOD_E_IO;
+}
+
 #endif

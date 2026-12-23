@@ -78,6 +78,8 @@ POST /payload/send
 GET /perf
 POST /pkg/install
 POST /pkg/install_dir
+POST /plugin_hooks/clear
+GET /plugin_hooks/status
 GET /proc/active
 POST /proc/dlsym
 GET /proc/files
@@ -94,9 +96,14 @@ POST /scan/value
 * /selftest/run
 POST /sprx/inject
 GET /sprx/list
+* /tester/report
+* /tester/run
 POST /vfs/add
+POST /vfs/apply
 GET /vfs/list
 DELETE /vfs/remove
+GET /vfs/status
+POST /vfs/unapply
 POST /wait/until
 POST /watchpoint/clear
 POST /watchpoint/set

@@ -1,8 +1,12 @@
 #include "console_io.hpp"
+#include "crash_dump.hpp"
+#include "vfs_apply.hpp"
+#include "plugin_service.hpp"
 #include "capture_policy.hpp"
 #include "net_server.hpp"
 #include "injector.hpp"
 #include "mem_engine.hpp"
+#include "firmware_check.hpp"
 #include "log_hub.hpp"
 #include "safety.hpp"
 
@@ -60,7 +64,22 @@ ConsoleIO& ConsoleIO::instance() {
 }
 
 static void klog_panic_trampoline(const std::string& line) {
+    // "# signal: 4 (SIGILL)" / "# exception: 0x... (...)" are the first lines of a multi-line kernel crash dump:
+    // the report must wait until the dump is complete (the watchdog does that); everything else is built at once.
+    if (line.compare(0, 9, "# signal:") == 0 || line.compare(0, 12, "# exception:") == 0) {
+        ConsoleIO::instance().note_kernel_dump(line);
+        return;
+    }
     ConsoleIO::instance().on_fatal_klog_line(line);
+}
+
+void ConsoleIO::note_kernel_dump(const std::string& first_line) {
+    MutexGuard g(&mu_);
+    if (pending_dump_ms_ != 0) return;   // already waiting for this dump
+    pending_dump_line_ = first_line;
+    pending_dump_ms_ = monotonic_ms();
+    pending_dump_last_id_ = 0;
+    pending_dump_quiet_since_ms_ = 0;
 }
 
 void ConsoleIO::start() {
@@ -139,6 +158,57 @@ void ConsoleIO::on_fatal_klog_line(const std::string& trigger_line) {
             regs_summary += e.message;
         }
     }
+    // The kernel writes a full crash dump ("# A user thread receives a fatal signal ..." with rip, registers, backtrace
+    // and the module list). The "rip=" search above never matched that format, so reports had no address.
+    std::string signal_text, fault_module, dump_json;
+    uint64_t fault_addr = 0;
+    {
+        auto tail = LogHub::instance().query(0, "klog", "", 2500);
+        std::vector<std::string> lines;
+        lines.reserve(tail.size());
+        for (const auto& e : tail) lines.push_back(e.message);
+        crashdump::Dump d = crashdump::parse_last_dump(lines, pid > 0 ? static_cast<long>(pid) : 0);
+        if (d.found) {
+            if (d.rip()) fault_rip = d.rip();
+            if (d.has_fault_addr) fault_addr = d.fault_addr;
+            signal_text = d.signo ? ("signal " + std::to_string(d.signo) + " (" + d.signal_name + ")")
+                                  : ("exception " + hex_u64(d.exception_code) + " (" + d.exception_name + ")");
+            const uint64_t where = d.has_fault_addr ? d.fault_addr : d.rip();
+            const crashdump::Module* mod = d.module_of(where);
+            if (mod) {
+                fault_module = mod->path;
+                if (!img_base && mod->path.find("eboot.bin") != std::string::npos) img_base = mod->start;
+            }
+            regs_summary.clear();
+            for (const auto& r : d.regs) {
+                if (!regs_summary.empty()) regs_summary += " ";
+                regs_summary += r.first + "=" + hex_u64(r.second);
+            }
+            std::string regs_obj = "{", bt = "[", mods = "[";
+            for (size_t i = 0; i < d.regs.size(); ++i)
+                regs_obj += (i ? "," : "") + json_str(d.regs[i].first) + ":" + json_str(hex_u64(d.regs[i].second));
+            regs_obj += "}";
+            for (size_t i = 0; i < d.backtrace.size(); ++i) bt += (i ? "," : "") + json_str(hex_u64(d.backtrace[i]));
+            bt += "]";
+            for (size_t i = 0; i < d.modules.size(); ++i)
+                mods += (i ? "," : "") + std::string("{\"path\":") + json_str(d.modules[i].path) + ",\"start\":" +
+                        json_str(hex_u64(d.modules[i].start)) + ",\"end\":" + json_str(hex_u64(d.modules[i].end)) +
+                        ",\"execute_only\":" + (d.modules[i].execute_only ? "true" : "false") + "}";
+            mods += "]";
+            dump_json = ",\n  \"source\": \"kernel crash dump\",\n"
+                        "  \"signal\": " + json_str(signal_text) + ",\n"
+                        "  \"signo\": " + std::to_string(d.signo) + ",\n"
+                        "  \"exception\": " + json_str(d.exception_name) + ",\n"
+                        "  \"reason\": " + json_str(d.reason) + ",\n"
+                        "  \"thread_name\": " + json_str(d.thread_name) + ",\n"
+                        "  \"fault_addr\": " + json_str(hex_u64(fault_addr)) + ",\n"
+                        "  \"fault_where\": " + json_str(d.fault_where) + ",\n"
+                        "  \"fault_module\": " + json_str(fault_module) + ",\n"
+                        "  \"registers_map\": " + regs_obj + ",\n"
+                        "  \"backtrace\": " + bt + ",\n"
+                        "  \"modules\": " + mods;
+        }
+    }
     uint64_t fault_rva = (img_base && fault_rip >= img_base) ? (fault_rip - img_base) : 0;
 
     uint64_t ts = unix_ms();
@@ -162,7 +232,7 @@ void ConsoleIO::on_fatal_klog_line(const std::string& trigger_line) {
         "  \"fault_rva\": " + json_str(hex_u64(fault_rva)) + ",\n"
         "  \"registers\": " + json_str(regs_summary) + ",\n"
         "  \"trigger_line\": " + json_str(trigger_line) + ",\n"
-        "  \"klog_tail_50\": " + klog_arr + "\n"
+        "  \"klog_tail_50\": " + klog_arr + dump_json + "\n"
         "}\n";
 
     // Flush & fsync immediately before any hang or reboot
@@ -188,6 +258,9 @@ void ConsoleIO::on_fatal_klog_line(const std::string& trigger_line) {
         last_crash_.fault_rva = fault_rva;
         last_crash_.registers = regs_summary;
         last_crash_.klog_excerpt = trigger_line;
+        last_crash_.signal_text = signal_text;
+        last_crash_.fault_addr = fault_addr;
+        last_crash_.fault_module = fault_module;
         last_crash_.report_path = fname;
     }
 
@@ -203,12 +276,44 @@ void* ConsoleIO::watchdog_thread_fn(void* arg) {
 
 void ConsoleIO::watchdog_loop() {
     while (running_.load()) {
+        // Finish a pending kernel crash dump: build the report once the log has been quiet for 600 ms (at least 1 s
+        // after the first line, at most 15 s).
+        std::string dump_line;
+        {
+            MutexGuard g(&mu_);
+            if (pending_dump_ms_ != 0) {
+                const uint64_t now = monotonic_ms();
+                const uint64_t latest = LogHub::instance().latest_id();
+                if (latest != pending_dump_last_id_) {
+                    pending_dump_last_id_ = latest;
+                    pending_dump_quiet_since_ms_ = now;
+                }
+                const bool quiet = pending_dump_quiet_since_ms_ != 0 && now - pending_dump_quiet_since_ms_ >= 600;
+                if ((quiet && now - pending_dump_ms_ >= 1000) || now - pending_dump_ms_ >= 15000) {
+                    dump_line = pending_dump_line_;
+                    pending_dump_ms_ = 0;
+                    pending_dump_line_.clear();
+                }
+            }
+        }
+        if (!dump_line.empty()) on_fatal_klog_line(dump_line);
+        PluginHooks::instance().poll();   // hook requests of injected plugins (off unless config plugin_hooks)
         ProcInfo game;
         bool has_game = MemEngine::instance().get_active_game(game);
+        FirmwareCheck::instance().tick(has_game, has_game ? game.pid : -1);   // tester build only
         if (has_game) {
             // Auto-apply XML patches a few seconds after a new game process appears (if enabled in config.json)
             static pid_t auto_pid = -1;
             static uint64_t auto_seen_ms = 0;
+            // VFS redirects must be in place BEFORE the game opens its files: try on every tick from the first sight of the
+            // process until it works (the loader may not be ready in the first seconds), at most 60 tries.
+            static pid_t vfs_done_pid = -1;
+            static int vfs_tries = 0;
+            if (game.pid != vfs_done_pid && game.pid != auto_pid) vfs_tries = 0;
+            if (game.pid != vfs_done_pid && vfs_tries < 60) {
+                ++vfs_tries;
+                if (VfsApply::instance().on_game_started(game.pid)) vfs_done_pid = game.pid;
+            }
             if (game.pid != auto_pid) {
                 auto_pid = game.pid;
                 auto_seen_ms = monotonic_ms();
@@ -227,10 +332,23 @@ void ConsoleIO::watchdog_loop() {
             watched_title_ = game.title_id;
             watched_base_ = game.image_base;
         } else if (watched_pid_ > 0) {
+            VfsApply::instance().on_game_exited();
+            PluginHooks::instance().on_game_exited();
+            bool dump_pending;
+            { MutexGuard g(&mu_); dump_pending = pending_dump_ms_ != 0; }
+            if (dump_pending) { usleep(500000); continue; }   // the report is built when the dump is complete
             // Previously active game exited — scan klog for crash/fault RVA
             auto logs = LogHub::instance().query(last_klog_id_, "klog", "(SIGSEGV|SIGBUS|SIGILL|fault|panic|rip=)", 20);
             if (!logs.empty()) {
                 on_fatal_klog_line(logs.back().message);
+            } else {
+                // The dump is logged before the game disappears, so it can be older than last_klog_id_: look for it
+                auto tail = LogHub::instance().query(0, "klog", "", 2500);
+                std::vector<std::string> lines;
+                lines.reserve(tail.size());
+                for (const auto& e : tail) lines.push_back(e.message);
+                if (crashdump::parse_last_dump(lines, static_cast<long>(watched_pid_)).found)
+                    on_fatal_klog_line("kernel crash dump found for pid " + std::to_string(watched_pid_));
             }
             watched_pid_ = -1;
         }
@@ -249,6 +367,21 @@ static void* g_app_inst_h = nullptr;
 static const char* kSysSvcSprx  = "libSceSystemService.sprx";
 static const char* kAppInstSprx = "libSceAppInstUtil.sprx";
 
+// Same lookup the daemon uses for launch/kill/install; used by the firmware check. group: 0 = system service, 1 = app install.
+bool ConsoleIO::sony_function_present(int group, const char* sym) {
+    return group == 0 ? resolve_mod_fn<void*>(g_sys_svc_h, kSysSvcSprx, sym) != nullptr
+                      : resolve_mod_fn<void*>(g_app_inst_h, kAppInstSprx, sym) != nullptr;
+}
+
+// Wait until the process has really left (a zombie counts as gone). Returns true when it is gone.
+static bool wait_process_gone(pid_t pid, int timeout_ms) {
+    for (int waited = 0;; waited += 100) {
+        if (!MemEngine::instance().is_process_alive(pid)) return true;
+        if (waited >= timeout_ms) return false;
+        usleep(100000);
+    }
+}
+
 bool ConsoleIO::kill_game(pid_t pid, std::string& err) {
     uint32_t app_id = 0;
     if (pid <= 0) {
@@ -263,17 +396,31 @@ bool ConsoleIO::kill_game(pid_t pid, std::string& err) {
         ProcInfo pi;
         if (MemEngine::instance().get_process_info(pid, pi)) app_id = pi.app_id;
     }
+    bool asked = false;
     if (app_id != 0) {
         auto p_init = resolve_mod_fn<int (*)()>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilInitialize");
         auto p_kill = resolve_mod_fn<int (*)(uint32_t)>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilKillApp");
         if (p_init) p_init();
         if (p_kill && p_kill(app_id) == 0) {
             LogHub::instance().push("daemon", "WARN", "Killed app_id=" + std::to_string(app_id) + " via sceLncUtilKillApp");
-            return true;
+            asked = true;
         }
     }
-    if (kill(pid, SIGKILL) != 0) {
+    // The call above only ASKS the system to close the app. Check that the process really left; if not, escalate to
+    // SIGKILL, and if it is still there, report it instead of claiming success (a stuck eboot.bin was seen once).
+    if (asked && wait_process_gone(pid, 8000)) return true;
+    if (asked) {
+        LogHub::instance().push("daemon", "WARN", "PID " + std::to_string(pid) + " still present 8 s after sceLncUtilKillApp (state " +
+                                MemEngine::instance().process_state(pid) + "): sending SIGKILL");
+    }
+    if (MemEngine::instance().is_process_alive(pid) && kill(pid, SIGKILL) != 0 && errno != ESRCH) {
         err = "Failed to kill PID " + std::to_string(pid);
+        return false;
+    }
+    if (!wait_process_gone(pid, 8000)) {
+        err = "PID " + std::to_string(pid) + " is still present after SIGKILL (state " + MemEngine::instance().process_state(pid) +
+              "); do not launch another game until it has gone";
+        LogHub::instance().push("daemon", "ERROR", err);
         return false;
     }
     LogHub::instance().push("daemon", "WARN", "Killed game PID " + std::to_string(pid));
@@ -345,8 +492,8 @@ bool ConsoleIO::restart_game(std::string& err) {
         return false;
     }
     std::string tid = g.title_id;
-    if (!kill_game(g.pid, err)) return false;
-    usleep(800000);
+    if (!kill_game(g.pid, err)) return false;  // returns only once the old process has really left
+    usleep(300000);
     return launch_game(tid, err);
 }
 

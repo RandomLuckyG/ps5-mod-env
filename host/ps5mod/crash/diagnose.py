@@ -117,6 +117,15 @@ def diagnose(crash: Dict[str, Any], ctx: Optional[Dict[str, Any]] = None) -> Dic
             _add(suspects, "patch", ident, 0.70, f"fault address is {d} bytes from the patched address {p.get('addr')}")
         elif d <= 0x400:
             _add(suspects, "patch", ident, 0.30, f"patched address is {d} bytes away (same function, probably)")
+    if crash.get("signal"):
+        fault["signal"] = crash["signal"]
+    if _hex(crash.get("fault_addr")):
+        fault["fault_addr"] = crash["fault_addr"]
+        if crash.get("fault_module"):
+            fault["fault_addr_module"] = crash["fault_module"]
+    if "XO_VIOLATION" in str(crash.get("signal", "")):
+        notes.append("execute-only violation: the code at rip READ memory that is execute-only (typically a hook or detour reading libkernel code); "
+                     "fault_addr is the address it read")
     for j in ctx.get("mod_journals", []):
         if j.get("state") != "enabled":
             continue
@@ -175,9 +184,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("crash_json")
     ap.add_argument("--context", help="JSON saved by collect_context() while the game was up")
     ap.add_argument("--symbols", help="profile symbols file {rva: name}")
+    ap.add_argument("--crashlog", help="plugin_logs/crashlog.log written by the crashlog plugin (gives the fault address)")
     a = ap.parse_args(argv)
     with open(a.crash_json, encoding="utf-8") as fh:
         crash = json.load(fh)
+    if a.crashlog:
+        from .crashlog import merge_into
+        with open(a.crashlog, encoding="utf-8") as fh:
+            crash = merge_into(crash, fh.read())
     ctx: Dict[str, Any] = {}
     if a.context:
         with open(a.context, encoding="utf-8") as fh:

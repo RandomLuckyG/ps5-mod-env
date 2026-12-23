@@ -4,6 +4,7 @@
 #include "mod_package.hpp"
 #include "log_hub.hpp"
 #include "safety.hpp"
+#include "vfs_apply.hpp"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -156,9 +157,35 @@ void mods_recover_at_start() {
     if (!r.details.empty() || !r.ok) LogHub::instance().push("mods", "INFO", std::string("recover: ") + r.message);
 }
 
+// Set while handling enable / disable / recover; the redirects are recomputed after the mods lock is released.
+static thread_local bool t_vfs_refresh = false;
+
+std::vector<vfshook::Entry> mods_vfs_entries(const std::string& title_id) {
+    MutexGuard g(&g_mods_mu);
+    std::vector<vfshook::Entry> out;
+    for (const auto& p : modpkg::enabled_vfs_for_title(manager().all_journals(), title_id)) out.push_back({p.first, p.second});
+    return out;
+}
+
+static bool handle_mods_locked(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);
+
 bool handle_mods(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp) {
     if (req.path.compare(0, 6, "/mods/") != 0) return false;
-    MutexGuard g(&g_mods_mu);
+    t_vfs_refresh = false;
+    bool handled;
+    {
+        MutexGuard g(&g_mods_mu);
+        handled = handle_mods_locked(req, jbody, resp);
+    }
+    if (t_vfs_refresh) {
+        t_vfs_refresh = false;
+        std::string err;
+        if (!VfsApply::instance().refresh(err)) LogHub::instance().push("vfs", "WARN", "redirects not applied: " + err);
+    }
+    return handled;
+}
+
+static bool handle_mods_locked(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp) {
     if (req.method == "GET" && req.path == "/mods/list") {
         std::vector<std::string> names;
         posix_fs().list("/data/mods", names);
@@ -199,17 +226,20 @@ bool handle_mods(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
     }
     if (req.method == "POST" && req.path == "/mods/enable") {
         modpkg::Result r = manager().install(jbody.str("id", ""), options_from(jbody));
+        t_vfs_refresh = true;
         LogHub::instance().push("mods", "INFO", "enable " + jbody.str("id", "") + ": " + r.code);
         answer(r, resp);
         return true;
     }
     if (req.method == "POST" && req.path == "/mods/disable") {
         modpkg::Result r = manager().disable(jbody.str("id", ""), jbody.boolean("force", false));
+        t_vfs_refresh = true;
         LogHub::instance().push("mods", "INFO", "disable " + jbody.str("id", "") + ": " + r.code);
         answer(r, resp);
         return true;
     }
     if (req.method == "POST" && req.path == "/mods/recover") {
+        t_vfs_refresh = true;
         answer(manager().recover(), resp);
         return true;
     }

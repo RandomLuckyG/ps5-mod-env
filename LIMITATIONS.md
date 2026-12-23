@@ -1,55 +1,27 @@
-# Limitations: root cause, evidence, fixes, smallest experiment, status
+# Open limitations
 
-Status words: **open** (nothing proven), **PC work done** (built and tested on a PC, not on a console), **fixed** (passed on a console).
-A limitation leaves the README only after it passed on a console. Nothing below is claimed to work on a PS5 unless it says "console".
-Evidence comes from `PLAN.md` (console sessions on Stormboy, CUSA14233, firmware 13.60, 2026-12-22/23).
+What is still **not fixed, not proven, or limited by design** in release 1.2.0. Everything else from the old list was fixed and passed on a
+console; its evidence is in [docs/FIXED_LIMITATIONS.md](docs/FIXED_LIMITATIONS.md) and the CHANGELOG.
+Evidence comes from console sessions on Stormboy (CUSA14233) and Wukong (PPSA23226), firmware 13.60, one console. Nothing here has been tried on another firmware.
 
-## 1. Large executable images are not scanned live
+Status words: **by design** (will not change), **not possible** (explained), **untested** (built, no console run), **partial** (works with the limit written down).
 
-- **Root cause:** a live AOB scan reads the whole image through the kernel memory path (`mdbg_copyout` under one global lock). On big titles this is slow and, once, hung the daemon and the game. Direct-memory pages (VM type `DEVICE`) can hang the console, so they are skipped.
-- **Evidence:** README "Known Limitations": `include_image: true` on a 210 MB title worked once and hung the next time. Live AOB scans refuse images over 32 MB. The cause of the hang was never isolated.
-- **Possible fixes:** (a) dump the image once to the PC (FTP/HTTP, 250-550 MB), cache it by title id + version, scan on the PC and write only the found addresses back; (b) read in small, time-limited chunks (done for snapshot scans in 1.1.1).
-- **Smallest experiment:** dump one small title's image once, compare its hash with a second dump, scan it on the PC for a known pattern and check the address with a 16-byte `/mem/read`.
-- **Status:** open. PC work (host-side cache + automatic scan) is planned next; a dump needs the console (Gate 2).
+| # | Limit | Status | What would close it |
+|---|---|---|---|
+| 1 | A whole-console kernel panic produces no crash report | not possible | The daemon dies with the console, so nothing is left to write the report. The next start could read a saved klog, but the kernel does not keep one. |
+| 2 | Plugin hooks only support "return this constant" (`ret_int`) | partial | A general detour from a plugin: the daemon would have to accept plugin code addresses, a larger and riskier feature. |
+| 3 | Plugin hooks: 64-hook limit and 10 requests per tick | untested on a console (unit tests only) | Install 64 hooks on a game and remove them again. |
+| 4 | VFS redirects only affect files the game has not opened yet; the hook goes in within seconds of the start; at most 8 redirects; one game at a time | partial, opt-in | Starting the game suspended so the hook is in place before the first `open`. This setup (elfldr + kstuff) does not offer it. |
+| 5 | Direct (DEVICE) memory: about 5 KB/s, 1 MiB per call | partial | One larger request per page instead of 4 KB per file round trip. |
+| 6 | A DEVICE page whose read really stalls was never met | untested | Only the host timeout path ran on a console (no plugin answering). A stalled read would hang only the plugin thread until the game closes; the host never retries. |
+| 7 | Image cache: a writable+executable (RWX) block counts as code; a dump taken while the game is loading may be incomplete | partial | Compare a dump taken during loading with a later one. Live scans of images over 32 MB stay refused on purpose (the PC cache is the way). |
+| 8 | The default login sends the PIN in clear text over HTTP (and a recorded challenge still allows an offline guess of a 6-digit PIN) | by design (compatibility) | Turn on `auth_secret` + `require_challenge` (strong secret in `config.json`). Ordinary FTP clients cannot do the challenge login, so FTP stays exempt unless `ftp_require_challenge`. |
+| 9 | Network watch: a long outage and the "daemon stops answering on its own port" case were never run | untested | Switch the console's network off for about two minutes with the daemon running; the second case cannot be caused on purpose. |
+| 10 | A game process stuck after `/console/kill` and `E_LOADER_NOT_READY` seen once or twice | likely cause fixed, never reproduced | The alive check counted a zombie as alive; it now uses the process state, kill waits and escalates. If it happens again: note `GET /logs`, `GET /proc/active` and the process state in the error text. |
+| 11 | The page-protection fallback of the memory reader (execute-only pages) never ran on a console | unproven | The normal kernel read always succeeded first. Reading 33 execute-only mappings left their protection unchanged. |
+| 12 | PKG install: only a PS4 package was installed; a PS5 (PPSA) package was never tested | untested | Install one through `POST /pkg/install`. |
+| 13 | Firmware and consoles: everything was tested on firmware 13.60, one console, two games | untested elsewhere | Outside testers on other firmware versions and titles. |
+| 14 | Lua scripting | postponed | `docs/LUA_DESIGN.md` (design only, no runtime). |
 
-## 2. VFS redirects are only recorded, not applied
-
-- **Root cause:** nothing intercepts the game's file access. An inline hook on libkernel `open` is the only candidate and the only proof so far is that swapping the path pointer is survivable.
-- **Evidence:** `docs/VFS_EXPERIMENT.md`, PLAN.md item "VFS step 5": the game kept running with the detour; the redirected copy was byte-identical on purpose, so "the game reads a CHANGED file" is NOT shown, and it is unknown whether the game uses `patch0` or the base file.
-- **Possible fixes:** hook `open`/`openat` (and `stat`) with a path table; or replace the file on disk with a rollback (mod packages already do that for files they own).
-- **Smallest experiment:** one small, harmless, visible change (for example a text/UI string file) in a game that reads it at start; redirect it; see the change on screen; remove the hook; see it disappear.
-- **Status:** open. Needs Gate 2. If it passes it goes into mod packages, off by default, with full rollback.
-
-## 3. Direct memory cannot be read through the kernel path
-
-- **Root cause:** device/direct-memory mappings are not safe to copy with the kernel read path used for everything else; reads can stall the console.
-- **Evidence:** README "Known Limitations" (several GB of game data live in `DEVICE` mappings; `allow_device: true` is refused by default).
-- **Possible fixes:** read small blocks from inside the game process (a plugin that reads its own address space) instead of kernel copy; check the mapping permissions first; tiny limits and a timeout.
-- **Smallest experiment:** a plugin reads 4 KB from a readable direct-memory page after the daemon verified the page protection from the VM map; log the result, no writes.
-- **Status:** open. Needs Gate 2.
-
-## 4. Crash reports have no fault address
-
-- **Root cause:** on firmware 13.60 the kernel log only says `# signal: 4 (SIGILL)`; the daemon sees the crash after the process is gone.
-- **Evidence:** PLAN.md console item 12: the report has `fault_rip` 0x0 and no registers; the mapper can only list what was active (confidence 0.20, "co-occurrence only").
-- **Possible fixes:** catch the signal inside the game (a plugin installs a `sigaction` handler that writes registers and the fault address to `plugin_logs`, then passes the signal on to the old handler); or attach with ptrace from the daemon.
-- **Smallest experiment:** the existing bad-hook test (`ud2`) with the handler plugin loaded; success = the log has `rip` equal to the trampoline address and the game still dies the same way.
-- **Status:** open. Needs Gate 2.
-
-## 5. Plugins cannot install hooks
-
-- **Root cause:** by design the SDK refuses in-process hooks; a hook can crash the game and a plugin has no permission model.
-- **Evidence:** `docs/SDK_DESIGN.md` (hooks declared, unsupported); `hello` and `probe` plugins ran on the console without hooks.
-- **Possible fixes:** a capability list in the plugin manifest (`hook:<module>:<symbol>`), enabled per plugin by the owner, with the daemon doing the install and removal.
-- **Smallest experiment:** none until the design is approved.
-- **Status:** open. **The permission design will be shown first and nothing is built until you approve it.**
-
-## 6. The PIN travels in every request
-
-- **Root cause:** `X-API-Key` carries the 6-digit PIN in clear text over HTTP.
-- **Evidence:** `src/net_server.cpp`, README. A passive observer on the LAN can read it.
-- **Possible fixes:** challenge-response login (built, see below). Honest limit: a 6-digit PIN has 10^6 values, so one recorded challenge and response still allow an offline guess. The login stops replay and keeps the PIN off the wire; it does not make the PIN secret against a recorder. A longer secret would be needed for that.
-- **Built (PC):** `GET /auth/challenge` returns a one-time nonce (30 s, single use, at most 64 open). The client sends `X-Auth-Response: <nonce>:<hex HMAC-SHA256(PIN, nonce LF METHOD LF path)>`. Wrong responses count toward the existing lockout. `X-API-Key` keeps working. Python client: `PS5Client(..., challenge_login=True)`. Not covered: the binary stream (:9501), FTP, and request bodies over 64 KB (they still need the PIN).
-- **Tests:** SHA-256 and HMAC against RFC test vectors, nonce reuse/expiry/limit, MAC binding to PIN/nonce/method/path (`tests/cpp/test_auth_challenge.cpp`, `host/tests/test_challenge_login.py`).
-- **Smallest console experiment:** after deploy, `GET /auth/challenge`, then one signed `GET /health`-like authenticated call, a replay of the same header (must be 401), and one old-style PIN call (must still work).
-- **Status: partly fixed (2026-12-23, Stormboy CUSA14233, fw 13.60, ELF `e9c48f0d…ada8` from `787296a`).** Passed on the console: nonce issued, signed request accepted without the PIN header, replay rejected with 401, old `X-API-Key` login still works. Still true: HTTP only (binary :9501, FTP and bodies over 64 KB still need the PIN), and the PIN can be brute-forced offline from one recorded exchange, so this removes the clear PIN from every request but is not strong authentication. The old method stays the default.
+## Rules that stay
+One game at a time with kstuff + shadowmount+ (close the game and wait for `E_NO_ACTIVE_GAME` before launching another). Memory tools one at a time on a game. Back up saves first. Single-player and offline use.

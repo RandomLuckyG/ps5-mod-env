@@ -2,6 +2,7 @@
 
 import http.server
 import json
+import socket
 import sys
 import threading
 import unittest
@@ -93,6 +94,83 @@ class ChallengeLogin(unittest.TestCase):
         c = PS5Client("127.0.0.1", PIN, http_port=self.port)
         r = c.request_json("GET", "/proc/active")
         self.assertEqual(r["data"]["via"], "pin")
+
+
+SECRET = "ab" * 16
+
+
+class FakeBinary:
+    """Plays the binary stream's login: CHALLENGE -> nonce, AUTHR nonce:mac -> OK (HMAC with the secret, method BIN, path /)."""
+
+    def __init__(self, key):
+        self.key = key
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(1)
+        self.port = self.sock.getsockname()[1]
+        self.result = None
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        c, _ = self.sock.accept()
+        f = c.makefile("rwb")
+        assert f.readline().strip() == b"CHALLENGE"
+        nonce = f"{0x1234567:032x}"
+        c.sendall((nonce + "\n").encode())
+        line = f.readline().decode().strip()
+        ok = line == f"AUTHR {nonce}:{challenge_mac(self.key, nonce, 'BIN', '/')}"
+        self.result = ok
+        c.sendall(b"OK\n" if ok else b"")
+        if ok:
+            f.readline()                  # the command
+            c.sendall((0).to_bytes(8, "little"))
+        c.close()
+
+
+class FakeFtp:
+    def __init__(self):
+        self.sent = []
+
+    def sendcmd(self, cmd):
+        self.sent.append(cmd)
+        return "200 " + "ab" * 16 if cmd == "SITE CHALLENGE" else "230 ok"
+
+    def login(self, user, pw):
+        self.sent.append(f"LOGIN {user} {pw}")
+
+
+class StrongSecret(unittest.TestCase):
+    def test_ftp_login_by_challenge(self):
+        f = FakeFtp()
+        PS5Client("127.0.0.1", PIN, secret=SECRET).ftp_login(f)
+        nonce = "ab" * 16
+        self.assertEqual(f.sent[0], "SITE CHALLENGE")
+        self.assertEqual(f.sent[2], f"PASS r:{nonce}:{challenge_mac(SECRET, nonce, 'FTP', '/')}")
+        self.assertNotIn(PIN, " ".join(f.sent))
+
+    def test_ftp_login_by_pin_by_default(self):
+        f = FakeFtp()
+        PS5Client("127.0.0.1", PIN).ftp_login(f)
+        self.assertEqual(f.sent, [f"LOGIN anonymous {PIN}"])
+
+    def test_secret_implies_challenge_login_and_is_the_key(self):
+        c = PS5Client("127.0.0.1", PIN, secret=SECRET)
+        self.assertTrue(c.challenge_login)
+        self.assertEqual(c._mac_key(), SECRET)
+        self.assertNotEqual(challenge_mac(SECRET, "00" * 16, "GET", "/x"), challenge_mac(PIN, "00" * 16, "GET", "/x"))
+
+    def test_binary_stream_login_with_secret(self):
+        fb = FakeBinary(SECRET)
+        c = PS5Client("127.0.0.1", PIN, bin_port=fb.port, secret=SECRET)
+        self.assertEqual(c.bin_stream_command("DUMP_EBOOT"), b"")
+        self.assertTrue(fb.result)
+
+    def test_binary_stream_wrong_secret_rejected(self):
+        fb = FakeBinary(SECRET)
+        c = PS5Client("127.0.0.1", PIN, bin_port=fb.port, secret="cd" * 16)
+        with self.assertRaises(ConnectionError):
+            c.bin_stream_command("DUMP_EBOOT")
+        self.assertFalse(fb.result)
 
 
 if __name__ == "__main__":

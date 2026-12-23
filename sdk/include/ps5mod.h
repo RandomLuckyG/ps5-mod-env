@@ -38,7 +38,7 @@ extern "C" {
 #define PS5MOD_CAP_NOTIFY (1u << 1)  /* toast via sceKernelSendNotificationRequest */
 #define PS5MOD_CAP_AOB (1u << 2)     /* pattern search in a readable memory range */
 #define PS5MOD_CAP_PAD (1u << 3)     /* virtual pad state written by the daemon */
-#define PS5MOD_CAP_HOOKS (1u << 4)   /* daemon-mediated hooks (NOT implemented in 0.1) */
+#define PS5MOD_CAP_HOOKS (1u << 4)   /* daemon-mediated hooks (only work while the operator set "plugin_hooks": true) */
 
 /* The ABI version this library was built with, and the features it implements. */
 uint32_t ps5mod_abi_version(void);
@@ -75,9 +75,15 @@ typedef struct ps5mod_pad_state {
 } ps5mod_pad_state;
 int ps5mod_pad_read_virtual(ps5mod_pad_state* out);
 
-/* ---- hooks (design only in 0.1) ----
- * Hooks are planned to be daemon-mediated (see docs/SDK_DESIGN.md). Until the console experiment proves the
- * mechanism these return PS5MOD_E_UNSUPPORTED. The signatures are part of the ABI. */
+/* ---- hooks (daemon-mediated, see docs/SDK_DESIGN.md) ----
+ * The plugin never patches code itself: it writes a request file and the daemon applies it with its own hook engine,
+ * only while the operator enabled "plugin_hooks" in config.json, only for a process the daemon injected this plugin into,
+ * with every existing guard (game-process lock, write whitelist). Each call waits up to 3 s for the daemon's answer.
+ * Returns PS5MOD_E_UNSUPPORTED when the operator has not enabled plugin hooks, PS5MOD_E_INVALID when the daemon refused
+ * the request (bad address, too many hooks, not your hook), PS5MOD_E_IO when it did not answer or failed.
+ * ps5mod_hook_ret_int makes the function at image_rva return `value` (the first 11 bytes of the function are replaced
+ * by `mov rax, value; ret`, so it fits only functions that do not need their original code); hooks are removed by
+ * ps5mod_hook_remove or automatically when the game exits. */
 typedef struct ps5mod_hook {
     uint32_t id;
     uint32_t reserved;

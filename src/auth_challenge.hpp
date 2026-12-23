@@ -177,6 +177,17 @@ private:
     std::map<std::string, int64_t> live_;
 };
 
+// Optional strong secret (config.json "auth_secret"): 32..128 hex characters. When set it replaces the PIN as the
+// HMAC key, so a recorded challenge/response can no longer be brute-forced offline (6-digit PIN: 10^6 guesses).
+inline bool is_auth_secret(const std::string& s) {
+    if (s.size() < 32 || s.size() > 128) return false;
+    for (char c : s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    return true;
+}
+inline const std::string& pick_challenge_key(const std::string& secret, const std::string& pin) {
+    return is_auth_secret(secret) ? secret : pin;
+}
+
 // "<nonce>:<hex mac>" -> parts. Nonce and mac must be lowercase hex of sane length.
 inline bool parse_auth_response(const std::string& v, std::string& nonce, std::string& mac) {
     size_t c = v.find(':');
