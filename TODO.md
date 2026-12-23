@@ -25,3 +25,15 @@ Nothing in this section may start before "GATE 1" (publish of v1.1.1) is approve
 
 - Built from `main` at merge commit `6caeda8` (the build is not byte-reproducible, so a rebuild gives another hash; the first hash recorded earlier was lost when `dist/` was rebuilt). Saved copy: `../ps5-mod-env-artifacts/ps5_mod_env_part1_main_6caeda8.elf` (outside the repo), 1,083,528 bytes
 - SHA-256 `843c22cad8bd740cf57fc5d2d9fb6aca9474715276ee52c6889a1641258ac084` (check with `sha256sum` before sending)
+
+## How to run the sessions (runner: `host/tests/console_session.py`)
+
+IP and PIN only through the environment (never in a file). Add `--dry-run` first to see the plan without touching anything.
+
+```
+PS5_HOST=<ip> PS5_PIN=<pin> python host/tests/console_session.py stormboy --elf <approved elf> --sha256 <approved sha> --deploy
+PS5_HOST=<ip> PS5_PIN=<pin> python host/tests/console_session.py wukong --title-id <PPSA id> --yes-backup
+PS5_HOST=<ip> PS5_PIN=<pin> python host/tests/console_session.py challenge   # Part 2 item 6, needs the part2 ELF
+```
+
+The runner stops at the first failure or a step that takes over 15 minutes, collects `/health`, `/proc/active`, `/perf` and the daemon log, and writes a redacted log under `host/cache/console_logs/`. Part 2 steps and risks: `docs/CONSOLE_EXPERIMENTS.md`.
