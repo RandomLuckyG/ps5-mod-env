@@ -30,7 +30,7 @@ $(OUT)/probe.sprx: experiments/probe/probe.c $(OUT)/libps5mod.a
 	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
 	$(STRIP) --strip-all $@
 
-experiments: $(OUT)/crashlog.sprx $(OUT)/crashlog_selftest.sprx $(OUT)/crashlog_thread_selftest.sprx $(OUT)/crashlog_xo_selftest.sprx
+experiments: $(OUT)/crashlog.sprx $(OUT)/crashlog_selftest.sprx $(OUT)/crashlog_thread_selftest.sprx $(OUT)/crashlog_xo_selftest.sprx $(OUT)/dmread.sprx
 
 $(OUT)/crashlog.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5mod.a
 	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
@@ -49,6 +49,11 @@ $(OUT)/crashlog_thread_selftest.sprx: experiments/crashlog/crashlog.c $(OUT)/lib
 # A game thread reads libkernel's execute-only code: SYSTEM_XO_VIOLATION (console experiment only).
 $(OUT)/crashlog_xo_selftest.sprx: experiments/crashlog/crashlog.c $(OUT)/libps5mod.a
 	$(CC) $(CFLAGS) -DCRASHLOG_SELFTEST_XO $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
+	$(STRIP) --strip-all $@
+
+# Reads <= 4096 bytes of the game'"'"'s own memory from inside the game (direct-memory pages the kernel copy refuses).
+$(OUT)/dmread.sprx: experiments/dmread/dmread.c $(OUT)/libps5mod.a
+	$(CC) $(CFLAGS) $(PLUGIN_LDFLAGS) -o $@ $< $(OUT)/libps5mod.a -lkernel
 	$(STRIP) --strip-all $@
 
 clean:

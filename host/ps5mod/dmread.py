@@ -1,0 +1,122 @@
+"""Small reads of direct-memory (DEVICE) pages from INSIDE the game (limitation 3).
+
+The daemon's kernel copy refuses DEVICE mappings because a stalled copy can wedge the daemon. This module instead
+injects the read-only `dmread` plugin, which reads the bytes in its own game thread. Rules enforced here, before
+anything touches the console:
+
+* the address range must lie inside ONE mapping of the game's VM map, of type DEVICE (4) only (PHYS/SG/MGTDEVICE stay
+  refused), with the read bit set;
+* at most 4096 bytes per read, and the offset+length may not run over the end of the mapping;
+* a timeout (default 8 s, at most 30 s). On a timeout nothing is retried: the game is left as it is and the caller must
+  decide (a stalled game thread only ends when the game is closed).
+"""
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+MAX_READ = 4096
+MAX_TIMEOUT_S = 30.0
+TYPE_DEVICE = 4
+PROT_READ = 1
+REQ_PATH = "/data/ps5_mod_env/plugin_logs/dmread.req"
+BIN_PATH = "/data/ps5_mod_env/plugin_logs/dmread.bin"
+DONE_PATH = "/data/ps5_mod_env/plugin_logs/dmread.done"
+READY_PATH = "/data/ps5_mod_env/plugin_logs/dmread.ready"
+STOP_PATH = "/data/ps5_mod_env/plugin_logs/dmread.stop"
+PLUGIN_REMOTE = "/data/ps5_mod_env/plugins/dmread.sprx"
+
+
+class DirectReadRefused(Exception):
+    """The request was refused before anything was sent to the console."""
+
+
+class DirectReadFailed(Exception):
+    """The plugin reported an error or did not answer in time."""
+
+
+def _int(v: Any) -> int:
+    return int(v, 16) if isinstance(v, str) and v.lower().startswith("0x") else int(v)
+
+
+def check_request(vmas: List[Dict[str, Any]], addr: int, length: int) -> Dict[str, Any]:
+    """Return the mapping that contains the range, or raise DirectReadRefused."""
+    if length < 1 or length > MAX_READ:
+        raise DirectReadRefused(f"length must be 1..{MAX_READ}")
+    if addr < 0 or addr + length > (1 << 64):
+        raise DirectReadRefused("address out of range")
+    for v in vmas:
+        start, end = _int(v["start"]), _int(v["end"])
+        if start <= addr < end:
+            if addr + length > end:
+                raise DirectReadRefused("the range runs past the end of the mapping (one mapping only)")
+            if int(v.get("type", -1)) != TYPE_DEVICE:
+                raise DirectReadRefused(f"mapping type {v.get('type')} is not DEVICE (4); use /mem/read for normal memory")
+            if not (int(v.get("prot", 0)) & PROT_READ):
+                raise DirectReadRefused(f"mapping is not readable (prot={v.get('prot')})")
+            return v
+    raise DirectReadRefused("the address is not inside any mapping of the game")
+
+
+def parse_done(text: str) -> Dict[str, Any]:
+    m = re.fullmatch(r"OK ([0-9a-f]+) (\d+)\s*", text)
+    if m:
+        return {"ok": True, "addr": int(m.group(1), 16), "len": int(m.group(2))}
+    if text.startswith("ERR "):
+        return {"ok": False, "error": text[4:].strip()}
+    raise DirectReadFailed(f"unrecognised answer from the plugin: {text!r}")
+
+
+def _ensure_plugin(client: Any, pid: int, plugin: Path) -> None:
+    """Inject the plugin once per game run: dmread.ready holds the pid of the game it serves."""
+    st, body = client.request_raw("GET", "/fs", params={"path": READY_PATH})
+    if st == 200 and body.strip() == str(pid).encode():
+        return
+    inj = client.upload_and_inject_sprx(plugin, PLUGIN_REMOTE, pid, manual_map=True)
+    if not inj.get("ok"):
+        raise DirectReadFailed(f"plugin injection failed: {inj}")
+    for _ in range(20):
+        time.sleep(0.25)
+        st, body = client.request_raw("GET", "/fs", params={"path": READY_PATH})
+        if st == 200 and body.strip() == str(pid).encode():
+            return
+    raise DirectReadFailed("the plugin was injected but did not report ready")
+
+
+def stop_plugin(client: Any) -> None:
+    """Ask the plugin thread to end (it deletes dmread.ready and dmread.stop itself)."""
+    client.request_raw("PUT", "/fs", raw_body=b"stop\n", params={"path": STOP_PATH})
+
+
+def read_direct(client: Any, pid: int, addr: int, length: int, plugin: Optional[Path] = None,
+                timeout_s: float = 8.0) -> bytes:
+    """Read `length` bytes at `addr` of game `pid` from inside the game. Raises DirectReadRefused / DirectReadFailed."""
+    vm = client.request_json("GET", f"/proc/vmmap?pid={pid}")
+    vmas = (vm.get("data") or {}).get("vmas") or []
+    check_request(vmas, addr, length)
+    timeout_s = max(1.0, min(float(timeout_s), MAX_TIMEOUT_S))
+    plugin = plugin or Path(__file__).resolve().parents[2] / "sdk" / "build" / "dmread.sprx"
+    _ensure_plugin(client, pid, plugin)
+    client.request_raw("PUT", "/fs", raw_body=b"", params={"path": DONE_PATH})  # clear the old answer
+    st, body = client.request_raw("PUT", "/fs", raw_body=f"{addr:x} {length}\n".encode(), params={"path": REQ_PATH})
+    if st != 200:
+        raise DirectReadFailed(f"could not write the request file (HTTP {st}): {body[:200]!r}")
+    deadline = time.monotonic() + timeout_s
+    text = ""
+    while time.monotonic() < deadline:
+        st, body = client.request_raw("GET", "/fs", params={"path": DONE_PATH})
+        if st == 200 and body.strip():
+            text = body.decode("ascii", "replace")
+            break
+        time.sleep(0.25)
+    if not text:
+        raise DirectReadFailed(f"no answer within {timeout_s:.0f} s (the read may be stalled; nothing was retried)")
+    res = parse_done(text)
+    if not res["ok"]:
+        raise DirectReadFailed(res["error"])
+    st, data = client.request_raw("GET", "/fs", params={"path": BIN_PATH})
+    if st != 200 or len(data) != length:
+        raise DirectReadFailed(f"result file wrong (HTTP {st}, {len(data)} bytes, wanted {length})")
+    return data

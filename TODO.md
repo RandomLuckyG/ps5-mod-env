@@ -82,3 +82,5 @@ Stormboy and Wukong, ELF `e9c48f0d…ada8`: dump 3.1 s / 85.6 s, PC scan 0.2 s /
 ## Part 2, item 4 (crash address) console result, 2026-12-23
 Plugin `crashlog` in Stormboy: thread crash (ud2 in a new game thread) logged rip == fault address == the ud2 address, all registers, game died with SIGILL. Injector-thread crash logged too. NOT captured: the bad hook on `open` (kernel `signo: 0xa0020328`, handler silent). Open: why; whether the game replaces our handler; whether `sceKernelInstallExceptionHandler` would catch that case.
 Result 2026-12-23: the daemon alone now reports signal/exception, fault address, registers, backtrace and modules from the kernel crash dump (SIGILL and SYSTEM_XO_VIOLATION verified on Stormboy). The 'bad hook on open' crash was an XO violation (hook read execute-only libkernel code), which is why the plugin handler stayed silent. Limitation 4: fixed.
+
+Future idea (not planned): /capture returns JPEG XR (4K, HDR). A PC-side helper (Windows WIC or imagecodecs) could return a downscaled PNG for the MCP bridge. Decoding inside the daemon was rejected (large decoder library, 30+ MB per frame, untestable without the console).
