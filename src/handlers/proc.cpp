@@ -82,6 +82,58 @@ bool handle_proc(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
         resp.body = ok_resp("{\"pid\":" + std::to_string(pid) + ",\"addr\":" + json_str(hex_u64(addr)) + "}");
         return true;
     }
+    if (req.method == "POST" && req.path == "/proc/dlsym/batch") {
+        // {"symbols":["a","b"], "modules":["libkernel.sprx",...]}: modules are tried in order for every symbol
+        const JsonVal* syms = jbody.get("symbols");
+        if (!syms || syms->type != JsonVal::Array || syms->aval.empty() || syms->aval.size() > 2048) {
+            resp.status = 400;
+            resp.body = err_resp("E_INVALID_ARG", "symbols: array of 1 to 2048 names required");
+            return true;
+        }
+        std::vector<std::string> modules;
+        if (const JsonVal* m = jbody.get("modules"); m && m->type == JsonVal::Array) {
+            for (const auto& e : m->aval) {
+                if (e.type == JsonVal::String && modules.size() < 64) modules.push_back(e.sval);
+            }
+        }
+        if (modules.empty()) modules.push_back(jbody.str("module", "libkernel.sprx"));
+        const pid_t pid = resolve_pid_arg(jbody, req);
+        const bool is_nid = jbody.boolean("is_nid", false);
+        const uint64_t t0 = monotonic_ms();
+        std::map<std::string, uint64_t> found;
+        std::vector<std::string> pending;
+        for (const auto& e : syms->aval) {
+            if (e.type == JsonVal::String && !e.sval.empty()) pending.push_back(e.sval);
+        }
+        for (int pass = 0; pass < 3 && !pending.empty(); ++pass) {
+            if (pass) usleep(50000);  // a lookup can miss while the game is changing its module list
+            std::vector<std::string> still;
+            for (const std::string& name : pending) {
+                uint64_t addr = 0;
+                std::string err;
+                bool ok = false;
+                for (const std::string& mod : modules) {
+                    ok = MemEngine::instance().resolve_module_symbol(pid, mod, name, is_nid, addr, err);
+                    if (ok) break;
+                }
+                if (ok) found[name] = addr;
+                else still.push_back(name);
+            }
+            pending.swap(still);
+        }
+        std::string resolved = "{", missing = "[";
+        for (const auto& kv : found) {
+            if (resolved.size() > 1) resolved += ",";
+            resolved += json_str(kv.first) + ":" + json_str(hex_u64(kv.second));
+        }
+        for (const std::string& name : pending) {
+            if (missing.size() > 1) missing += ",";
+            missing += json_str(name);
+        }
+        resp.body = ok_resp("{\"pid\":" + std::to_string(pid) + ",\"resolved\":" + resolved + "},\"missing\":" +
+                            missing + "],\"elapsed_ms\":" + std::to_string(monotonic_ms() - t0) + "}");
+        return true;
+    }
     if (req.method == "POST" && req.path == "/mem/dissect") {
         pid_t pid = resolve_pid_arg(jbody, req);
         uint64_t addr = MemEngine::instance().resolve_addr(pid, jbody.u64("addr", 0), jbody.boolean("is_rva", false));

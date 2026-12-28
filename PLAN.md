@@ -4,7 +4,7 @@ Short and current. The old stage-by-stage log and the console session records ar
 
 ## State (v1.2.0, 2026-12-23)
 
-- All planned stages (0 to 8) and the two limitation rounds are done and released. Version 1.2.0 is the latest release; a tester ELF for other firmwares is part of it.
+- All planned stages (0 to 8) and the two limitation rounds are done and released. Version 1.3.0 is the latest release; a tester ELF for other firmwares is part of it.
 - Everything was verified on one console, firmware 13.60 only. Other firmwares: [docs/FIRMWARE_COMPATIBILITY.md](docs/FIRMWARE_COMPATIBILITY.md).
 - Open work: [TODO.md](TODO.md). Open limits: [LIMITATIONS.md](LIMITATIONS.md). What changed: [CHANGELOG.md](CHANGELOG.md). Evidence for fixed limits: [docs/FIXED_LIMITATIONS.md](docs/FIXED_LIMITATIONS.md).
 - Not built on purpose: Lua scripting (design only, [docs/LUA_DESIGN.md](docs/LUA_DESIGN.md)).

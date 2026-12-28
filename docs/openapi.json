@@ -813,6 +813,40 @@
         ]
       }
     },
+    "/fs/chmod": {
+      "post": {
+        "operationId": "post_fs_chmod",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ftp/progress": {
       "get": {
         "operationId": "get_ftp_progress",
@@ -2355,6 +2389,40 @@
                     "type": "string"
                   },
                   "symbol": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proc/dlsym/batch": {
+      "post": {
+        "operationId": "post_proc_dlsym_batch",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "is_nid": {
+                    "type": "boolean"
+                  },
+                  "module": {
                     "type": "string"
                   }
                 }

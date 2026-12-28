@@ -5,6 +5,20 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-28
+
+### Verified
+On a console, firmware 13.60 only, with a PS4 title: crash details of a faulting call, batch symbol lookup (10 symbols), `chmod` over REST and FTP, `app_ver`, and the system loader's error for `"manual_map": false`. The tester ELF's firmware check: 24 passed, 0 failed. Other firmwares are untested.
+
+### Added
+- `E_REMOTE_CALL` returns the signal, fault address, registers and instruction bytes in `data`.
+- `POST /proc/dlsym/batch`: many symbols over several modules in one request.
+- `POST /fs/chmod` and FTP `SITE CHMOD`.
+- `app_ver` for PS4 titles (`param.sfo`).
+
+### Changed
+- `POST /sprx/inject` with an explicit `"manual_map": false` no longer falls back to the manual mapper: it returns `E_LOAD_MODULE` with the system loader's code. Omit the field for the old behaviour.
+
 ## [1.2.0] - 2026-12-23
 
 ### Verified

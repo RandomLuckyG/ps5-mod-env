@@ -40,8 +40,8 @@ public:
     void stop();
 
     // SPRX / PRX injection (sceKernelLoadStartModule primary + manual ELF mapping fallback)
-    bool inject_sprx(pid_t pid, const std::string& sprx_path, bool force_manual_map,
-                     InjectedModule& out, std::string& err_code, std::string& err_hint);
+    bool inject_sprx(pid_t pid, const std::string& sprx_path, bool force_manual_map, bool system_only,
+                     InjectedModule& out, std::string& err_code, std::string& err_hint, std::string& sce_error);
     std::vector<InjectedModule> list_injected() const;
 
     // Unified Patch Engine (apply, probe with auto-revert, rollback, clear_cache)

@@ -30,6 +30,7 @@ POST /exec/alloc_cave
 POST /exec/call
 GET /exec/log
 * /fs
+POST /fs/chmod
 GET /ftp/progress
 GET /health
 POST /hook/install
@@ -82,6 +83,7 @@ POST /plugin_hooks/clear
 GET /plugin_hooks/status
 GET /proc/active
 POST /proc/dlsym
+POST /proc/dlsym/batch
 GET /proc/files
 GET /proc/list
 GET /proc/modules

@@ -149,7 +149,7 @@ Contributions, issue reports, and PRs are welcome!
 |---|---|---|
 | HTTP/1.1 REST API + Embedded WebUI | TCP `:9500` | Low-token JSON control plane (`{"ok", "code", "data", "hint"}`), `/fs`, scanner, watchpoints, hooks, patcher, debugger, WebUI (`GET /`). Auto-shifts port if busy. |
 | Raw TCP Binary Stream | TCP `:9501` | Zero-overhead streaming for `DUMP_EBOOT`, `READ_MEM`, `CAPTURE`, and `CAPTURE_LIVE`. |
-| Built-In FTP Server | TCP `:1337` (fallback `:2121`) | Full POSIX FTP (`PASV`, `TYPE I`, `REST`, `LIST`, `RETR`, `STOR`, `DELE`, `MKD`, `RMD`, `RNFR`/`RNTO`) with anti-brick `/data/` & `/mnt/usb0/` write whitelist. |
+| Built-In FTP Server | TCP `:1337` (fallback `:2121`) | Full POSIX FTP (`PASV`, `TYPE I`, `REST`, `LIST`, `RETR`, `STOR`, `DELE`, `MKD`, `RMD`, `RNFR`/`RNTO`, `SITE CHMOD`) with anti-brick `/data/` & `/mnt/usb0/` write whitelist. |
 | Local SPRX / `shrsv` Log Ingest | UDP `127.0.0.1:9502` | Receives live debug logs from injected `.sprx` mods into `LogHub`. |
 | `elfldr` Payload Loader | TCP `:9021` | Target port for deploying `dist/ps5_mod_env.elf`. |
 | Panic & Fault Crash Reports | `/data/ps5_mod_env/crashes/` | `fsync()`-flushed JSON crash reports (PID, TitleID, fault RVA, registers, last 50 `klog` lines). |
@@ -235,7 +235,7 @@ A live AOB scan refuses big images on purpose (it hung the console once). Do it 
 - **AI Control Plane:** `GET /ai/capabilities`, `GET /ai/snapshot`, `GET /ai/delta`, `POST /wait/until`
 - **Filesystem (Write-Whitelisted):** `GET /fs?path=...`, `PUT /fs?path=...`, `DELETE /fs?path=...`, `POST /fs?path=...&dest=...`
 - **Logs & Panic Watch:** `GET /logs?since_id=&source=&filter=&tail=`, `POST /logs/ingest`, `GET /console/crash`
-- **Processes & Modules:** `GET /proc/list`, `GET /proc/active`, `GET /proc/vmmap`, `GET /proc/modules`, `POST /proc/dlsym`
+- **Processes & Modules:** `GET /proc/list`, `GET /proc/active`, `GET /proc/vmmap`, `GET /proc/modules`, `POST /proc/dlsym`, `POST /proc/dlsym/batch`, `POST /fs/chmod`
 - **Memory & Scanning:** `POST /mem/read`, `POST /mem/write`, `POST /mem/batch`, `POST /mem/read_struct`, `POST /mem/window`, `POST /mem/dissect`, `GET/POST/DELETE /mem/freeze`, `POST /mem/freeze/clear`, `GET /mem/dump_eboot`, `POST /scan/aob`, `POST /scan/value`, `POST /scan/pointers`, `POST /scan/reset`
 - **Watchpoints, Hooks, Remote Exec & Debugger:** `POST /watchpoint/set`, `POST /watchpoint/clear`, `POST /exec/alloc_cave`, `POST /exec/call`, `GET /exec/log`, `POST /hook/install`, `POST /hook/remove`, `GET /hook/list`, `POST /debug/pause`, `POST /debug/resume`, `GET /debug/regs`, `POST /debug/step`
 - **SPRX & Patcher:** `POST /sprx/inject`, `GET /sprx/list`, `POST /patch/apply`, `POST /patch/probe`, `POST /patch/rollback`, `POST /patch/rollback_all`, `POST /patch/clear_cache`, `GET /patch/list`, `POST /patch/load_xml`
@@ -244,6 +244,14 @@ A live AOB scan refuses big images on purpose (it hung the console once). Do it 
 - **Opt-in features:** `GET /vfs/status`, `POST /vfs/apply`, `POST /vfs/unapply`, `GET /plugin_hooks/status`, `POST /plugin_hooks/clear`
 - **Mod packages:** `GET /mods/list`, `GET /mods/journal?id=`, `POST /mods/validate`, `POST /mods/enable`, `POST /mods/disable`, `POST /mods/recover`
 
+#### New in 1.3.0
+
+- A failed `POST /exec/call` returns the signal, fault address and registers in `data`.
+- `POST /proc/dlsym/batch`: `{"symbols": [...], "modules": [...]}` returns `resolved` and `missing`.
+- `POST /sprx/inject`: `"manual_map": false` uses only the system loader and returns its error (`data.sce_error`). Without the field the manual mapper is the fallback, as before.
+- `POST /fs/chmod`: `{"path": "/data/...", "mode": "755"}`; FTP has `SITE CHMOD`.
+- `app_ver` is also read from `param.sfo` (CUSA titles).
+
 ### Raw TCP Binary Stream (`<PS5_IP>:9501`)
 Send `AUTH <key>` first (reply `OK`), then a newline-terminated command; receive an 8-byte little-endian `uint64` length followed by raw bytes:
 - `DUMP_EBOOT [pid]\n` — XOM-safe full `eboot.bin` VMA dump

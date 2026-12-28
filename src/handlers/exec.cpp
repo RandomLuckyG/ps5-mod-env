@@ -49,10 +49,10 @@ bool handle_exec(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
             }
         }
         uint64_t ret = 0;
-        std::string ec, eh;
-        if (!MemEngine::instance().remote_call(pid, fn, args, ret, ec, eh)) {
+        std::string ec, eh, fault;
+        if (!MemEngine::instance().remote_call(pid, fn, args, ret, ec, eh, &fault)) {
             resp.status = (ec == "E_SYS_PROC_LOCKED") ? 403 : 500;
-            resp.body = err_resp(ec, eh);
+            resp.body = err_resp(ec, eh, fault.empty() ? "{}" : fault);
             return true;
         }
         resp.body = ok_resp("{\"ret\":" + json_str(hex_u64(ret)) + "}");

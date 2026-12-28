@@ -17,7 +17,7 @@
 #include <atomic>
 
 #ifndef PS5_MOD_ENV_VERSION
-#define PS5_MOD_ENV_VERSION "1.2.0"
+#define PS5_MOD_ENV_VERSION "1.3.0"
 #endif
 
 // "tester" build (make tester): same sources, but the opt-in features (VFS redirects, plugin hooks) are ON unless
@@ -204,6 +204,20 @@ inline std::string json_escape(const std::string& s) {
 
 inline std::string json_str(const std::string& s) {
     return "\"" + json_escape(s) + "\"";
+}
+
+// "755" / "0644" -> permission bits; setuid, setgid and sticky are refused.
+template <typename Mode>
+inline bool parse_octal_mode(const std::string& s, Mode& out) {
+    if (s.size() < 3 || s.size() > 4) return false;
+    unsigned v = 0;
+    for (char c : s) {
+        if (c < '0' || c > '7') return false;
+        v = v * 8 + static_cast<unsigned>(c - '0');
+    }
+    if (v > 0777) return false;
+    out = static_cast<Mode>(v);
+    return true;
 }
 
 inline std::string make_response(bool ok, const std::string& code,

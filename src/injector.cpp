@@ -198,8 +198,8 @@ bool Injector::manual_map_elf(pid_t pid, const std::vector<uint8_t>& elf_bytes,
     return true;
 }
 
-bool Injector::inject_sprx(pid_t pid, const std::string& sprx_path, bool force_manual_map,
-                           InjectedModule& out, std::string& err_code, std::string& err_hint) {
+bool Injector::inject_sprx(pid_t pid, const std::string& sprx_path, bool force_manual_map, bool system_only,
+                           InjectedModule& out, std::string& err_code, std::string& err_hint, std::string& sce_error) {
     ProcInfo pi;
     if (!MemEngine::instance().get_process_info(pid, pi)) {
         err_code = "E_PROC_NOT_FOUND";
@@ -261,10 +261,20 @@ bool Injector::inject_sprx(pid_t pid, const std::string& sprx_path, bool force_m
                         handle = h;
                         base_addr = static_cast<uint64_t>(kernel_dynlib_mapbase_addr(pid, static_cast<uint32_t>(h)));
                         loaded = true;
+                    } else {
+                        sce_error = hex_u64(static_cast<uint32_t>(ret));
                     }
                 }
             }
         }
+    }
+
+    if (!loaded && system_only) {
+        err_code = "E_LOAD_MODULE";
+        err_hint = sce_error.empty() ? std::string("sceKernelLoadStartModule could not be called in the game")
+                                     : "sceKernelLoadStartModule returned " + sce_error;
+        if (sce_error == "0x8002000d") err_hint += " (EACCES: the system loader refuses this location)";
+        return false;
     }
 
     if (!loaded) {

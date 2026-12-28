@@ -628,7 +628,9 @@ MCP_TOOLS = [
     {"name": "ps5_watchpoint", "description": "Set DR0-DR7 hardware watchpoint with mandatory crash-safe cleanup.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "is_rva": {"type": "boolean"}, "size": {"type": "integer"}, "access": {"type": "string"}, "timeout_ms": {"type": "integer"}}, "required": ["addr"]}},
     {"name": "ps5_patch_probe", "description": "Apply patch with original-bytes guard, AOB fallback, and auto-revert probe window.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "name": {"type": "string"}, "addr": {"type": "string"}, "orig_hex": {"type": "string"}, "new_hex": {"type": "string"}, "aob_fallback": {"type": "string"}, "probe_ms": {"type": "integer"}}, "required": ["addr", "new_hex"]}},
     {"name": "ps5_verify_sprx", "description": "Host-side Sony NID preflight auditor for .sprx/.elf binaries.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
-    {"name": "ps5_inject_sprx", "description": "Audit NIDs, upload, and inject .sprx into active game.", "inputSchema": {"type": "object", "properties": {"local_path": {"type": "string"}, "remote_path": {"type": "string"}, "pid": {"type": "integer"}, "manual_map": {"type": "boolean"}}, "required": ["local_path", "remote_path"]}},
+    {"name": "ps5_inject_sprx", "description": "Audit NIDs, upload, and inject .sprx into active game.", "inputSchema": {"type": "object", "properties": {"local_path": {"type": "string"}, "remote_path": {"type": "string"}, "pid": {"type": "integer"}, "manual_map": {"type": "boolean", "description": "omit = system loader then manual mapper; true = manual mapper; false = system loader only, returns its error code"}}, "required": ["local_path", "remote_path"]}},
+    {"name": "ps5_dlsym_batch", "description": "Resolve many symbols in one request. modules are tried in order for each symbol.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "symbols": {"type": "array", "items": {"type": "string"}}, "modules": {"type": "array", "items": {"type": "string"}}, "module": {"type": "string"}, "is_nid": {"type": "boolean"}}, "required": ["symbols"]}},
+    {"name": "ps5_fs_chmod", "description": "Change permissions of a file under /data or /mnt/usb0 (mode is an octal string such as 755).", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "mode": {"type": "string"}}, "required": ["path", "mode"]}},
     {"name": "ps5_disasm_local", "description": "Disassemble x86-64 hex bytes locally on host.", "inputSchema": {"type": "object", "properties": {"hex": {"type": "string"}, "base_addr": {"type": "string"}, "max_insns": {"type": "integer"}}, "required": ["hex"]}},
     {"name": "ps5_scan_xrefs_local", "description": "Search cached eboot.bin for LEA [rip+disp32] and CALL/JMP XREFs.", "inputSchema": {"type": "object", "properties": {"eboot_path": {"type": "string"}, "target_rva": {"type": "string"}}, "required": ["eboot_path", "target_rva"]}},
     {"name": "ps5_convert_patch", "description": "Convert patches between XML, JSON, .shn, and .mc4.", "inputSchema": {"type": "object", "properties": {"content": {"type": "string"}, "in_fmt": {"type": "string"}, "out_fmt": {"type": "string"}}, "required": ["content", "in_fmt", "out_fmt"]}},
@@ -693,7 +695,8 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
     if name == "ps5_verify_sprx":
         return verify_sprx(Path(args["path"]))
     if name == "ps5_inject_sprx":
-        return client.upload_and_inject_sprx(Path(args["local_path"]), args["remote_path"], args.get("pid"), bool(args.get("manual_map", False)))
+        return client.upload_and_inject_sprx(
+            Path(args["local_path"]), args["remote_path"], args.get("pid"), args.get("manual_map"))
     if name == "ps5_disasm_local":
         base = int(str(args.get("base_addr", "0")), 0)
         return debug_disasm(bytes.fromhex(args["hex"]), base, int(args.get("max_insns", 64)))
@@ -728,6 +731,10 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
         return client.request_json("GET", "/proc/modules", params={"pid": args.get("pid")})
     if name == "ps5_dlsym":
         return client.request_json("POST", "/proc/dlsym", body=args)
+    if name == "ps5_dlsym_batch":
+        return client.request_json("POST", "/proc/dlsym/batch", body=args, timeout=120)
+    if name == "ps5_fs_chmod":
+        return client.request_json("POST", "/fs/chmod", body=args)
     if name == "ps5_import_symbols":
         p = save_symbols(args["title_id"], args["symbols"])
         return {"ok": True, "saved": str(p), "count": len(args["symbols"])}
@@ -1011,6 +1018,7 @@ def main() -> int:
     p_inj.add_argument("remote_path")
     p_inj.add_argument("--pid", type=int, default=None)
     p_inj.add_argument("--manual-map", action="store_true")
+    p_inj.add_argument("--system-loader", action="store_true", help="system loader only; report its error")
 
     p_dis = sub.add_parser("disasm")
     p_dis.add_argument("hex_bytes")
@@ -1089,7 +1097,8 @@ def main() -> int:
         print(json.dumps(res, indent=2))
         return 0 if res["ok"] else 2
     elif args.cmd == "inject-sprx":
-        res = client.upload_and_inject_sprx(args.local_path, args.remote_path, args.pid, args.manual_map)
+        manual = True if args.manual_map else (False if args.system_loader else None)
+        res = client.upload_and_inject_sprx(args.local_path, args.remote_path, args.pid, manual)
         print(json.dumps(res, indent=2))
         return 0 if res.get("ok") else 1
     elif args.cmd == "disasm":

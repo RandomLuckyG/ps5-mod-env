@@ -26,6 +26,27 @@ namespace ps5mod {
 
 // Returns true when it answered the request (resp is filled in), false when the route is not one of its own.
 bool handle_fs(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp) {
+    if (req.method == "POST" && req.path == "/fs/chmod") {
+        std::string canon, perr;
+        if (!SafetyGuard::instance().is_write_path_allowed(jbody.str("path", ""), canon, perr)) {
+            resp.status = 403;
+            resp.body = err_resp("E_PATH_FORBIDDEN", perr);
+            return true;
+        }
+        mode_t mode = 0;
+        if (!parse_octal_mode(jbody.str("mode", ""), mode)) {
+            resp.status = 400;
+            resp.body = err_resp("E_INVALID_ARG", "mode: octal string such as \"755\" required");
+            return true;
+        }
+        if (chmod(canon.c_str(), mode) != 0) {
+            resp.status = (errno == ENOENT) ? 404 : 500;
+            resp.body = err_resp(errno == ENOENT ? "E_FILE_NOT_FOUND" : "E_FS_CHMOD", std::string("chmod failed: ") + strerror(errno));
+            return true;
+        }
+        resp.body = ok_resp("{\"path\":" + json_str(canon) + ",\"mode\":" + json_str(jbody.str("mode", "")) + "}");
+        return true;
+    }
     if (req.path == "/fs") {
         std::string raw_path = req.params.count("path") ? req.params.at("path") : "";
         if (raw_path.empty()) {
