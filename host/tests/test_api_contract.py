@@ -289,6 +289,7 @@ def start_mock_servers(state: MockPS5State):
                 }, "hint": ""})
 
             if parsed.path == "/sprx/inject":
+                state.last_inject = body
                 return self._send(200, {"ok": True, "code": "E_OK", "data": {
                     "id": 1, "method": "sceKernelLoadStartModule", "healthy_500ms": True,
                 }, "hint": ""})
@@ -488,6 +489,17 @@ class PS5ContractTests(unittest.TestCase):
             res_good = bridge.verify_sprx(good_elf)
             self.assertTrue(res_good["ok"])
             self.assertEqual(len(res_good["verified_nids"]), 2)
+
+    def test_13_inject_loader_choice(self):
+        if self.LIVE_MODE:
+            self.skipTest("Mock only")
+        with tempfile.TemporaryDirectory() as td:
+            elf = Path(td) / "m.elf"
+            elf.write_bytes(build_synthetic_elf64(["4J2s9K1mP0q"]))
+            self.client.upload_and_inject_sprx(elf, "/data/mods/m.elf")
+            self.assertNotIn("manual_map", self.state.last_inject)  # both loaders
+            self.client.upload_and_inject_sprx(elf, "/data/mods/m.elf", manual_map=False)
+            self.assertIs(self.state.last_inject["manual_map"], False)
 
     def test_09_host_re_disasm_strings_xrefs(self):
         # Construct binary with:

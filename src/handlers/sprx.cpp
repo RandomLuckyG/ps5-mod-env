@@ -29,10 +29,13 @@ bool handle_sprx(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
     if (req.method == "POST" && req.path == "/sprx/inject") {
         pid_t pid = resolve_pid_arg(jbody, req);
         InjectedModule mod;
-        std::string ec, eh;
-        if (!Injector::instance().inject_sprx(pid, jbody.str("path", ""), jbody.boolean("manual_map", false), mod, ec, eh)) {
+        std::string ec, eh, sce_error;
+        // manual_map: true = map it ourselves, false = system loader only, absent = system loader, then the mapper
+        const bool manual = jbody.boolean("manual_map", false);
+        const bool system_only = jbody.has("manual_map") && !manual;
+        if (!Injector::instance().inject_sprx(pid, jbody.str("path", ""), manual, system_only, mod, ec, eh, sce_error)) {
             resp.status = (ec == "E_SYS_PROC_LOCKED" || ec == "E_PATH_FORBIDDEN") ? 403 : 500;
-            resp.body = err_resp(ec, eh);
+            resp.body = err_resp(ec, eh, sce_error.empty() ? std::string() : "{\"sce_error\":" + json_str(sce_error) + "}");
             return true;
         }
         resp.body = ok_resp("{\"id\":" + std::to_string(mod.id) + ",\"method\":" + json_str(mod.method) +

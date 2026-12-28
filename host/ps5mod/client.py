@@ -260,8 +260,9 @@ class PS5Client:
         return dest
 
     def upload_and_inject_sprx(self, local_sprx: Path, remote_path: str,
-                               pid: Optional[int] = None, manual_map: bool = False,
+                               pid: Optional[int] = None, manual_map: Optional[bool] = None,
                                skip_nid_audit: bool = False) -> Dict[str, Any]:
+        """manual_map: None = system loader, then the manual mapper; True = manual mapper; False = system loader only."""
         if not skip_nid_audit:
             audit = verify_sprx(local_sprx)
             if not audit["ok"]:
@@ -277,7 +278,9 @@ class PS5Client:
                 return json.loads(body.decode("utf-8"))
             except Exception:
                 return {"ok": False, "code": f"E_UPLOAD_{status}", "data": {}, "hint": body.decode("utf-8", errors="replace")}
-        payload: Dict[str, Any] = {"path": remote_path, "manual_map": manual_map}
+        payload: Dict[str, Any] = {"path": remote_path}
+        if manual_map is not None:
+            payload["manual_map"] = manual_map
         if pid is not None:
             payload["pid"] = pid
         return self.request_json("POST", "/sprx/inject", body=payload)

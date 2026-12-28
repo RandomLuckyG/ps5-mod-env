@@ -1,4 +1,5 @@
 #include "mem_engine.hpp"
+#include "param_sfo.hpp"
 #include "proc_state.hpp"
 #include "hook_encode.hpp"
 #include "x86_prologue.hpp"
@@ -199,21 +200,33 @@ void MemEngine::freeze_loop() {
 
 std::string MemEngine::read_app_version(const std::string& title_id) const {
     if (title_id.empty()) return "";
-    std::string path = "/user/appmeta/" + title_id + "/param.json";
-    int fd = open(path.c_str(), O_RDONLY);
-    if (fd < 0) return "";
-    std::string content;
-    char buf[1024];
-    ssize_t n;
-    while ((n = read(fd, buf, sizeof(buf))) > 0 && content.size() < 65536) {
-        content.append(buf, static_cast<size_t>(n));
-    }
-    close(fd);
+    auto slurp = [](const std::string& path) {
+        std::string content;
+        int fd = open(path.c_str(), O_RDONLY);
+        if (fd < 0) return content;
+        char buf[1024];
+        ssize_t n;
+        while (content.size() < 65536 && (n = read(fd, buf, sizeof(buf))) > 0) {
+            content.append(buf, static_cast<size_t>(n));
+        }
+        close(fd);
+        return content;
+    };
+    const std::string content = slurp("/user/appmeta/" + title_id + "/param.json");
     JsonVal root;
     if (parse_json(content, root) && root.type == JsonVal::Object) {
         std::string ver = root.str("contentVersion", "");
         if (!ver.empty()) return ver;
         ver = root.str("masterVersion", "");
+        if (!ver.empty()) return ver;
+    }
+    // PS4 titles (CUSA) describe themselves in param.sfo
+    for (const std::string& path : {"/user/appmeta/" + title_id + "/param.sfo",
+                                    "/system_data/priv/appmeta/" + title_id + "/param.sfo",
+                                    "/mnt/sandbox/" + title_id + "_000/app0/sce_sys/param.sfo"}) {
+        const std::string sfo = slurp(path);
+        std::string ver = sfo_string(sfo, "APP_VER");
+        if (ver.empty()) ver = sfo_string(sfo, "VERSION");
         if (!ver.empty()) return ver;
     }
     return "";
@@ -1444,7 +1457,7 @@ uint64_t MemEngine::find_trap_padding(pid_t pid) {
 
 // Continues the stopped target until thread `tid` stops on SIGTRAP or faults.
 // Returns the stop signal, or 0 on timeout (target is left stopped either way).
-static int run_until_trap(pid_t pid, lwpid_t tid, uint32_t timeout_ms) {
+static int run_until_trap(pid_t pid, lwpid_t tid, uint32_t timeout_ms, uint64_t* fault_addr = nullptr) {
     int status = 0;
     ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
     uint64_t deadline = monotonic_ms() + timeout_ms;
@@ -1457,6 +1470,9 @@ static int run_until_trap(pid_t pid, lwpid_t tid, uint32_t timeout_ms) {
             ps5_ptrace(PT_LWPINFO, pid, reinterpret_cast<caddr_t>(&lwp), sizeof(lwp));
             if (lwp.pl_lwpid == tid &&
                 (sig == SIGTRAP || sig == SIGSEGV || sig == SIGBUS || sig == SIGILL)) {
+                if (fault_addr && (lwp.pl_flags & PL_FLAG_SI)) {
+                    *fault_addr = reinterpret_cast<uint64_t>(lwp.pl_siginfo.si_addr);
+                }
                 return sig;
             }
             ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), sig == SIGSTOP ? 0 : sig);
@@ -1470,7 +1486,8 @@ static int run_until_trap(pid_t pid, lwpid_t tid, uint32_t timeout_ms) {
 }
 
 bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
-                            uint64_t& ret_out, std::string& err_code, std::string& err_hint) {
+                            uint64_t& ret_out, std::string& err_code, std::string& err_hint,
+                            std::string* fault_json) {
     ProcInfo pi;
     if (!get_process_info(pid, pi)) {
         err_code = "E_PROC_NOT_FOUND";
@@ -1562,7 +1579,8 @@ bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
 
         if (write_mem_raw(pid, rsp, &trap, sizeof(trap), werr) &&
             ps5_ptrace(PT_SETREGS, tid, reinterpret_cast<caddr_t>(&call), 0) == 0) {
-            sig = run_until_trap(pid, tid, 5000);
+            uint64_t fault_addr = 0;
+            sig = run_until_trap(pid, tid, 5000, &fault_addr);
             struct reg end{};
             ps5_ptrace(PT_GETREGS, tid, reinterpret_cast<caddr_t>(&end), 0);
             if (sig == SIGTRAP && static_cast<uint64_t>(end.r_rip) == trap + 1) {
@@ -1571,6 +1589,24 @@ bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
             } else {
                 why = sig == 0 ? "Remote function did not return within 5s"
                                : "Remote function faulted (signal " + std::to_string(sig) + ")";
+                if (fault_json) {  // read before the thread gets its own registers back
+                    const uint64_t rip = static_cast<uint64_t>(end.r_rip);
+                    uint64_t isz = 0;
+                    const uint64_t ibase = get_image_base(pid, &isz);
+                    uint8_t insn[16]{};
+                    std::string ierr;
+                    const bool have_insn = read_mem(pid, rip, insn, sizeof(insn), ierr);
+                    auto reg = [](const char* n, uint64_t v) { return std::string(",\"") + n + "\":" + json_str(hex_u64(v)); };
+                    *fault_json = "{\"signal\":" + std::to_string(sig > 0 ? sig : 0) +
+                        ",\"timed_out\":" + (sig == 0 ? "true" : "false") +
+                        reg("fault_rip", rip) +
+                        reg("fault_rva", (ibase && rip >= ibase && rip < ibase + isz) ? rip - ibase : 0) +
+                        reg("fault_addr", fault_addr) +
+                        reg("rax", end.r_rax) + reg("rbx", end.r_rbx) + reg("rcx", end.r_rcx) + reg("rdx", end.r_rdx) +
+                        reg("rsi", end.r_rsi) + reg("rdi", end.r_rdi) + reg("rsp", end.r_rsp) + reg("rbp", end.r_rbp) +
+                        reg("r8", end.r_r8) + reg("r9", end.r_r9) +
+                        ",\"insn_hex\":" + json_str(have_insn ? hex_encode(insn, sizeof(insn)) : "") + "}";
+                }
             }
         } else {
             why = "Failed to prepare the call frame: " + werr;

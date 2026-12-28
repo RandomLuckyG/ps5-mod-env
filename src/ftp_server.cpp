@@ -12,6 +12,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <strings.h>
 
 namespace ps5mod {
 
@@ -560,6 +561,20 @@ void FtpServer::handle_client(int ctrl_fd) {
                 ftp_send(ctrl_fd, "250 Directory removed\r\n");
             } else {
                 ftp_send(ctrl_fd, "550 RMD failed\r\n");
+            }
+        } else if (cmd == "SITE" && arg.size() > 6 && strncasecmp(arg.c_str(), "CHMOD ", 6) == 0) {
+            const std::string rest = arg.substr(6);
+            const size_t cut = rest.find(' ');
+            mode_t mode = 0;
+            std::string canon, reason;
+            if (cut == std::string::npos || !parse_octal_mode(rest.substr(0, cut), mode)) {
+                ftp_send(ctrl_fd, "501 Usage: SITE CHMOD <octal mode> <path>\r\n");
+            } else if (!SafetyGuard::instance().is_write_path_allowed(resolve_ftp_path(cwd, rest.substr(cut + 1)), canon, reason)) {
+                ftp_send(ctrl_fd, "550 E_PATH_FORBIDDEN: " + reason + "\r\n");
+            } else if (chmod(canon.c_str(), mode) == 0) {
+                ftp_send(ctrl_fd, "200 Mode changed\r\n");
+            } else {
+                ftp_send(ctrl_fd, "550 CHMOD failed\r\n");
             }
         } else if (cmd == "RNFR") {
             std::string canon, reason;

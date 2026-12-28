@@ -38,7 +38,7 @@ bool handle_ai(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp)
             "\"workflows\":[\"Dump/Scan -> Watchpoint -> Host Disasm/XREF -> Generate AOB/Patch -> Probe & Auto-Revert -> Verify via Cropped Screenshot & Perf\"],"
             "\"endpoints\":["
             "\"GET /ai/capabilities\",\"GET /ai/snapshot\",\"GET /ai/delta\",\"POST /wait/until\","
-            "\"GET/PUT/DELETE /fs\",\"GET /logs\",\"POST /logs/ingest\","
+            "\"GET/PUT/DELETE /fs\",\"POST /fs/chmod\",\"POST /proc/dlsym/batch\",\"GET /logs\",\"POST /logs/ingest\","
             "\"GET /proc/list\",\"GET /proc/active\",\"GET /proc/vmmap\","
             "\"POST /mem/read\",\"POST /mem/write\",\"POST /mem/batch\",\"POST /mem/read_struct\",\"POST /mem/window\","
             "\"POST /mem/freeze\",\"DELETE /mem/freeze\",\"POST /mem/freeze/clear\",\"GET /mem/freeze\",\"GET /mem/dump_eboot\","
