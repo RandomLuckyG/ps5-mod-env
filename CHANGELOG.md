@@ -5,6 +5,11 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-29 (beta)
+
+### Changed
+- Built with the newer ps5-payload-sdk (master, with the kernel offsets of firmware 14.23, 14.40 and 14.42 added; the SDK table now runs up to 14.42). The source is the same as 1.3.0 plus the tester flow. **Nothing was tested on any 14.x firmware**; an SDK entry for a firmware is not proof that it works there. On 13.60 only the checks listed in the release notes were run. Please use the tester ELF first and report with the firmware report form.
+
 ## [1.3.0] - 2026-12-28
 
 ### Tester flow (the tester ELF in the 1.3.0 release was rebuilt with this)
