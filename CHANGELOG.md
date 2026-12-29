@@ -7,6 +7,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [1.3.0] - 2026-12-28
 
+### Tester flow (the tester ELF in the 1.3.0 release was rebuilt with this)
+- The firmware check tells the tester what to do from the toasts alone: `Part 1 of 2 OK ... NOW START ANY GAME`, then `ALL TESTS PASSED`, a failure toast (first two failed checks, `+N more`, the issues address) or `INCOMPLETE, NOT A PASS`. The log's `RESULT:` line matches these states and never says "all passed" when the game part did not run. The wording is in pure functions (`toast_text`, `result_line`) with unit tests for every state. Checks, timing, log path and API fields are unchanged.
+- Issue form for firmware reports (`.github/ISSUE_TEMPLATE/firmware_report.yml`) and a firmware table in the README (13.60 verified, every other firmware not tested).
+
 ### Verified
 On a console, firmware 13.60 only, with a PS4 title: crash details of a faulting call, batch symbol lookup (10 symbols), `chmod` over REST and FTP, `app_ver`, and the system loader's error for `"manual_map": false`. The tester ELF's firmware check: 24 passed, 0 failed. Other firmwares are untested.
 
@@ -23,10 +27,6 @@ On a console, firmware 13.60 only, with a PS4 title: crash details of a faulting
 
 ### Verified
 - PKG install of a large PS5 (PPSA) package from USB works: installed through `POST /pkg/install`, the game starts (confirmed by the owner on the console; firmware 13.60).
-
-### Tester flow (tester ELF)
-- The firmware check tells the tester what to do from the toasts alone: `Part 1 of 2 OK ... NOW START ANY GAME`, then `ALL TESTS PASSED`, a failure toast (first two failed checks, `+N more`, the issues address) or `INCOMPLETE, NOT A PASS`. The log's `RESULT:` line matches these states and never says "all passed" when the game part did not run. The wording is in pure functions (`toast_text`, `result_line`) with unit tests for every state. Checks, timing, log path and API fields are unchanged.
-- Issue form for firmware reports (`.github/ISSUE_TEMPLATE/firmware_report.yml`) and a firmware table in the README (13.60 verified, every other firmware not tested).
 
 ### Security and stability (after the first 1.2.0 build; console-tested on Stormboy, firmware 13.60)
 - Requests: before login the daemon reads at most 16 KB of headers and the header block must arrive within 15 s (`431` / `408` otherwise). Before, a client that never finished its headers could make the daemon buffer up to 32 MB per connection.
