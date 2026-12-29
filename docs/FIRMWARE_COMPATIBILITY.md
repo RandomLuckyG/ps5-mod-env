@@ -4,11 +4,13 @@
 daemon has not been run by the author, so nothing below is a claim that it works there. The tester build and its log
 exist to turn "unknown" into "verified" quickly.
 
+**Beta build with the newer SDK (v1.3.1 beta, offsets for 14.23, 14.40 and 14.42):** it was run on the same 13.60 console on 2026-12-29 and works there: the tester ELF passed 24 of 24 checks with a PS4 game running (`ALL TESTS PASSED`), and the normal ELF passed 19 of 20 `compat_check` steps (1 skipped by design, 0 failed). **14.23, 14.40 and 14.42 have not been run by the author**; the beta stays a beta because of those.
+
 ## What depends on the firmware
 
 | Area | Depends on | Risk on other firmwares |
 |---|---|---|
-| Kernel memory path, process list, VM maps, app info | Kernel offsets in ps5-payload-sdk (the SDK table covers 1.00 to 14.22, an entry existing is not proof it is right) | Medium. If an offset is wrong, these fail first; the check shows it |
+| Kernel memory path, process list, VM maps, app info | Kernel offsets in ps5-payload-sdk (the SDK table covers 1.00 to 14.22 in v1.3.0 and up to 14.42 in the v1.3.1 beta, an entry existing is not proof it is right) | Medium. If an offset is wrong, these fail first; the check shows it |
 | Remote call, hooks, breakpoints, watchpoints, backtrace, plugin injection | ptrace through kstuff | High. Needs a kstuff version that supports the firmware; without it memory read/write still works |
 | Launch / kill / suspend games, PKG install | Sony libraries resolved by name at run time (libSceSystemService, libSceAppInstUtil) | Low to medium. A missing name makes only that feature report "unavailable" |
 | Virtual pad, user service | Libraries linked into the payload (ScePad, SceUserService) | Medium. A missing import could stop the payload from loading at all |
