@@ -4,7 +4,7 @@
 daemon has not been run by the author, so nothing below is a claim that it works there. The tester build and its log
 exist to turn "unknown" into "verified" quickly.
 
-**Beta build with the newer SDK (v1.3.1 beta, offsets for 14.23, 14.40 and 14.42):** it was run on the same 13.60 console on 2026-12-29 and works there: the tester ELF passed 24 of 24 checks with a PS4 game running (`ALL TESTS PASSED`), and the normal ELF passed 19 of 20 `compat_check` steps (1 skipped by design, 0 failed). **14.23, 14.40 and 14.42 have not been run by the author**; the beta stays a beta because of those.
+**Beta build with the newer SDK (v1.3.1 beta, offsets for 14.23, 14.40 and 14.42):** it was run on the same 13.60 console on 2026-12-29 and works there: the tester ELF passed 24 of 24 checks with a PS4 game running (`ALL TESTS PASSED`), and the normal ELF passed `compat_check` with 0 failures. **14.23, 14.40 and 14.42 have not been run by the author**; the beta stays a beta because of those.
 
 ## What depends on the firmware
 
