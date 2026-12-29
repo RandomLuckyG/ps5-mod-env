@@ -269,7 +269,7 @@ std::string FirmwareCheck::run(bool toast) {
         close(fd);
     }
     LogHub::instance().push("daemon", fwreport::count(checks).fail ? "WARN" : "INFO", "Firmware check: " + summary_);
-    if (toast) notify_toast("ps5_mod_env firmware check: " + summary_ + (info.game.empty() ? " (start a game for part 2)" : "") + ". Log: " + kReportPath);
+    if (toast) notify_toast(fwreport::toast_text(info, checks));
     return text_;
 }
 

@@ -1,0 +1,57 @@
+name: Firmware report (tester)
+description: Report the result of the firmware check from ps5_mod_env_tester.elf
+title: "Firmware report: <firmware>"
+labels: ["firmware-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing. Only 13.60 has been verified so far. A pass on your firmware is not a promise that every feature works; it only shows where to look.
+        Do not post your console's IP address or PIN. The log does not contain them.
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware
+      description: As shown in the log and the toast, for example 12.00
+    validations:
+      required: true
+  - type: input
+    id: jailbreak
+    attributes:
+      label: Jailbreak / exploit used
+    validations:
+      required: true
+  - type: input
+    id: kstuff
+    attributes:
+      label: kstuff version
+      description: The file name and release you loaded (needed for remote calls, hooks and plugin injection)
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Console model
+      description: For example CFI-1215A or Slim / Pro
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game you started for part 2
+      description: Title and ID, for example PPSA00000. Write "none" if you did not start one.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Paste the whole text of /data/ps5_mod_env/firmware_check.txt (FTP, or the WebUI Logs page).
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: What you tried besides the check, and what happened.

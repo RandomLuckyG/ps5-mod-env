@@ -24,13 +24,21 @@ Build: `make tester` gives `dist/ps5_mod_env_tester.elf`. It is the normal daemo
 (`vfs_apply`, `plugin_hooks`) default to on, and it runs the firmware check by itself.
 
 1. Send the ELF to port 9021 as usual and wait about 50 seconds.
-2. About 15 seconds after start the daemon runs **part 1** (no game needed, a few seconds) and shows a toast with the result.
-3. Start one game. About 25 seconds after it appears the daemon runs **part 2** (game memory, a remote call into the game,
-   a hook on a private page of the daemon's own, hook removal) and shows a second toast. The game's own code is not changed.
+2. About 15 seconds after start the daemon runs **part 1** (no game needed, a few seconds) and shows a toast. If nothing
+   failed it says `Part 1 of 2 OK (FW x.xx). NOW START ANY GAME and wait 30 seconds.`
+3. Start any game yourself (the daemon never starts one). About 25 seconds after it appears the daemon runs **part 2**
+   (game memory, a remote call into the game, a hook on a private page of the daemon's own, hook removal) and shows the
+   final toast. The game's own code is not changed. The final toast is one of:
+   - `ALL TESTS PASSED (FW x.xx). Please report it: <issues address>`: part 2 ran, nothing failed, nothing skipped.
+   - `FW x.xx: P/T passed. FAILED: <first two failed checks> +N more. Report: <issues address>.`: something failed (if no game
+     was running it also asks you to start one).
+   - `INCOMPLETE, NOT A PASS (FW x.xx): ...`: nothing failed but something was skipped. This is not a pass.
+   The log's `RESULT:` line says the same: `PART 1 OK, GAME PART NOT RUN`, `ALL TESTS PASSED`, `INCOMPLETE, NOT A FULL PASS` or
+   `SOME CHECKS FAILED`, always with the counts. "All tests passed" never appears when the game part did not run.
 4. The log is `/data/ps5_mod_env/firmware_check.txt`. Get it by FTP (port 1337, anonymous, the PIN as password) or from the
    WebUI Logs page (card "Firmware check"). `GET /tester/report` returns the same text; `POST /tester/run` runs it again.
    Every build (also the normal release) has the endpoint and the card.
-5. Send the log together with the exact firmware, the jailbreak and the kstuff version.
+5. Report it with the [firmware report form](https://github.com/RandomLuckyG/ps5-mod-env/issues/new?template=firmware_report.yml) (firmware, jailbreak, kstuff version, console model, game, the pasted log). One screenshot of the final toast is enough as a first report.
 
 The log never contains the console address or the PIN. Each failed line is followed by its likely cause, and the end of the
 log lists all problems with their likely causes.

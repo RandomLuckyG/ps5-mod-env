@@ -20,7 +20,14 @@ New in 1.2.0: the Patches & Plugins page has cards for file redirects (VFS) and 
 ## Requirements
 
 - A jailbroken PS5 that can run payloads through `elfldr` (port 9021). Memory read/write, the scanner, FTP and the WebUI need nothing more. Remote calls, hooks, breakpoints, watchpoints, backtraces and plugin injection also need **kstuff** (ptrace) for your firmware.
-- Verified on firmware **13.60 only**. On any other firmware, send `ps5_mod_env_tester.elf` first and read the log it saves ([docs/FIRMWARE_COMPATIBILITY.md](docs/FIRMWARE_COMPATIBILITY.md)).
+- Firmware support:
+
+  | Firmware | Status |
+  |---|---|
+  | 13.60 | Verified (PS4 and PS5 titles, kstuff + shadowmount+) |
+  | Every other firmware | Not tested |
+
+  **13.60: use the normal ELF. Other firmware: start with `ps5_mod_env_tester.elf`.** It shows what to do in on-screen messages and saves a log you can report ([docs/FIRMWARE_COMPATIBILITY.md](docs/FIRMWARE_COMPATIBILITY.md), [report form](https://github.com/RandomLuckyG/ps5-mod-env/issues/new?template=firmware_report.yml)).
 - A PC on the same network with Python 3 for the host tools (no packages required). `.jxr` screenshot conversion uses Pillow when installed, otherwise Windows only.
 - The daemon lives in the console's memory: after a console restart, send the ELF again. Sending a newer ELF replaces the old daemon.
 
