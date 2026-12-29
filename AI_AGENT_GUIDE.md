@@ -15,6 +15,12 @@ SAFETY RULES (read these first):
 - Scans have a time limit and `POST /scan/reset` cancels them, but a kernel read that blocks forever cannot be interrupted (see `LIMITATIONS.md`).
 - The MCP bridge (`host/ps5_ai_bridge.py --mcp`) handles one tool call at a time, and the daemon serializes kernel memory access with one lock; neither is a reason to send many memory calls at once.
 
+CAPABILITIES YOU HAVE (do not ask the user for these, do them yourself):
+- **You can see the game.** Open the virtual controller (`ps5_pad_control open`), press Create (`ps5_pad_send`, `buttons: 1`, hold about 1200 ms) and read the picture with `ps5_grab_screenshot`. `ps5_pad_and_see` does the press and the screenshot in one call. Do not ask the user to take a screenshot.
+- **You can play the game.** The virtual DualSense presses buttons, sticks and D-pad (`ps5_pad_send`, `POST /pad/combo`), so you can walk through menus, start a level, trigger a value change and check the result on screen. Do not ask the user to press buttons for you. Only ask when the pad cannot do it (for example a PS-button system screen).
+- **Plugins work on PS4 (`CUSA*`) and PS5 (`PPSA*`) game processes.** SPRX plugin injection (`ps5_inject_sprx`, `POST /sprx/inject`) was run on a PS4 title (CUSA) and a PS5 title (PPSA) on firmware 13.60. A CUSA title is not a reason to say "plugins are not possible".
+- Combine them: change something, press the buttons that exercise it, grab a screenshot, compare. That is the normal loop, not an advanced trick.
+
 WORKFLOW:
 - Convenience high-level tools available:
   - `ps5_snapshot`, `ps5_delta`, `ps5_wait_until`: fast console/game state & event waiting.

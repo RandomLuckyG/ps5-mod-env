@@ -6,6 +6,10 @@ A lean PlayStation 5 homebrew modding & reverse-engineering environment built fo
 - **Host CLI & MCP Server (`host/ps5_ai_bridge.py`):** Zero-required-dependency Python 3 bridge that offloads heavy reverse engineering (x86-64 disassembly, ASCII/UTF-16 string & `LEA [rip+disp32]` XREF search, Ghidra/IDA symbol maps, `XML`/`JSON`/`.shn`/`.mc4`/Cheat Engine `.CT` conversion, x86-64 patch assembly presets, `.jxr` HDR → JPEG/PNG conversion, Sony NID preflight auditing, `game_offsets.hpp` & freestanding SPRX scaffolding) to the PC.
 - **PS5 → PC Screenshot Bridge:** Streams the latest captured PS5 screenshot over TCP :9501 and converts HDR .jxr captures to JPEG/PNG on the host (a capture can be triggered without touching the console through the virtual controller: open the pad and press Create; verified on Stormboy, firmware 13.60).
 
+> **For AI agents (read this first):** you can look at the game and play it yourself. Open the virtual controller (`ps5_pad_control open`), press buttons with `ps5_pad_send` / `ps5_pad_and_see`, take a screenshot by pressing Create and read it with `ps5_grab_screenshot`. SPRX plugins can be injected into PS4 (`CUSA*`) and PS5 (`PPSA*`) game processes. Do not ask the user to take screenshots or press buttons for you. Full rules: [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md).
+
+**The short version with an AI:** send `ps5_mod_env.elf` to the console (port 9021), connect your AI tool (Claude, Codex, Cursor, Gemini) to the MCP server `host/ps5_ai_bridge.py --mcp` with the 6-digit PIN, and ask it for what you want in plain words, for example "find the address of my health in this game" or "make a plugin that does X and test it". The agent starts and plays the game with the virtual controller, looks at screenshots, scans memory and tests patches by itself. Setup steps are in [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md).
+
 ---
 
 ![PS5 Mod Env WebUI](docs/webui.png)

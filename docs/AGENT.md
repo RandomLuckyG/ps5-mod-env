@@ -50,3 +50,5 @@ with a harmless button (for example D-pad Right = 0x20), `rounds=3`, `--max-step
 Pass: ends `done`, `scan/reset` and `pad/close` appear in `log.jsonl`, the candidate list shrinks. Risks to watch: the
 "who is using this controller" screen, a game stall during `unknown` snapshots (large games; the default cap is 64 MB), and
 non-determinism (values that change every frame never settle).
+
+The runner drives the same virtual pad and screenshots that an interactive agent uses: see "CAPABILITIES YOU HAVE" in [AI_AGENT_GUIDE.md](../AI_AGENT_GUIDE.md).
