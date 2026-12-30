@@ -16,6 +16,13 @@ Builds on: `/pad/open`, `/pad/inject` (`buttons`, `hold_ms`, `lx`, `ly`, `rx`, `
 - Done when: one call takes a freshly launched game through menu navigation and a level load, returns as soon as the log line appears, and stops with a clear error if the game crashes on the way.
 - Constraints for the build: PIN, write whitelist and game-process lock stay; new endpoints only (API backward compatibility); add the routes to `tests/routes.manifest` and the OpenAPI file; unit-test the pure parts (step validation, log-tail matching with truncation); console test only with the owner's go-ahead, one game at a time.
 
+## First priority, part 2: observing a running game from a client (feature request from another project)
+First check what already exists and document in the README what is already supported; implement and document only what is missing. Known so far: `GET /proc/active` (running game), `GET /console/crash` (last crash report), `GET /logs?since_id=&source=&filter=&tail=` (the daemon's own log hub), `GET /fs` (whole files; no `offset`/`tail` found in the source, verify before implementing).
+- [ ] Wait for an event: long-poll `GET /watch?path=<log file>&pattern=<regex>&timeout=<sec>`. Returns as soon as a NEW line matches, or the game process exits or crashes, or the timeout passes. The response says which of the three happened, with the matching line or the exit reason. Why: a client now downloads the whole log every few seconds to notice a crash. The macro step `wait_log` (above) should reuse the same log-tail code.
+- [ ] Partial file reads: `GET /fs` with `offset=<byte>` or `tail=<lines>`, also returning the file size, so a client can follow a log without fetching all of it.
+- [ ] Status: one endpoint returning the running title ID, pid, uptime and the last exit or crash of the previous run if known. Why: a client must tell "game is loading" from "game is gone". Check first whether `/proc/active` can be extended (new fields only).
+- [ ] Requirements: same API key auth as the other endpoints; a waiting request must not block other requests (pad input, file reads) and must be cancelled cleanly when the client disconnects (a long-poll must not hold the daemon's global kernel-memory lock, and must have a hard maximum timeout). README section with a curl example for each.
+
 ## Needs the owner at the console
 - [ ] Network watch, long outage: switch the console's network off for about two minutes with the daemon running, then back on (LIMITATIONS 9). Switching to another network already worked (2026-12-23).
 - [ ] Plugin hooks: install 64 hooks on Stormboy and remove them (LIMITATIONS 3).
