@@ -3,6 +3,19 @@
 Finished work is in CHANGELOG.md, PLAN.md and docs/FIXED_LIMITATIONS.md. Limits that remain are in LIMITATIONS.md.
 Rules for console work: never write the console IP or PIN to a file; deploy exactly the ELF that was built and hashed for the release; one game at a time.
 
+## First priority: pad macros with waits (`POST /pad/macro`), feature request from another project
+Problem: automated in-game tests are driven from the PC, one HTTP call per button press, with fixed sleeps. Timing depends on the network, every wait is sized for the worst case (about 100 s for a level that may load in 20 s), and when the game crashes the script keeps pressing buttons on the home screen.
+Builds on: `/pad/open`, `/pad/inject` (`buttons`, `hold_ms`, `lx`, `ly`, `rx`, `ry`), `/pad/close`, `/capture?trigger=1`, `/fs?path=`, `/console/launch`, `/console/kill`, `/console/crash`.
+- [ ] A macro is a list of steps the daemon runs itself: `press` (`buttons`, `hold_ms`, sticks optional; same as `/pad/inject`), `sleep` (`ms`), `wait_log` (`path`, `match`, `timeout_ms`: wait until a NEW line containing `match` appears in the file), `shot` (`name`: capture the screen and keep it for the result), `repeat` (`times`, `steps`). Request body: `{"title_id": "...", "steps": [...]}`.
+- [ ] `wait_log` matches only lines written after the step started and copes with the file being truncated or recreated at game launch.
+- [ ] Abort the macro if the title exits or crashes; report it with the crash information.
+- [ ] Always close the virtual pad at the end, also on error, timeout or cancel.
+- [ ] Asynchronous: return a job id, with endpoints for status (current step) and cancel. One macro at a time; a second request gets a clear "busy" error.
+- [ ] The result lists each step with start time, duration and outcome, plus the screenshots.
+- [ ] Optional: save a macro by name and run it by name.
+- Done when: one call takes a freshly launched game through menu navigation and a level load, returns as soon as the log line appears, and stops with a clear error if the game crashes on the way.
+- Constraints for the build: PIN, write whitelist and game-process lock stay; new endpoints only (API backward compatibility); add the routes to `tests/routes.manifest` and the OpenAPI file; unit-test the pure parts (step validation, log-tail matching with truncation); console test only with the owner's go-ahead, one game at a time.
+
 ## Needs the owner at the console
 - [ ] Network watch, long outage: switch the console's network off for about two minutes with the daemon running, then back on (LIMITATIONS 9). Switching to another network already worked (2026-12-23).
 - [ ] Plugin hooks: install 64 hooks on Stormboy and remove them (LIMITATIONS 3).
