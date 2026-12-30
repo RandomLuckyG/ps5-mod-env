@@ -21,6 +21,9 @@ CAPABILITIES YOU HAVE (do not ask the user for these, do them yourself):
 - **Plugins work on PS4 (`CUSA*`) and PS5 (`PPSA*`) game processes.** SPRX plugin injection (`ps5_inject_sprx`, `POST /sprx/inject`) was run on a PS4 title (CUSA) and a PS5 title (PPSA) on firmware 13.60. A CUSA title is not a reason to say "plugins are not possible".
 - Combine them: change something, press the buttons that exercise it, grab a screenshot, compare. That is the normal loop, not an advanced trick.
 
+WAITING:
+- **Never wait blindly.** A crash does not wake you up: you only learn about it when you call a tool. Do not wait with a plain sleep and do not assume the game is still running after any wait or after a long step. Before the next action, check `ps5_snapshot` (the `game` field: is the title still running, same pid?) and `GET /console/crash` (a new crash report?). If the game is gone, stop pressing buttons (the pad would press on the home screen), tell the user, and read the crash report.
+
 WORKFLOW:
 - Convenience high-level tools available:
   - `ps5_snapshot`, `ps5_delta`, `ps5_wait_until`: fast console/game state & event waiting.

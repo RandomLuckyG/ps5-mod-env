@@ -23,6 +23,13 @@ First check what already exists and document in the README what is already suppo
 - [ ] Status: one endpoint returning the running title ID, pid, uptime and the last exit or crash of the previous run if known. Why: a client must tell "game is loading" from "game is gone". Check first whether `/proc/active` can be extended (new fields only).
 - [ ] Requirements: same API key auth as the other endpoints; a waiting request must not block other requests (pad input, file reads) and must be cancelled cleanly when the client disconnects (a long-poll must not hold the daemon's global kernel-memory lock, and must have a hard maximum timeout). README section with a curl example for each.
 
+## First priority, part 3: an agent that waits must notice a crash
+Problem: an AI agent works on a game, waits (a sleep, or its turn simply ends), and meanwhile the game crashes. Nothing wakes the agent: a daemon cannot push into an AI session, the agent only learns something when it calls a tool. So the waiting has to happen inside a tool call that returns on a crash, and the agent must re-check before it continues.
+- [ ] Rule for agents (written now in `AGENTS.md` and `AI_AGENT_GUIDE.md`, using `ps5_snapshot` and `GET /console/crash`): never wait with a plain sleep; after every wait check that the game still runs and that there was no new crash before the next action.
+- [ ] MCP tool (for example `ps5_wait_event`) wrapping `GET /watch` (part 2): waits for a log line, a crash, an exit or a timeout and returns which one happened. Update the rule above to use it once it exists.
+- [ ] Pad input with no running game answers a clear error (`E_NO_ACTIVE_GAME`) instead of pressing buttons on the home screen. Check the current behaviour first (new behaviour only if it does not break the existing API).
+- [ ] Optional: a `game_alive` / `last_crash_id` field in the answers agents call most (`/health` or `ps5_snapshot`), so a crash is noticed on the very next call.
+
 ## Needs the owner at the console
 - [ ] Network watch, long outage: switch the console's network off for about two minutes with the daemon running, then back on (LIMITATIONS 9). Switching to another network already worked (2026-12-23).
 - [ ] Plugin hooks: install 64 hooks on Stormboy and remove them (LIMITATIONS 3).
