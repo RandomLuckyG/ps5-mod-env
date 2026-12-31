@@ -3,6 +3,12 @@
 Finished work is in CHANGELOG.md, PLAN.md and docs/FIXED_LIMITATIONS.md. Limits that remain are in LIMITATIONS.md.
 Rules for console work: never write the console IP or PIN to a file; deploy exactly the ELF that was built and hashed for the release; one game at a time.
 
+**After every addition, update the md files in the same piece of work; an item is not done before that:**
+- `README.md` (what it does, endpoint and tool lists, a curl example), `CHANGELOG.md`, and `/ai/capabilities` for a new endpoint.
+- `AI_AGENT_GUIDE.md`, `AGENTS.md` and `.claude/skills/ps5-mod-env/SKILL.md` when an agent should use it or behave differently. People's agents learn new rules from these files.
+- `LIMITATIONS.md` (new limits, closed ones move to `docs/FIXED_LIMITATIONS.md`) and this file (delete what is done).
+- Say what was tested on a console and what was not. Text about a feature goes to GitHub together with its code, not before.
+
 ## START HERE (when the owner says "continue the todo")
 State on 2026-12-31: the code for parts 1-3 below is written, unit-tested on a PC and builds with both flavors. **None of it has run on a console yet.** The owner was away from the console; ask once for its address and PIN if the last ones do not answer. The owner gave the go-ahead to test everything here on the console; what is known to hang it stays off limits (kernel reads of DEVICE pages, live scans of code over 32 MB, several memory operations at once).
 
