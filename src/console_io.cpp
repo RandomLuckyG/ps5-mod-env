@@ -1,3 +1,4 @@
+#include "kmem_lock.hpp"
 #include "console_io.hpp"
 #include "crash_dump.hpp"
 #include "vfs_apply.hpp"
@@ -299,6 +300,8 @@ void ConsoleIO::watchdog_loop() {
         }
         if (!dump_line.empty()) on_fatal_klog_line(dump_line);
         PluginHooks::instance().poll();   // hook requests of injected plugins (off unless config plugin_hooks)
+        if (KMemLock::check_now())
+            LogHub::instance().push("daemon", "WARN", "The daemon had lost its capabilities; they were put back");
         ProcInfo game;
         bool has_game = MemEngine::instance().get_active_game(game);
         FirmwareCheck::instance().tick(has_game, has_game ? game.pid : -1);   // tester build only

@@ -6,7 +6,7 @@
     {
       "name": "ps5-mod-env",
       "source": "./",
-      "description": "Let Claude mod, debug and reverse engineer PS5 and PS4 games on your own jailbroken PS5: 54 tools for memory, scans, patches, hooks, SPRX plugins, crash reports, screenshots and a virtual controller, and a skill with the safety rules. Installs the console daemon for you. Unofficial, not affiliated with Sony."
+      "description": "Let Claude mod, debug and reverse engineer PS5 and PS4 games on your own jailbroken PS5: 56 tools for memory, scans, patches, hooks, SPRX plugins, crash reports, screenshots and a virtual controller, and a skill with the safety rules. Installs the console daemon for you. Unofficial, not affiliated with Sony."
     }
   ]
 }

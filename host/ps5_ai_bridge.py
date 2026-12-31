@@ -645,6 +645,7 @@ MCP_TOOLS = [
     {"name": "ps5_snapshot", "description": "Single-call PS5 state bundle (TitleID, PID, ImageBase, perf, modules, patches, freezes, VFS, logs).", "inputSchema": {"type": "object", "properties": {"capture": {"type": "boolean"}}}},
     {"name": "ps5_delta", "description": "Low-token delta update since log cursor & frame hash.", "inputSchema": {"type": "object", "properties": {"since_id": {"type": "integer"}, "frame_hash": {"type": "string"}}}},
     {"name": "ps5_wait_until", "description": "Server-side blocking wait for process_active, log_regex, or mem_equals.", "inputSchema": {"type": "object", "properties": {"condition": {"type": "string"}, "timeout_ms": {"type": "integer"}, "title_id": {"type": "string"}, "regex": {"type": "string"}}}},
+    {"name": "ps5_wait_event", "description": "Wait on the console for a new line in a log file and/or for the end of the game (up to 300 s). Answers at once with event match, exit, crash or timeout, so a crash during a level load is noticed. Pass the returned offset to the next call to miss no line. Needs a daemon newer than 1.3.0.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Log file on the console; omit to wait only for the end of the game"}, "pattern": {"type": "string", "description": "Extended regular expression; omit = any new line"}, "timeout": {"type": "integer", "description": "Seconds, default 60, at most 300"}, "offset": {"type": "integer", "description": "offset field of an earlier answer; omit = only lines written from now on"}, "title_id": {"type": "string"}, "start_timeout": {"type": "integer", "description": "Seconds to wait for the game to start, default 10"}, "need_game": {"type": "boolean", "description": "false = wait for the log line even when no game runs"}}}},
     {"name": "ps5_mem_read", "description": "XOM-safe memory read (supports RVA or VA). Refuses direct-memory (device) pages unless allow_device=true.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "is_rva": {"type": "boolean"}, "len": {"type": "integer"}, "allow_device": {"type": "boolean", "description": "Allow reading direct-memory (device) pages. Can hang the console: leave false."}}, "required": ["addr"]}},
     {"name": "ps5_mem_write", "description": "Safety-guarded memory write (auto save backup on first write).", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "is_rva": {"type": "boolean"}, "hex": {"type": "string"}}, "required": ["addr", "hex"]}},
     {"name": "ps5_scan_aob", "description": "In-ELF wildcard AOB scan. Skips GPU/direct-memory regions and executable images over 32 MB by default (a live scan of those has hung the daemon): give a start/end window or search a dump on the host.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "pattern": {"type": "string"}, "max_results": {"type": "integer"}, "start": {"type": "string", "description": "Only scan from this address (window)"}, "end": {"type": "string", "description": "Only scan up to this address"}, "include_image": {"type": "boolean", "description": "Also scan executable images over 32 MB live. NOT stable (hung the daemon): prefer a dump or a start/end window."}, "include_device": {"type": "boolean", "description": "Also scan direct memory. Can hang the console."}}, "required": ["pattern"]}},
@@ -684,8 +685,9 @@ MCP_TOOLS = [
     {"name": "ps5_debug_backtrace", "description": "Unwind live call-stack backtrace (RVAs) of a game thread.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "lwpid": {"type": "integer"}}}},
     {"name": "ps5_debug_breakpoint", "description": "Set a crash-safe 1-shot INT3 software breakpoint at addr/RVA and capture GPR+XMM regs.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "is_rva": {"type": "boolean"}, "timeout_ms": {"type": "integer"}}, "required": ["addr"]}},
     {"name": "ps5_proc_files", "description": "List open file descriptors (archives, saves, sockets) in the target process.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}}}},
-    {"name": "ps5_pad_send", "description": "Send Virtual DualSense button press / combo. buttons is a bit mask: Create 0x1, Options 0x8, Up 0x10, Right 0x20, Down 0x40, Left 0x80, L1 0x400, R1 0x800, Triangle 0x1000, Circle 0x2000, Cross 0x4000, Square 0x8000. Create held ~1200 ms takes a screenshot (works in games and on the home screen) (optionally with delay + read/screenshot).", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "capture": {"type": "boolean"}}}},
-    {"name": "ps5_pad_and_see", "description": "AI Vision-Action loop in 1 call: press Virtual DualSense button(s), wait delay_ms, and immediately grab a live screenshot to PC so the AI can decide the next button.", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "out_path": {"type": "string"}, "max_dim": {"type": "integer"}}, "required": ["buttons"]}},
+    {"name": "ps5_pad_send", "description": "Send Virtual DualSense button press / combo. buttons is a bit mask: Create 0x1, Options 0x8, Up 0x10, Right 0x20, Down 0x40, Left 0x80, L1 0x400, R1 0x800, Triangle 0x1000, Circle 0x2000, Cross 0x4000, Square 0x8000. Create held ~1200 ms takes a screenshot (works in games and on the home screen) (optionally with delay + read/screenshot).", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "capture": {"type": "boolean"}, "require_game": {"type": "boolean", "description": "Press nothing when no game runs (after a crash the press would reach the home screen)"}}}},
+    {"name": "ps5_pad_macro", "description": "Run a list of controller steps on the console in one call; it stops as soon as the game ends or crashes, so no press reaches the home screen, and closes the virtual pad at the end. Steps: {\"press\": \"cross\", \"hold_ms\": 100} (names joined with +, sticks lx/ly/rx/ry), {\"sleep\": ms}, {\"wait_log\": {\"path\", \"match\", \"timeout_ms\", \"from\": \"previous_step\"}}, {\"shot\": \"name\"}, {\"repeat\": {\"times\", \"steps\"}}. Look at a screenshot before a macro that confirms menu entries: it can start a new game over a save. Needs a daemon newer than 1.3.0.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "description": "run (default), status or cancel"}, "steps": {"type": "array", "items": {"type": "object"}}, "name": {"type": "string", "description": "instead of steps: a macro stored as /data/ps5_mod_env/macros/<name>.json"}, "title_id": {"type": "string", "description": "Only press in this title"}, "start_timeout_ms": {"type": "integer"}, "id": {"type": "string", "description": "For status and cancel; omit = the last macro"}, "wait": {"type": "integer", "description": "Seconds to wait for the end, default 60, at most 300; still running after that: call status again"}}}},
+    {"name": "ps5_pad_and_see", "description": "AI Vision-Action loop in 1 call: press Virtual DualSense button(s), wait delay_ms, and immediately grab a live screenshot to PC so the AI can decide the next button.", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "out_path": {"type": "string"}, "max_dim": {"type": "integer"}, "require_game": {"type": "boolean", "description": "Press nothing when no game runs (after a crash the press would reach the home screen)"}}, "required": ["buttons"]}},
     {"name": "ps5_scan_pointer_chain", "description": "Recursive multi-level pointer scanner (depth 1-4) tracing a dynamic heap address back to static eboot.bin+RVA.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "max_depth": {"type": "integer"}, "max_offset": {"type": "integer"}}, "required": ["addr"]}},
     {"name": "ps5_api", "description": "Call any REST endpoint of the daemon that has no tool of its own, for example GET /console/crash (last crash), POST /scan/value, GET /tester/report, GET /perf. The PIN is added for you. ps5_capabilities lists the endpoints. The rules of the other tools apply: one memory operation at a time.", "inputSchema": {"type": "object", "properties": {"method": {"type": "string", "enum": ["GET", "POST"]}, "path": {"type": "string", "description": "Path with query, for example /patch/xml_list?title_id=PPSA00000"}, "body": {"type": "object", "description": "JSON body of a POST"}}, "required": ["method", "path"]}},
     {"name": "ps5_install_daemon", "description": "Download the newest ps5-mod-env release from GitHub, check its SHA-256 and send the right ELF to the console: the normal build when the firmware is in the compatibility table or passed the check before, else the tester build. After the tester build: start a game, wait 30 seconds, call this again; after a pass it sends the normal build. Use it when the daemon does not answer. Replaces a normal daemon only with update=true (ask the user) and never while a game runs. Takes up to 2 minutes.", "inputSchema": {"type": "object", "properties": {"firmware": {"type": "string", "description": "Console firmware, for example 13.60; ask the user once"}, "update": {"type": "boolean"}, "tag": {"type": "string", "description": "A certain release instead of the newest, for example v1.3.0"}}, "required": ["firmware"]}},
@@ -709,6 +711,7 @@ MCP_HINTS = {
     "ps5_snapshot": ("Console and game snapshot", READ),
     "ps5_delta": ("Changes since the last snapshot", READ),
     "ps5_wait_until": ("Wait for a game, log line or value", ACT),        # mem_equals polls game memory
+    "ps5_wait_event": ("Wait for a log line or the end of the game", READ),   # reads one log file and the process list
     "ps5_mem_read": ("Read memory", ACT),
     "ps5_mem_write": ("Write memory", DESTROY),
     "ps5_scan_aob": ("Scan for a byte pattern", ACT),
@@ -749,6 +752,7 @@ MCP_HINTS = {
     "ps5_debug_breakpoint": ("One-shot breakpoint", ACT),
     "ps5_proc_files": ("List open files", READ),
     "ps5_pad_send": ("Press controller buttons", DESTROY),                # a press can confirm "delete" or overwrite a save
+    "ps5_pad_macro": ("Run controller steps", DESTROY),                   # presses can overwrite a save
     "ps5_pad_and_see": ("Press buttons and take a screenshot", DESTROY),  # same, and overwrites out_path
     "ps5_scan_pointer_chain": ("Scan for pointer chains", ACT),
     "ps5_api": ("Call any daemon endpoint", DESTROY),
@@ -774,6 +778,13 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
         return client.request_json("GET", "/ai/delta", params={"since_id": args.get("since_id", 0), "frame_hash": args.get("frame_hash", "0")})
     if name == "ps5_wait_until":
         return client.request_json("POST", "/wait/until", body=args)
+    if name == "ps5_wait_event":
+        wait_s = min(300, max(0, int(args.get("timeout", 60))))
+        q = {k: args.get(k) for k in ("path", "pattern", "title_id", "offset", "start_timeout")}
+        q["timeout"] = wait_s
+        if args.get("need_game") is False:
+            q["need_game"] = 0
+        return client.request_json("GET", "/watch", params=q, timeout=wait_s + 30)   # longer than the wait: 17 s for a crash report
     if name == "ps5_mem_read":
         return client.request_json("POST", "/mem/read", body=args)
     if name == "ps5_mem_write":
@@ -901,11 +912,27 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
     if name == "ps5_pad_send":
         ep = "/pad/combo" if (args.get("delay_ms") or args.get("capture")) else "/pad/inject"
         return client.request_json("POST", ep, body=args)
+    if name == "ps5_pad_macro":
+        action = args.get("action", "run")
+        if action not in ("run", "status", "cancel"):
+            return {"ok": False, "code": "E_INVALID_ARG", "data": {}, "hint": "action is run, status or cancel"}
+        mid = args.get("id")
+        if action == "cancel":
+            return client.request_json("POST", "/pad/macro/cancel", body={"id": mid} if mid else {})
+        if action == "run":
+            started = client.request_json("POST", "/pad/macro", body={k: args[k] for k in ("steps", "name", "title_id", "start_timeout_ms") if k in args})
+            if not started.get("ok"):
+                return started
+            mid = started["data"]["id"]
+        wait_s = min(300, max(0, int(args.get("wait", 60))))
+        return client.request_json("GET", "/pad/macro/status", params={"id": mid, "wait": wait_s}, timeout=wait_s + 30)
     if name == "ps5_pad_and_see":
         import time as _time
-        client.request_json("POST", "/pad/inject", body={
-            "buttons": int(args["buttons"]), "hold_ms": int(args.get("hold_ms", 120))
+        pressed = client.request_json("POST", "/pad/inject", body={
+            "buttons": int(args["buttons"]), "hold_ms": int(args.get("hold_ms", 120)), "require_game": bool(args.get("require_game", False))
         })
+        if pressed.get("code") == "E_NO_ACTIVE_GAME":
+            return pressed
         delay = int(args.get("delay_ms", 350))
         if delay > 0:
             _time.sleep(delay / 1000.0)

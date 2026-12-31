@@ -1,3 +1,4 @@
+#include "kmem_lock.hpp"
 #include "firmware_check.hpp"
 
 #include <arpa/inet.h>
@@ -85,9 +86,9 @@ static void run_system(std::vector<Check>& out) {
     }
     {   // module handles and symbol lookup through the kernel (used by plugin injection and hooks)
         uint32_t h = 0;
-        bool hok = kernel_dynlib_handle(self, "libkernel.sprx", &h) == 0 || kernel_dynlib_handle(self, "libkernel_sys.sprx", &h) == 0;
-        intptr_t ld = hok ? kernel_dynlib_dlsym(self, h, "sceKernelLoadStartModule") : 0;
-        intptr_t op = hok ? kernel_dynlib_dlsym(self, h, "open") : 0;
+        bool hok = kdynlib_handle(self, "libkernel.sprx", &h) == 0 || kdynlib_handle(self, "libkernel_sys.sprx", &h) == 0;
+        intptr_t ld = hok ? kdynlib_dlsym(self, h, "sceKernelLoadStartModule") : 0;
+        intptr_t op = hok ? kdynlib_dlsym(self, h, "open") : 0;
         add("module handle and dlsym through the kernel", hok && ld > 0 && op > 0, hok ? "sceKernelLoadStartModule and open found" : "libkernel handle not found");
     }
     {   // Sony system libraries the daemon resolves at run time (launch/kill/suspend, PKG install)
@@ -163,8 +164,8 @@ static void run_game(const ProcInfo& g, std::vector<Check>& out) {
     }
     {
         uint32_t h = 0;
-        bool hok = kernel_dynlib_handle(pid, "libkernel.sprx", &h) == 0 || kernel_dynlib_handle(pid, "libkernel_sys.sprx", &h) == 0;
-        intptr_t op = hok ? kernel_dynlib_dlsym(pid, h, "open") : 0;
+        bool hok = kdynlib_handle(pid, "libkernel.sprx", &h) == 0 || kdynlib_handle(pid, "libkernel_sys.sprx", &h) == 0;
+        intptr_t op = hok ? kdynlib_dlsym(pid, h, "open") : 0;
         std::string prot = "n/a";
         for (const auto& v : vm) if (op > 0 && static_cast<uint64_t>(op) >= v.start && static_cast<uint64_t>(op) < v.end) { prot = (v.prot & 1) ? "readable" : "EXECUTE-ONLY (13-byte hook form)"; break; }
         add("game's libkernel: symbol lookup", op > 0, "open at 0x" + hex_u64(static_cast<uint64_t>(op)).substr(2));

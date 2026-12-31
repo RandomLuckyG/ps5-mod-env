@@ -10,16 +10,15 @@ Rules for console work: never write the console IP or PIN to a file; deploy exac
 - Say what was tested on a console and what was not. Text about a feature goes to GitHub together with its code, not before.
 
 ## START HERE (when the owner says "continue the todo")
-State on 2026-12-31. Work on the branch **`daemon-macros-watch`** (on GitHub too). It holds everything: the plugin work that is already on `main`, and the code for parts 1-3 below. That code is unit-tested on a PC and builds, but **none of it has run on a console yet**. The local `main` is older and has diverged from GitHub: do not work on it and do not push it.
+State on 2026-12-31, evening. Branch **`daemon-macros-watch`**. **Do not release yet: two open problems, both seen once.**
 
-What to do when the owner says "continue":
-1. `git status` and `git switch daemon-macros-watch`. Ask once for the console's address, the PIN and which game to use.
-2. The ELF to test is `build/branch-test/ps5_mod_env.elf` (normal build, not in git), SHA-256 `5c04c713b5d2bf93a25f614df0494035850507d54d8b003394b9b248ae9305ed`. Check the hash. Missing, or `src/` changed since: `make TARGET_DIR=build/branch-test TARGET=build/branch-test/ps5_mod_env.elf TARGET_DBG=build/branch-test/ps5_mod_env.debug.elf OBJ_DIR=build/obj-branch`, and write the new hash here.
-3. Close the game, then send it: `python host/ps5_ai_bridge.py --host <PS5_IP> send-payload build/branch-test/ps5_mod_env.elf --port 9021`. Not with `install-daemon`: that sends the official release. Both say version 1.3.0; only the new build answers `GET /console/status`.
-4. Run the console list below: 1 to 6 first (the new code), then 0a to 0c and 0, which need no new daemon. Item 0 replaces the test build with the release, so it comes last. Note pass or fail for each one here.
-5. Fix what fails, test again, write the documentation (below), then report to the owner. **Merge to `main` only after the owner says so.**
+1. **The whole console went down** (loud beep, all ports closed) at about 13:58:31-13:58:56. Before it: published 1.3.1-beta running, 6 rounds of `compat_check` on Wukong (PPSA23226), game closed through the daemon, then the published **tester** ELF was downloaded and, as the script does, sent at once to replace the running daemon (check flow, item 0b). Cause unknown. Suspects: the tester build's kernel checks or the takeover, or kernel state left by the memory tests before it.
+2. **The daemon lost its capabilities** once during `compat_check` on Wukong, while the game was still loading (build from this branch): authid right, caps all zero. It saw no process but itself, could open no folder, and reported the running game as `exit`. The published release has the same code; it passed 6 of 6 rounds there, so the problem is rare and was not reproduced.
+   Fix written (`src/kmem_lock.hpp`): one lock around the SDK's module lookups too, both authid and caps are checked and put back, `/daemon/creds` counts repairs. 6 of 6 rounds passed with 0 repairs, which does **not** prove the cause.
 
-The owner gave the go-ahead to test everything here on the console; what is known to hang it stays off limits (kernel reads of DEVICE pages, live scans of code over 32 MB, several memory operations at once).
+Next: the owner confirms that the console starts normally and agrees to go on. Review the kernel access of the takeover and of `firmware_check.cpp` on the PC first. No tester ELF and no repeated memory tests before that. Then one step at a time, after a fresh boot.
+Build: `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk-1442`, `MSYSTEM=UCRT64`, PATH with `/ucrt64/bin`, a clean `OBJ_DIR` (an old one mixes objects of both SDKs). Last build: `build/final/ps5_mod_env.elf`, SHA-256 `3cc9dfb9df2e9cd26b50f484b6fd261d39d23b91d9e190dcdb2bc96a2c9c4d2e`.
+Do not press Cross without a screenshot first: it started a new game in Storm Boy.
 
 Waiting for a yes from the owner (ask together, at the end):
 - [ ] Release notes of v1.3.1-beta: a line that the ELF files are GPL-3.0-or-later, with a link to `THIRD_PARTY_NOTICES.md`.
@@ -30,28 +29,19 @@ Waiting for a yes from the owner (ask together, at the end):
 
 On a PC, no console needed:
 - [ ] Ideas 1, 4, 5, 6 of the port project (below).
-- [ ] MCP tools: `ps5_wait_event` (`GET /watch`), `ps5_pad_macro` (run, status, cancel), `require_game` for `ps5_pad_send` and `ps5_pad_and_see`, part of a file. The HTTP timeout of the client must be longer than the wait. Then point the waiting rules in `AI_AGENT_GUIDE.md`, `AGENTS.md` and the skill to `ps5_wait_event` (they name `ps5_wait_until` for the published version).
-- [ ] `docs/API_REFERENCE.md` section with a curl example for `/watch`, `/fs?offset=` / `tail=`, `/console/status`, `/pad/macro`; endpoint list, `/ai/capabilities`, CHANGELOG.
 
-On the console, in this order (deploy the build, one game at a time):
-- [ ] 0a. `ps5_api` on the console: `GET /console/crash`, `GET /perf`, one `POST /scan/value` and a log through `GET /fs`.
-- [ ] 0b. The check flow on 13.60 with the firmware taken out of a local copy of the table: tester ELF, start a game, call again (`E_GAME_RUNNING`, passed), close it, call again: the normal ELF runs. Then once more: no check.
-- Releases are built with the new SDK only (decided 2026-12-31).
-- [ ] 0c. `ps5_dlsym_batch` (it never worked through MCP before the fix): two symbols of `libkernel.sprx`.
-- [ ] 0. `install-daemon` (published 2026-12-31, never run against a console): first with no daemon running, then `--update` with a game open (must refuse) and with none. Then remove "not run against a console yet" from CHANGELOG and the release notes.
-- [ ] 1. `compat_check` and the firmware check still pass (the watchdog changed: a single failed game lookup no longer counts as an exit).
-- [ ] 2. `/console/status`: no game, game running, closed by the daemon, closed by hand, crash.
-- [ ] 3. `/fs?offset=` and `tail=` on a growing log; `/dev/klog` must be refused.
-- [ ] 4. `/watch`: match, exit, crash, timeout; the client disconnects; other requests keep working while 4 wait; the fifth gets `E_BUSY`.
-- [ ] 5. `/pad/macro`: menu navigation with `wait_log` and `shot`; cancel; the game is closed in the middle (no press may reach the home screen); a second macro gets `E_BUSY`; the pad is closed at the end every time.
-- [ ] 6. `require_game: true` with no game: `E_NO_ACTIVE_GAME`, nothing pressed.
+Passed on the console (13.60): `ps5_api`, `ps5_dlsym_batch`, `compat_check` on CUSA14233 and PPSA23226, `/console/status` (none, running, closed by the daemon, by hand, crash), `/fs` parts, `/watch` (match, exit, crash, timeout, busy, disconnect), `/pad/macro` (steps, cancel, busy, game closed or crashed in the middle), `require_game`, `install-daemon` (nothing running, game open, `--update`).
+
+Still open on the console:
+- [ ] 0b. Check flow for a firmware that is not in the table: stopped by the console crash above.
+- [ ] `wait_log` in a macro with a log that a game really writes (tested with a file written over FTP); MCP tools `ps5_wait_event` and `ps5_pad_macro` (unit-tested only).
 - [ ] 7. Ideas 2, 3 and 7 below: experiments.
 
-## Parts 1-3: written, not console-tested
+## Parts 1-3: written, console-tested except for the open items above
 - Part 1, `POST /pad/macro`, `GET /pad/macro/status?id=&wait=`, `POST /pad/macro/cancel`: steps `press`, `sleep`, `wait_log`, `shot`, `repeat`; a stored macro runs by name from `/data/ps5_mod_env/macros/<name>.json`. `wait_log` takes `"from": "previous_step"` for a line that is written while the button before it is still held. Code: `src/pad_macro_plan.hpp`, `src/pad_macro.cpp`.
   Done when: one call takes a freshly launched game through menu navigation and a level load, returns as soon as the log line appears, and stops with a clear error if the game crashes on the way.
 - Part 2, `GET /watch`, `GET /fs` with `offset` / `length` / `tail`, `GET /console/status`. Code: `src/log_tail.hpp`, `src/file_follow.hpp`, `src/game_run.hpp`, `src/game_watch.hpp`, `src/handlers/observe.cpp`.
-- Part 3, an agent that waits must notice a crash: `status` in `ps5_snapshot`, `require_game` for `/pad/inject` and `/pad/combo` (opt-in, so existing clients keep working). MCP tool still missing (above).
+- Part 3, an agent that waits must notice a crash: `status` in `ps5_snapshot`, `require_game` for `/pad/inject` and `/pad/combo` (opt-in, so existing clients keep working).
 - Limits built in: at most 4 waiting requests of the 16 connections, 5 minutes each; regular files only; before every macro press the game must still be alive; no PS button in macros; 20 screenshots per macro and the last 5 macros kept.
 
 ## Ideas from a port project (skate. PS4 title on PS5, firmware 13.60, 2026-12-31)

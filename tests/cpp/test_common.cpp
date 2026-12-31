@@ -90,6 +90,12 @@ static void test_json_parse() {
     CHECK(v.u64("addr") == 0x1000);
     CHECK(v.i64("n") == 12);
 
+    // A value sent as a JSON number reads the same as the text form (POST /scan/value searched for 0 before).
+    CHECK(parse_json("{\"i\":123456,\"neg\":-7,\"f\":1.5,\"s\":\"99\",\"b\":true}", v));
+    CHECK(v.text("i", "0") == "123456" && v.text("neg", "0") == "-7");
+    CHECK(strtod(v.text("f", "0").c_str(), nullptr) == 1.5);
+    CHECK(v.text("s", "0") == "99" && v.text("missing", "0") == "0" && v.text("b", "0") == "0");
+
     // 64-bit addresses must survive.
     CHECK(parse_json("{\"p\":\"0xfffffffffffffff0\"}", v));
     CHECK(v.u64("p") == 0xfffffffffffffff0ULL);

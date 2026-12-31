@@ -6,14 +6,18 @@ versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `POST /pad/macro` (with `status` and `cancel`): a list of button presses, waits, log lines and screenshots that runs on the console and stops when the game ends or crashes.
+- `GET /watch`: waits for a log line, the end of the game or a crash. `GET /console/status`: what runs and how the last game ended. `GET /fs` with `offset`/`length` or `tail`: part of a log.
+- `require_game` for `/pad/inject` and `/pad/combo`: press nothing when no game runs.
+- MCP tools `ps5_wait_event` and `ps5_pad_macro`; `require_game` for `ps5_pad_send` and `ps5_pad_and_see`.
 - Claude Code plugin (`.claude-plugin/`): the MCP tools and a skill with the agent rules, installed from this repository. The skill looks for new rules once a day.
-- MCP annotations (`title`, `readOnlyHint`, `destructiveHint`) on all 54 tools. Tools that read game memory, scan or use the debugger are never marked read-only, so that a client does not run them in parallel.
+- MCP annotations (`title`, `readOnlyHint`, `destructiveHint`) on all 56 tools. Tools that read game memory, scan or use the debugger are never marked read-only, so that a client does not run them in parallel.
 - `THIRD_PARTY_NOTICES.md` and the GPL text: the release ELF files contain parts of the GPL-licensed ps5-payload-sdk and are distributed under GPL-3.0-or-later. The source stays MIT.
 - `PRIVACY.md`: what is stored, sent and fetched, and how to delete it. The plugin has an icon, links for support, documentation and privacy, and the list of internet hosts it reaches.
 - `install-daemon` (CLI) and `ps5_install_daemon` (MCP): download the newest release, check its SHA-256 and send the right ELF. A firmware in `docs/compatibility.json` gets the normal build; any other one gets the tester build, and the normal build after one complete pass. Not run against a console yet.
 - Skill rewritten: a start table, playbooks and a troubleshooting table that also work when only the skill folder is copied, and a script for the daily look for new rules.
 - Skill: prepares a report about a new bug or a new firmware result, without personal details, and publishes it only after the user says yes. It is built only from the console's log and from recorded answers of the daemon (`~/.ps5-mod-env/calls.jsonl`, on the PC only), and a failure has to happen twice. The offers can be turned off (`report.py off`).
-- `ps5_api` (MCP): any REST endpoint without a tool of its own, such as `/console/crash` and `/scan/value`. Not run against a console yet.
+- `ps5_api` (MCP): any REST endpoint without a tool of its own, such as `/console/crash` and `/scan/value`.
 - README: setup for Codex and Gemini CLI, download count.
 - `PS5MOD_PROFILES` and `PS5MOD_CACHE` move the bridge's profile and download folders.
 
@@ -23,7 +27,9 @@ versions follow [SemVer](https://semver.org/).
 - One version number everywhere (`pyproject.toml`, `ps5mod`, MCP `serverInfo`, `openapi.json`, README), with a test.
 
 ### Fixed
-- `ps5_dlsym_batch` (MCP) failed on every call with a `TypeError` before it reached the console. Not run against a console yet.
+- The daemon could lose its capabilities during memory access and then reported a running game as ended (seen once). It now checks and restores them, and the module lookups use the same lock as memory reads.
+- `POST /scan/value` with the value as a JSON number (`"value": 100`) searched for 0 without an error; only the text form (`"100"`) worked.
+- `ps5_dlsym_batch` (MCP) failed on every call with a `TypeError` before it reached the console.
 - The call record (`calls.jsonl`) no longer keeps short texts with a 6-digit number: reading `pin.log` through `ps5_api` would have stored the PIN there.
 - `ps5_gen_header` and `ps5_export_ct` no longer create the profiles folder.
 - MCP bridge: a tool that failed (console off, file missing) ended the whole server and the agent lost all tools. It now returns an error.

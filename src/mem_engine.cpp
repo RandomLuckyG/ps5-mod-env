@@ -32,6 +32,7 @@
 #include <pthread.h>
 #include <ps5/kernel.h>
 #include <ps5/mdbg.h>
+#include "kmem_lock.hpp"
 
 extern "C" {
 struct __attribute__((packed)) ps5_app_info {
@@ -46,40 +47,6 @@ int sceKernelGetAppInfo(pid_t pid, ps5_app_info* info);
 
 namespace ps5mod {
 
-// The daemon gets its privileged authid and capabilities once, in main(). Never swap
-// them around each call: the ucred is shared between threads, and racing restores left
-// the daemon with garbage capabilities while still attached to a game (frozen game).
-// The SDK's mdbg_copyout/copyin switch the process credentials around each call; two threads inside them
-// at once (a scan plus the watchdog, or two scans) corrupt that state, which broke PT_ATTACH and, in one
-// experiment with six parallel scans, took the console down. Every kernel memory access takes this lock.
-struct KMemLock {
-    static pthread_mutex_t* mu() {
-        static pthread_mutex_t m;
-        static bool init = false;
-        if (!init) {  // first use happens before the worker threads exist (SafetyGuard/main), but stay safe
-            pthread_mutexattr_t a;
-            pthread_mutexattr_init(&a);
-            pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
-            pthread_mutex_init(&m, &a);
-            init = true;
-        }
-        return &m;
-    }
-    KMemLock() { pthread_mutex_lock(mu()); }
-    ~KMemLock() { restore_creds(); pthread_mutex_unlock(mu()); }
-
-    // A failed mdbg_copyout leaves the process with the debugger authid (0x4800000000000006 seen on
-    // hardware) and PT_ATTACH then fails with EPERM for good. Put the daemon's own values back.
-    static void restore_creds() {
-        static const uint64_t kAuth = 0x4800000000010003ULL;
-        static const uint8_t kCapsAll[16] = {0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
-        pid_t me = getpid();
-        if (kernel_get_ucred_authid(me) != kAuth) {
-            kernel_set_ucred_authid(me, kAuth);
-            kernel_set_ucred_caps(me, kCapsAll);
-        }
-    }
-};
 static pthread_once_t g_kmem_once = PTHREAD_ONCE_INIT;
 static void kmem_init_once() { (void)KMemLock::mu(); }
 
@@ -322,10 +289,12 @@ std::string MemEngine::process_state(pid_t pid) const {
 
 bool MemEngine::is_process_alive(pid_t pid) const {
     if (pid <= 0) return false;
-    if (kill(pid, 0) != 0 && errno != EPERM) return false;
     // kill(pid, 0) also succeeds for a zombie (exited, not yet reaped): such a process has no memory or libraries left
     // and must not count as alive, or injection and "active game" would target a dead process.
-    return proc_state_is_alive(process_state(pid));
+    auto look = [&] { return (kill(pid, 0) == 0 || errno == EPERM) && proc_state_is_alive(process_state(pid)); };
+    if (look()) return true;
+    // Without its capabilities the daemon sees no other process: put them back and look again before a game counts as gone
+    return KMemLock::check_now() && look();
 }
 
 std::vector<VmaEntry> MemEngine::get_vm_map(pid_t pid) const {
@@ -381,8 +350,8 @@ std::string MemEngine::list_modules_json(pid_t pid) const {
     };
     for (const char* mname : kKnownMods) {
         uint32_t h = 0;
-        if (kernel_dynlib_handle(pid, mname, &h) == 0) {
-            intptr_t b = kernel_dynlib_mapbase_addr(pid, h);
+        if (kdynlib_handle(pid, mname, &h) == 0) {
+            intptr_t b = kdynlib_mapbase_addr(pid, h);
             if (b > 0) {
                 uint64_t base = static_cast<uint64_t>(b);
                 if (by_base.find(base) == by_base.end()) {
@@ -426,14 +395,14 @@ std::string MemEngine::list_modules_json(pid_t pid) const {
 bool MemEngine::resolve_module_symbol(pid_t pid, const std::string& mod_name, const std::string& sym,
                                       bool is_nid, uint64_t& addr_out, std::string& err) const {
     uint32_t handle = 0;
-    if (kernel_dynlib_handle(pid, mod_name.c_str(), &handle) != 0) {
+    if (kdynlib_handle(pid, mod_name.c_str(), &handle) != 0) {
         err = "Module not loaded in PID " + std::to_string(pid) + ": " + mod_name;
         return false;
     }
-    intptr_t res = is_nid ? kernel_dynlib_resolve(pid, handle, sym.c_str())
-                          : kernel_dynlib_dlsym(pid, handle, sym.c_str());
+    intptr_t res = is_nid ? kdynlib_resolve(pid, handle, sym.c_str())
+                          : kdynlib_dlsym(pid, handle, sym.c_str());
     if (res <= 0 && !is_nid) {
-        res = kernel_dynlib_resolve(pid, handle, sym.c_str());
+        res = kdynlib_resolve(pid, handle, sym.c_str());
     }
     if (res <= 0) {
         err = "Symbol/NID not found in " + mod_name + ": " + sym;
@@ -563,8 +532,8 @@ std::string MemEngine::dissect_struct_json(pid_t pid, uint64_t addr, size_t size
 
 uint64_t MemEngine::get_image_base(pid_t pid, uint64_t* size_out) const {
     uint32_t handle = 0;
-    if (kernel_dynlib_handle(pid, "eboot.bin", &handle) == 0) {
-        intptr_t base = kernel_dynlib_mapbase_addr(pid, handle);
+    if (kdynlib_handle(pid, "eboot.bin", &handle) == 0) {
+        intptr_t base = kdynlib_mapbase_addr(pid, handle);
         if (base > 0) {
             if (size_out) {
                 auto vmas = get_vm_map(pid);
@@ -1436,9 +1405,9 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
 uint64_t MemEngine::find_trap_padding(pid_t pid) {
     uint64_t bases[2] = {get_image_base(pid), 0};
     uint32_t h = 0;
-    if (kernel_dynlib_handle(pid, "libkernel.sprx", &h) == 0 ||
-        kernel_dynlib_handle(pid, "libkernel_sys.sprx", &h) == 0) {
-        intptr_t b = kernel_dynlib_mapbase_addr(pid, h);
+    if (kdynlib_handle(pid, "libkernel.sprx", &h) == 0 ||
+        kdynlib_handle(pid, "libkernel_sys.sprx", &h) == 0) {
+        intptr_t b = kdynlib_mapbase_addr(pid, h);
         if (b > 0) bases[1] = static_cast<uint64_t>(b);
     }
     std::vector<uint8_t> buf(64 * 1024);
@@ -1649,12 +1618,12 @@ bool MemEngine::free_private_region(pid_t pid, uint64_t addr, size_t size_bytes,
     }
     size_bytes = (size_bytes + 16383) & ~static_cast<size_t>(16383);
     uint32_t lk_handle = 0;
-    if (kernel_dynlib_handle(pid, "libkernel.sprx", &lk_handle) != 0 &&
-        kernel_dynlib_handle(pid, "libkernel_sys.sprx", &lk_handle) != 0) {
+    if (kdynlib_handle(pid, "libkernel.sprx", &lk_handle) != 0 &&
+        kdynlib_handle(pid, "libkernel_sys.sprx", &lk_handle) != 0) {
         err = "libkernel handle not found";
         return false;
     }
-    intptr_t munmap_addr = kernel_dynlib_dlsym(pid, lk_handle, "munmap");
+    intptr_t munmap_addr = kdynlib_dlsym(pid, lk_handle, "munmap");
     if (munmap_addr <= 0) {
         err = "munmap not found in target libkernel";
         return false;
@@ -1687,13 +1656,13 @@ bool MemEngine::alloc_trampoline_near(pid_t pid, size_t size_bytes, uint64_t nea
     }
 
     uint32_t lk_handle = 0;
-    if (kernel_dynlib_handle(pid, "libkernel.sprx", &lk_handle) != 0 &&
-        kernel_dynlib_handle(pid, "libkernel_sys.sprx", &lk_handle) != 0) {
+    if (kdynlib_handle(pid, "libkernel.sprx", &lk_handle) != 0 &&
+        kdynlib_handle(pid, "libkernel_sys.sprx", &lk_handle) != 0) {
         err_code = "E_DYNLIB";
         err_hint = "Could not locate libkernel handle in target process";
         return false;
     }
-    intptr_t mmap_addr = kernel_dynlib_dlsym(pid, lk_handle, "mmap");
+    intptr_t mmap_addr = kdynlib_dlsym(pid, lk_handle, "mmap");
     if (mmap_addr <= 0) {
         err_code = "E_DYNLIB_SYM";
         err_hint = "Could not resolve mmap in target libkernel";
@@ -1706,7 +1675,7 @@ bool MemEngine::alloc_trampoline_near(pid_t pid, size_t size_bytes, uint64_t nea
         // page that lands within the rel32 reach (+-1.75 GB); a page that lands elsewhere is unmapped again.
         static const int64_t kHints[] = {0x20000000, 0x30000000, 0x40000000, 0x60000000, -0x20000000, -0x10000000,
                                          0x10000000, 0x50000000};
-        intptr_t munmap_addr = near_addr ? kernel_dynlib_dlsym(pid, lk_handle, "munmap") : 0;
+        intptr_t munmap_addr = near_addr ? kdynlib_dlsym(pid, lk_handle, "munmap") : 0;
         const int tries = near_addr ? static_cast<int>(sizeof(kHints) / sizeof(kHints[0])) : 1;
         bool placed = false;
         for (int t = 0; t < tries && !placed; ++t) {
@@ -1755,6 +1724,7 @@ bool MemEngine::alloc_trampoline_near(pid_t pid, size_t size_bytes, uint64_t nea
     bool exec_ok = false;
     for (int attempt = 0; attempt < 20 && !exec_ok; ++attempt) {
         if (attempt) usleep(5000);
+        KMemLock kmem_lock;
         kernel_mprotect(pid, static_cast<intptr_t>(ret), size_bytes, PROT_READ | PROT_WRITE | PROT_EXEC);
         for (const auto& v : get_vm_map(pid)) {
             if (ret >= v.start && ret < v.end) {

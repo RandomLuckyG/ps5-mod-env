@@ -1,3 +1,4 @@
+#include "kmem_lock.hpp"
 #include "injector.hpp"
 #include "elf_validate.hpp"
 #include "patch_parse.hpp"
@@ -78,8 +79,8 @@ bool Injector::check_loader_ready(pid_t pid, std::string& err_hint) const {
         return false;
     }
     uint32_t lk_handle = 0;
-    if (kernel_dynlib_handle(pid, "libkernel.sprx", &lk_handle) != 0 &&
-        kernel_dynlib_handle(pid, "libkernel_sys.sprx", &lk_handle) != 0) {
+    if (kdynlib_handle(pid, "libkernel.sprx", &lk_handle) != 0 &&
+        kdynlib_handle(pid, "libkernel_sys.sprx", &lk_handle) != 0) {
         err_hint = "Target process has not finished loading libkernel";
         return false;
     }
@@ -144,7 +145,7 @@ bool Injector::manual_map_elf(pid_t pid, const std::vector<uint8_t>& elf_bytes,
     // 3. Apply relocations to the local image (offsets and symbol indexes were validated)
     std::vector<uint8_t>& image = model.image;
     uint32_t lk_handle = 0;
-    kernel_dynlib_handle(pid, "libkernel.sprx", &lk_handle);
+    kdynlib_handle(pid, "libkernel.sprx", &lk_handle);
     std::string unresolved;
     for (const elfv::Reloc& r : model.relocs) {
         uint64_t val = 0;
@@ -156,8 +157,8 @@ bool Injector::manual_map_elf(pid_t pid, const std::vector<uint8_t>& elf_bytes,
             if (sym.defined) {  // defined inside the plugin itself
                 resolved = static_cast<intptr_t>(remote_base + sym.value);
             } else {
-                resolved = kernel_dynlib_dlsym(pid, lk_handle, sym.name.c_str());
-                if (resolved <= 0) resolved = kernel_dynlib_resolve(pid, lk_handle, sym.name.c_str());
+                resolved = kdynlib_dlsym(pid, lk_handle, sym.name.c_str());
+                if (resolved <= 0) resolved = kdynlib_resolve(pid, lk_handle, sym.name.c_str());
             }
             if (resolved <= 0) {
                 unresolved += unresolved.empty() ? sym.name : std::string(", ") + sym.name;
@@ -245,9 +246,9 @@ bool Injector::inject_sprx(pid_t pid, const std::string& sprx_path, bool force_m
     bool loaded = false;
     if (!force_manual_map) {
         uint32_t lk_handle = 0;
-        if (kernel_dynlib_handle(pid, "libkernel.sprx", &lk_handle) == 0 ||
-            kernel_dynlib_handle(pid, "libkernel_sys.sprx", &lk_handle) == 0) {
-            intptr_t load_fn = kernel_dynlib_dlsym(pid, lk_handle, "sceKernelLoadStartModule");
+        if (kdynlib_handle(pid, "libkernel.sprx", &lk_handle) == 0 ||
+            kdynlib_handle(pid, "libkernel_sys.sprx", &lk_handle) == 0) {
+            intptr_t load_fn = kdynlib_dlsym(pid, lk_handle, "sceKernelLoadStartModule");
             uint64_t str_page = 0;
             std::string tmp_code, tmp_hint;
             if (load_fn > 0 && MemEngine::instance().alloc_private_trampoline(pid, 16384, str_page, tmp_code, tmp_hint)) {
@@ -259,7 +260,7 @@ bool Injector::inject_sprx(pid_t pid, const std::string& sprx_path, bool force_m
                     int32_t h = static_cast<int32_t>(ret);
                     if (h > 0) {
                         handle = h;
-                        base_addr = static_cast<uint64_t>(kernel_dynlib_mapbase_addr(pid, static_cast<uint32_t>(h)));
+                        base_addr = static_cast<uint64_t>(kdynlib_mapbase_addr(pid, static_cast<uint32_t>(h)));
                         loaded = true;
                     } else {
                         sce_error = hex_u64(static_cast<uint32_t>(ret));

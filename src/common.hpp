@@ -268,6 +268,15 @@ struct JsonVal {
         const JsonVal* v = get(k);
         return (v && v->type == String) ? v->sval : def;
     }
+    // A value that may be sent as text or as a JSON number ("value": 100 and "value": "100" mean the same).
+    std::string text(const std::string& k, const std::string& def = "") const {
+        const JsonVal* v = get(k);
+        if (!v || v->type != Number) return str(k, def);
+        if (v->nval == static_cast<double>(v->ival)) return std::to_string(v->ival);
+        char buf[40];
+        snprintf(buf, sizeof(buf), "%.17g", v->nval);
+        return buf;
+    }
     int64_t i64(const std::string& k, int64_t def = 0) const {
         const JsonVal* v = get(k);
         if (!v) return def;

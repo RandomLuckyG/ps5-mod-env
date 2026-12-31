@@ -19,7 +19,8 @@ MEMORY_TOOLS = {"ps5_mem_read", "ps5_mem_write", "ps5_scan_aob", "ps5_scan_point
 MUST_WARN = {"ps5_api", "ps5_mem_write", "ps5_console_control", "ps5_send_payload", "ps5_install_daemon", "ps5_pkg_install", "ps5_inject_sprx",
              "ps5_ftp_transfer", "ps5_fs_chmod", "ps5_xml_patches"}
 # The only requests a read-only tool may send: light reads that change nothing
-LIGHT_READS = {"/ai/capabilities", "/ai/snapshot", "/ai/delta", "/proc/modules", "/proc/files", "/apps/list", "/console/storage", "/ftp/progress"}
+LIGHT_READS = {"/ai/capabilities", "/ai/snapshot", "/ai/delta", "/proc/modules", "/proc/files", "/apps/list", "/console/storage", "/ftp/progress",
+               "/watch"}   # waits: reads one log file and the process list, never game memory
 
 
 class Recorder:

@@ -15,6 +15,27 @@ class McpCalls(unittest.TestCase):
         r = bridge.safe_mcp_call(bridge.PS5Client("127.0.0.1", http_port=1, timeout=1), "ps5_dlsym_batch", {"symbols": ["open"]})
         self.assertEqual(r["code"], "E_NET")
 
+    def test_waiting_tools(self):
+        """The HTTP timeout must be longer than the wait, and a refused press must not take a screenshot."""
+        sent = []
+
+        class Fake:
+            def request_json(self, method, path, body=None, params=None, timeout=None):
+                sent.append((method, path, body, params, timeout))
+                if path == "/pad/inject":
+                    return {"ok": False, "code": "E_NO_ACTIVE_GAME", "data": {}}
+                return {"ok": True, "code": "E_OK", "data": {"id": "m1"}}
+
+        call = bridge.handle_mcp_call
+        call(Fake(), "ps5_wait_event", {"path": "/data/x.log", "timeout": 999, "need_game": False})
+        self.assertEqual(sent[-1][3]["timeout"], 300)
+        self.assertEqual(sent[-1][3]["need_game"], 0)
+        self.assertGreater(sent[-1][4], 317)
+        call(Fake(), "ps5_pad_macro", {"steps": [{"press": "down"}], "wait": 5})
+        self.assertEqual([x[1] for x in sent[-2:]], ["/pad/macro", "/pad/macro/status"])
+        self.assertEqual(sent[-1][3], {"id": "m1", "wait": 5})
+        self.assertEqual(call(Fake(), "ps5_pad_and_see", {"buttons": 64, "require_game": True})["code"], "E_NO_ACTIVE_GAME")
+
     def test_pin_file_is_not_recorded(self):
         with tempfile.TemporaryDirectory() as d:
             calls.record(Path(d), "ps5_api", {"path": "/fs?path=/data/ps5_mod_env/pin.log"}, {"ok": True, "data": {"size": 11, "text": "PIN=123456\n"}})

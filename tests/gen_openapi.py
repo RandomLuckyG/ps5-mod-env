@@ -4,7 +4,7 @@
     python tests/gen_openapi.py            # print
     python tests/gen_openapi.py --write    # update docs/openapi.json
 
-The field lists are extracted from jbody.str/i64/u64/f64/boolean("name") and req.params.at/count("name") calls
+The field lists are extracted from jbody.str/i64/u64/f64/boolean/text("name") and req.params.at/count("name") calls
 inside each route's block, so they show what a handler READS; types follow the accessor used. Descriptions are
 not invented: see docs/API_REFERENCE.md for semantics. tests/test_openapi.py fails when this file and the sources drift.
 """
@@ -19,7 +19,7 @@ import gen_routes  # noqa: E402
 ROOT = gen_routes.ROOT
 OUT = ROOT / "docs" / "openapi.json"
 PUBLIC = {"/health", "/"}
-TYPES = {"str": "string", "i64": "integer", "u64": "integer", "f64": "number", "boolean": "boolean"}
+TYPES = {"str": "string", "i64": "integer", "u64": "integer", "f64": "number", "boolean": "boolean", "text": ["string", "number"]}
 
 
 def route_blocks(text):
@@ -36,7 +36,7 @@ def route_blocks(text):
 
 def fields(block):
     body = {}
-    for t, name in re.findall(r'jbody\.(str|i64|u64|f64|boolean)\("([A-Za-z0-9_]+)"', block):
+    for t, name in re.findall(r'jbody\.(str|i64|u64|f64|boolean|text)\("([A-Za-z0-9_]+)"', block):
         body.setdefault(name, TYPES[t])
     query = set(re.findall(r'req\.params\.(?:at|count|find)\("([A-Za-z0-9_]+)"', block))
     return body, sorted(query)

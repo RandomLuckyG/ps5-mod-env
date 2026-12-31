@@ -1,5 +1,6 @@
 // REST handlers: CONSOLE IO / PAD / CAPTURE / PERF / OVERLAY
 // Moved verbatim from NetServer::dispatch() (stage 3); only `return resp;` became `return true;`.
+#include "kmem_lock.hpp"
 #include "handlers.hpp"
 #include "safety.hpp"
 #include "log_hub.hpp"
@@ -84,9 +85,12 @@ bool handle_console(const HttpRequest& req, const JsonVal& jbody, HttpResponse& 
     if (req.method == "GET" && req.path == "/daemon/creds") {
         pid_t me = getpid();
         uint8_t caps[16] = {0};
+        pthread_mutex_lock(KMemLock::mu());   // looks only: KMemLock itself would repair what is shown here
         kernel_get_ucred_caps(me, caps);
         resp.body = ok_resp("{\"authid\":" + json_str(hex_u64(kernel_get_ucred_authid(me))) +
-                            ",\"caps\":" + json_str(hex_encode(caps, 16)) + "}");
+                            ",\"caps\":" + json_str(hex_encode(caps, 16)) +
+                            ",\"repairs\":" + std::to_string(g_cred_repairs.load()) + "}");
+        pthread_mutex_unlock(KMemLock::mu());
         return true;
     }
     if (req.method == "POST" && req.path == "/daemon/exit") {

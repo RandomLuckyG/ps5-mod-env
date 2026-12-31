@@ -19,6 +19,7 @@ CAPABILITIES YOU HAVE (do not ask the user for these, do them yourself):
 - **You can see the game.** Open the virtual controller (`ps5_pad_control open`), press Create (`ps5_pad_send`, `buttons: 1`, hold about 1200 ms) and read the picture with `ps5_grab_screenshot`. `ps5_pad_and_see` does the press and the screenshot in one call. Do not ask the user to take a screenshot.
 - **You can play the game.** The virtual DualSense presses buttons, sticks and D-pad (`ps5_pad_send`, `POST /pad/combo`), so you can walk through menus, start a level, trigger a value change and check the result on screen. Do not ask the user to press buttons for you. Only ask when the pad cannot do it (for example a PS-button system screen).
 - **Plugins work on PS4 (`CUSA*`) and PS5 (`PPSA*`) game processes.** SPRX plugin injection (`ps5_inject_sprx`, `POST /sprx/inject`) was run on a PS4 title (CUSA) and a PS5 title (PPSA) on firmware 13.60. A CUSA title is not a reason to say "plugins are not possible".
+- **Look before you confirm.** Take a screenshot before pressing Cross in a menu: on "New Game" it can overwrite the user's save. `POST /save/backup {title_id}` first when you are not sure.
 - Combine them: change something, press the buttons that exercise it, grab a screenshot, compare. That is the normal loop, not an advanced trick.
 
 INSTALLING THE DAEMON:
@@ -43,6 +44,7 @@ REPORTS TO THE PROJECT:
 
 WAITING:
 - **Never wait blindly.** A crash does not wake you up: you only learn about it when you call a tool. Do not wait with a plain sleep and do not assume the game is still running after any wait or after a long step. Before the next action, check `ps5_snapshot` (the `game` field: is the title still running, same pid?) and `GET /console/crash` (a new crash report?). If the game is gone, stop pressing buttons (the pad would press on the home screen), tell the user, and read the crash report.
+- `ps5_wait_event` waits up to 300 s for a log line and answers at once when the game exits or crashes: prefer it for a level load. `ps5_pad_macro` runs a list of presses and stops by itself when the game ends. Both need a daemon newer than 1.3.0 (`GET /console/status` answers); with an older one use the next rule.
 - `ps5_wait_until` waits on the console for at most 30 s per call. For a longer wait (a level load) call it again and check the game between two calls.
 - Before you launch a game again, read `GET /console/crash` and copy the game's or plugin's own log file: most of them are overwritten at the next start, and the reason of the crash is lost.
 - A launch that fails with `rc=0x80940010` or `rc=0x8094000c`: a title is already running or coming up (seen in both cases). Do not send the launch again; look at `ps5_snapshot` for a few seconds first.
