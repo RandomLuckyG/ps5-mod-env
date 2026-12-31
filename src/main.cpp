@@ -5,6 +5,7 @@
 #include "mem_engine.hpp"
 #include "injector.hpp"
 #include "console_io.hpp"
+#include "pad_macro.hpp"
 #include "ftp_server.hpp"
 #include "net_server.hpp"
 #include "handlers/handlers.hpp"
@@ -225,6 +226,7 @@ int main(int argc, char* argv[]) {
     ps5mod::LogHub::instance().push("daemon", "INFO", "Shutting down cleanly...");
     ps5mod::NetServer::instance().stop();
     ps5mod::FtpServer::instance().stop();
+    ps5mod::PadMacro::instance().stop();   // closes the virtual pad
     ps5mod::ConsoleIO::instance().stop();
     ps5mod::Injector::instance().stop();
     ps5mod::MemEngine::instance().stop();

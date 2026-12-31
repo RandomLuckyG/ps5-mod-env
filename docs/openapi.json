@@ -3,7 +3,7 @@
   "info": {
     "title": "ps5_mod_env daemon API",
     "version": "1.2.0",
-    "description": "Generated from the daemon sources by tests/gen_openapi.py. Every response is the envelope {ok, code, data, hint}; a 200 may also carry backup_warning. Raw endpoints (/fs, /capture) return bytes. Prefix routes: /capture, /localpkg/."
+    "description": "Generated from the daemon sources by tests/gen_openapi.py. Every response is the envelope {ok, code, data, hint}; a 200 may also carry backup_warning. Raw endpoints (/fs, /capture) return bytes. Prefix routes: /capture, /localpkg/, /pad/."
   },
   "servers": [
     {
@@ -413,6 +413,22 @@
         }
       }
     },
+    "/console/status": {
+      "get": {
+        "operationId": "get_console_status",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        }
+      }
+    },
     "/console/storage": {
       "get": {
         "operationId": "get_console_storage",
@@ -771,7 +787,31 @@
             }
           },
           {
+            "name": "length",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tail",
             "in": "query",
             "required": false,
             "schema": {
@@ -803,7 +843,31 @@
             }
           },
           {
+            "name": "length",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tail",
             "in": "query",
             "required": false,
             "schema": {
@@ -1673,6 +1737,9 @@
                   "r2": {
                     "type": "integer"
                   },
+                  "require_game": {
+                    "type": "boolean"
+                  },
                   "rx": {
                     "type": "integer"
                   },
@@ -1802,6 +1869,9 @@
                   "r2": {
                     "type": "integer"
                   },
+                  "require_game": {
+                    "type": "boolean"
+                  },
                   "rx": {
                     "type": "integer"
                   },
@@ -1816,6 +1886,108 @@
             }
           }
         }
+      }
+    },
+    "/pad/macro": {
+      "post": {
+        "operationId": "post_pad_macro",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "start_timeout_ms": {
+                    "type": "integer"
+                  },
+                  "title_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pad/macro/cancel": {
+      "post": {
+        "operationId": "post_pad_macro_cancel",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pad/macro/status": {
+      "get": {
+        "operationId": "get_pad_macro_status",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/pad/open": {
@@ -3071,6 +3243,80 @@
             }
           }
         }
+      }
+    },
+    "/watch": {
+      "get": {
+        "operationId": "get_watch",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        },
+        "parameters": [
+          {
+            "name": "need_game",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "pattern",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_timeout",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "timeout",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "title_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/watchpoint/clear": {

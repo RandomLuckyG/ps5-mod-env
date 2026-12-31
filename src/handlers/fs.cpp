@@ -10,6 +10,7 @@
 #include "selftest.hpp"
 #include "ftp_server.hpp"
 #include "webui.hpp"
+#include "file_follow.hpp"
 #include <signal.h>
 #include <ps5/kernel.h>
 #include <map>
@@ -92,6 +93,46 @@ bool handle_fs(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp)
                 closedir(d);
                 arr += "]";
                 resp.body = ok_resp("{\"path\":" + json_str(canon) + ",\"entries\":" + arr + "}");
+                return true;
+            }
+
+            // Part of a file: offset=<byte> [length=<bytes>], or tail=<lines>. X-File-Size and X-Next-Offset let a client
+            // follow a growing log. At most 4 MB per answer, regular files only, any file size.
+            if (req.params.count("offset") || req.params.count("tail")) {
+                constexpr uint64_t kMaxPart = 4 * 1024 * 1024;
+                uint64_t off = 0, len = kMaxPart, lines = 0;
+                const bool by_tail = req.params.count("tail") > 0;
+                if ((by_tail && req.params.count("offset")) ||
+                    (by_tail && (!parse_dec(req.params.at("tail"), lines) || lines == 0 || lines > 100000)) ||
+                    (!by_tail && !parse_dec(req.params.at("offset"), off)) ||
+                    (req.params.count("length") && !parse_dec(req.params.at("length"), len))) {
+                    resp.status = 400;
+                    resp.body = err_resp("E_INVALID_ARG", "Use offset=<byte> with an optional length=<bytes>, or tail=<1..100000 lines>");
+                    return true;
+                }
+                if (!S_ISREG(st.st_mode)) {
+                    resp.status = 400;
+                    resp.body = err_resp("E_INVALID_ARG", "offset and tail work on regular files only");
+                    return true;
+                }
+                const uint64_t size = static_cast<uint64_t>(st.st_size);
+                len = std::min(len, kMaxPart);
+                if (by_tail) { len = std::min(size, kMaxPart); off = size - len; }
+                std::string part;
+                if (off < size && !read_at(canon, off, static_cast<size_t>(std::min(len, size - off)), part)) {
+                    resp.status = 500;
+                    resp.body = err_resp("E_FS_READ", "Failed to read file");
+                    return true;
+                }
+                if (by_tail) {
+                    const size_t skip = tail_start(part, static_cast<size_t>(lines));
+                    part.erase(0, skip);
+                    off += skip;
+                }
+                resp.content_type = "application/octet-stream";
+                resp.extra_headers = "X-File-Size: " + std::to_string(size) + "\r\nX-Offset: " + std::to_string(off) +
+                                     "\r\nX-Next-Offset: " + std::to_string(off + part.size()) + "\r\n";
+                resp.body = std::move(part);
                 return true;
             }
 

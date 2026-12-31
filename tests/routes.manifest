@@ -14,6 +14,7 @@ POST /console/reboot
 POST /console/restart
 POST /console/resume
 POST /console/shutdown
+GET /console/status
 GET /console/storage
 POST /console/suspend
 POST /console/toast
@@ -55,12 +56,16 @@ GET /mods/list
 POST /mods/recover
 POST /mods/validate
 * /overlay
+PREFIX /pad/
 POST /pad/bind
 POST /pad/close
 POST /pad/combo
 POST /pad/diag
 POST /pad/evict
 POST /pad/inject
+POST /pad/macro
+POST /pad/macro/cancel
+GET /pad/macro/status
 POST /pad/open
 POST /pad/record/start
 POST /pad/record/stop
@@ -107,5 +112,6 @@ DELETE /vfs/remove
 GET /vfs/status
 POST /vfs/unapply
 POST /wait/until
+GET /watch
 POST /watchpoint/clear
 POST /watchpoint/set

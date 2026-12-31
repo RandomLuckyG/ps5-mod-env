@@ -12,6 +12,7 @@ struct HttpRequest {
     std::unordered_map<std::string, std::string> params;
     std::string body;
     std::string peer;  // client IPv4 address, "" if unknown
+    int client_fd = -1;  // for requests that wait: see client_gone()
     bool preauthenticated = false;  // a large body was only read after a valid login; do not consume a second nonce
 };
 
@@ -19,6 +20,7 @@ struct HttpResponse {
     int status = 200;
     std::string content_type = "application/json";
     std::string body;
+    std::string extra_headers;  // complete lines, each ending in CRLF
 };
 
 class NetServer {
@@ -27,6 +29,7 @@ public:
 
     bool start(uint16_t http_port, uint16_t bin_port);
     void stop();
+    bool running() const { return running_.load(); }
 
     uint16_t active_http_port() const { return http_port_; }
     uint16_t active_bin_port() const { return bin_port_; }

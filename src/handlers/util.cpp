@@ -131,12 +131,43 @@ std::string build_snapshot_data(bool include_capture, uint64_t since_id, uint64_
            ",\"cpu_freq_mhz\":" + std::to_string(tel.cpu_freq_mhz) +
            ",\"game_rss_bytes\":" + std::to_string(tel.game_rss_bytes) +
            ",\"fw_version\":" + json_str(hex_u64(tel.fw_version)) + "},"
+           "\"status\":" + game_status_json() + ","
            "\"crash\":{\"has_crash\":" + std::string(crash.has_crash ? "true" : "false") +
            ",\"fault_rva\":" + json_str(hex_u64(crash.fault_rva)) +
            ",\"excerpt\":" + json_str(crash.klog_excerpt) + "},"
            "\"logs\":" + logs_j + ","
            "\"capture\":" + cap_j +
            "}";
+}
+
+// The watchdog refreshes its picture twice a second; a process that ended since then is reported as not running.
+std::string game_status_json() {
+    const GameRun r = ConsoleIO::instance().game_run();
+    const CrashReport c = ConsoleIO::instance().last_crash();
+    const bool alive = r.running && MemEngine::instance().is_process_alive(static_cast<pid_t>(r.pid));
+    const uint64_t now = monotonic_ms();
+    std::string last = "null";
+    if (r.last.known) {
+        last = "{\"title_id\":" + json_str(r.last.title_id) + ",\"pid\":" + std::to_string(r.last.pid) +
+               ",\"reason\":" + json_str(r.last.reason) + ",\"ran_s\":" + std::to_string(r.last.ran_ms / 1000) +
+               ",\"ended_s_ago\":" + std::to_string((now - r.last.ended_ms) / 1000) + "}";
+    }
+    return "{\"running\":" + std::string(alive ? "true" : "false") +
+           ",\"ending\":" + (r.running && !alive ? "true" : "false") +
+           ",\"title_id\":" + json_str(r.running ? r.title_id : "") +
+           ",\"pid\":" + std::to_string(r.running ? r.pid : -1) +
+           ",\"uptime_s\":" + std::to_string(r.running ? (now - r.seen_ms) / 1000 : 0) +
+           ",\"last_run\":" + last +
+           ",\"last_crash_id\":" + std::to_string(c.has_crash ? c.ts_ms : 0) +
+           ",\"last_crash_title\":" + json_str(c.title_id) +
+           ",\"last_crash_signal\":" + json_str(c.signal_text) + "}";
+}
+
+bool client_gone(const HttpRequest& req) {
+    if (req.client_fd < 0) return false;
+    char c;
+    const ssize_t n = recv(req.client_fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+    return n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
 }
 
 // Host must be an address or a LAN-only name: a public domain here means DNS rebinding.

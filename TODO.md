@@ -3,32 +3,41 @@
 Finished work is in CHANGELOG.md, PLAN.md and docs/FIXED_LIMITATIONS.md. Limits that remain are in LIMITATIONS.md.
 Rules for console work: never write the console IP or PIN to a file; deploy exactly the ELF that was built and hashed for the release; one game at a time.
 
-## First priority: pad macros with waits (`POST /pad/macro`), feature request from another project
-Problem: automated in-game tests are driven from the PC, one HTTP call per button press, with fixed sleeps. Timing depends on the network, every wait is sized for the worst case (about 100 s for a level that may load in 20 s), and when the game crashes the script keeps pressing buttons on the home screen.
-Builds on: `/pad/open`, `/pad/inject` (`buttons`, `hold_ms`, `lx`, `ly`, `rx`, `ry`), `/pad/close`, `/capture?trigger=1`, `/fs?path=`, `/console/launch`, `/console/kill`, `/console/crash`.
-- [ ] A macro is a list of steps the daemon runs itself: `press` (`buttons`, `hold_ms`, sticks optional; same as `/pad/inject`), `sleep` (`ms`), `wait_log` (`path`, `match`, `timeout_ms`: wait until a NEW line containing `match` appears in the file), `shot` (`name`: capture the screen and keep it for the result), `repeat` (`times`, `steps`). Request body: `{"title_id": "...", "steps": [...]}`.
-- [ ] `wait_log` matches only lines written after the step started and copes with the file being truncated or recreated at game launch.
-- [ ] Abort the macro if the title exits or crashes; report it with the crash information.
-- [ ] Always close the virtual pad at the end, also on error, timeout or cancel.
-- [ ] Asynchronous: return a job id, with endpoints for status (current step) and cancel. One macro at a time; a second request gets a clear "busy" error.
-- [ ] The result lists each step with start time, duration and outcome, plus the screenshots.
-- [ ] Optional: save a macro by name and run it by name.
-- Done when: one call takes a freshly launched game through menu navigation and a level load, returns as soon as the log line appears, and stops with a clear error if the game crashes on the way.
-- Constraints for the build: PIN, write whitelist and game-process lock stay; new endpoints only (API backward compatibility); add the routes to `tests/routes.manifest` and the OpenAPI file; unit-test the pure parts (step validation, log-tail matching with truncation); console test only with the owner's go-ahead, one game at a time.
+## START HERE (when the owner says "continue the todo")
+State on 2026-12-31: the code for parts 1-3 below is written, unit-tested on a PC and builds with both flavors. **None of it has run on a console yet.** The owner was away from the console; ask once for its address and PIN if the last ones do not answer. The owner gave the go-ahead to test everything here on the console; what is known to hang it stays off limits (kernel reads of DEVICE pages, live scans of code over 32 MB, several memory operations at once).
 
-## First priority, part 2: observing a running game from a client (feature request from another project)
-First check what already exists and document in the README what is already supported; implement and document only what is missing. Known so far: `GET /proc/active` (running game), `GET /console/crash` (last crash report), `GET /logs?since_id=&source=&filter=&tail=` (the daemon's own log hub), `GET /fs` (whole files; no `offset`/`tail` found in the source, verify before implementing).
-- [ ] Wait for an event: long-poll `GET /watch?path=<log file>&pattern=<regex>&timeout=<sec>`. Returns as soon as a NEW line matches, or the game process exits or crashes, or the timeout passes. The response says which of the three happened, with the matching line or the exit reason. Why: a client now downloads the whole log every few seconds to notice a crash. The macro step `wait_log` (above) should reuse the same log-tail code.
-- [ ] Partial file reads: `GET /fs` with `offset=<byte>` or `tail=<lines>`, also returning the file size, so a client can follow a log without fetching all of it.
-- [ ] Status: one endpoint returning the running title ID, pid, uptime and the last exit or crash of the previous run if known. Why: a client must tell "game is loading" from "game is gone". Check first whether `/proc/active` can be extended (new fields only).
-- [ ] Requirements: same API key auth as the other endpoints; a waiting request must not block other requests (pad input, file reads) and must be cancelled cleanly when the client disconnects (a long-poll must not hold the daemon's global kernel-memory lock, and must have a hard maximum timeout). README section with a curl example for each.
+On a PC, no console needed:
+- [ ] Ideas 1, 4, 5, 6 of the port project (below).
+- [ ] MCP tools: `ps5_wait_event` (`GET /watch`), `ps5_pad_macro` (run, status, cancel), `require_game` for `ps5_pad_send` and `ps5_pad_and_see`, part of a file. The HTTP timeout of the client must be longer than the wait.
+- [ ] README section with a curl example for `/watch`, `/fs?offset=` / `tail=`, `/console/status`, `/pad/macro`; endpoint list, `/ai/capabilities`, CHANGELOG.
+- [ ] Agents must not stop to ask: an AUTONOMY section in `AI_AGENT_GUIDE.md` and `AGENTS.md`. Keep a task list; when a step is done or a conclusion is reached, start the next task; when one task is blocked, write the question down and go on with another; choose the sensible default and note it. Stop only for: everything finished, the console does not answer, something that can lose data or cannot be undone, publishing. A rule alone does not wake an agent whose turn ended: also give the owner a ready prompt for a self-continuing run (`/loop`).
+- [ ] The owner's other projects use their own older copy of this repository, so they do not see these rules: tell the owner how to update it and what to put in the project's own agent file.
 
-## First priority, part 3: an agent that waits must notice a crash
-Problem: an AI agent works on a game, waits (a sleep, or its turn simply ends), and meanwhile the game crashes. Nothing wakes the agent: a daemon cannot push into an AI session, the agent only learns something when it calls a tool. So the waiting has to happen inside a tool call that returns on a crash, and the agent must re-check before it continues.
-- [ ] Rule for agents (written now in `AGENTS.md` and `AI_AGENT_GUIDE.md`, using `ps5_snapshot` and `GET /console/crash`): never wait with a plain sleep; after every wait check that the game still runs and that there was no new crash before the next action.
-- [ ] MCP tool (for example `ps5_wait_event`) wrapping `GET /watch` (part 2): waits for a log line, a crash, an exit or a timeout and returns which one happened. Update the rule above to use it once it exists.
-- [ ] Pad input with no running game answers a clear error (`E_NO_ACTIVE_GAME`) instead of pressing buttons on the home screen. Check the current behaviour first (new behaviour only if it does not break the existing API).
-- [ ] Optional: a `game_alive` / `last_crash_id` field in the answers agents call most (`/health` or `ps5_snapshot`), so a crash is noticed on the very next call.
+On the console, in this order (deploy the build, one game at a time):
+- [ ] 1. `compat_check` and the firmware check still pass (the watchdog changed: a single failed game lookup no longer counts as an exit).
+- [ ] 2. `/console/status`: no game, game running, closed by the daemon, closed by hand, crash.
+- [ ] 3. `/fs?offset=` and `tail=` on a growing log; `/dev/klog` must be refused.
+- [ ] 4. `/watch`: match, exit, crash, timeout; the client disconnects; other requests keep working while 4 wait; the fifth gets `E_BUSY`.
+- [ ] 5. `/pad/macro`: menu navigation with `wait_log` and `shot`; cancel; the game is closed in the middle (no press may reach the home screen); a second macro gets `E_BUSY`; the pad is closed at the end every time.
+- [ ] 6. `require_game: true` with no game: `E_NO_ACTIVE_GAME`, nothing pressed.
+- [ ] 7. Ideas 2, 3 and 7 below: experiments.
+
+## Parts 1-3: written, not console-tested
+- Part 1, `POST /pad/macro`, `GET /pad/macro/status?id=&wait=`, `POST /pad/macro/cancel`: steps `press`, `sleep`, `wait_log`, `shot`, `repeat`; a stored macro runs by name from `/data/ps5_mod_env/macros/<name>.json`. `wait_log` takes `"from": "previous_step"` for a line that is written while the button before it is still held. Code: `src/pad_macro_plan.hpp`, `src/pad_macro.cpp`.
+  Done when: one call takes a freshly launched game through menu navigation and a level load, returns as soon as the log line appears, and stops with a clear error if the game crashes on the way.
+- Part 2, `GET /watch`, `GET /fs` with `offset` / `length` / `tail`, `GET /console/status`. Code: `src/log_tail.hpp`, `src/file_follow.hpp`, `src/game_run.hpp`, `src/game_watch.hpp`, `src/handlers/observe.cpp`.
+- Part 3, an agent that waits must notice a crash: `status` in `ps5_snapshot`, `require_game` for `/pad/inject` and `/pad/combo` (opt-in, so existing clients keep working). MCP tool still missing (above).
+- Limits built in: at most 4 waiting requests of the 16 connections, 5 minutes each; regular files only; before every macro press the game must still be alive; no PS button in macros; 20 screenshots per macro and the last 5 macros kept.
+
+## Ideas from a port project (skate. PS4 title on PS5, firmware 13.60, 2026-12-31)
+Check first what already exists; new behaviour only if the API stays backward compatible.
+- [ ] 1. **Keep the game's log with the crash report.** A client registers files to watch; on crash, exit and before the next launch the daemon copies them next to the report. Why: the plugin's log is rewritten at every launch, so a crash's log is lost unless read before starting the game again. Risk: low (limit size, number of files and kept copies).
+- [ ] 2. **Virtual pad opened after the game started.** Seen: the game ignored the presses, and the physical controller stopped working while the pad was open (cause not investigated). Open it as part of `/console/launch`, or answer a clear warning that the game does not read it. Risk: low; needs the console. It matters for part 1: a macro opens the pad while the game already runs.
+- [ ] 3. **Frame times from outside** (if feasible), e.g. `GET /perf/frames?seconds=60`: flip-interval histogram and the time of each slow frame. `/perf` has temperatures and memory only. Why: measuring stutters meant building a logger into the plugin. Risk: unknown, never tried. First experiment: one remote call of `sceVideoOutGetFlipStatus` in the game, twice, and compare the counters (worst case: the game crashes).
+- [ ] 4. **GPU crash reports.** For `GPU_FAULT_PAGE_FAULT_ASYNC`: no address, registers or backtrace, and `klog_tail_50` is mostly memory statistics (`[SceShellCore] FMEM` lines, one per process). Filter that noise and keep more lines from before the exception. The port project has a real report to test with. Risk: low.
+- [ ] 5. **`/payload/send` from the PC.** Accept the ELF's bytes (today: a path on the console only) and return the first seconds of the payload's output. Risk: low.
+- [ ] 6. **`/console/launch` states.** While the title is already coming up it returns a raw code (seen `0x80940010` and `0x8094000c`); answer a named state such as "already launching" or "already running" (new field, keep `E_CONSOLE_OP`). Risk: low.
+- [ ] 7. **A quick JPEG screenshot without the Create button.** `/capture/live` presses Create and returns HDR JPEG XR. In this project screenshots ended up coming from a third-party stream shown in OBS. Risk: unknown. Not through kernel reads of the framebuffer (DEVICE memory, has hung the console). First experiment: only list which screenshot functions the system libraries export, without calling them.
 
 ## Needs the owner at the console
 - [ ] Network watch, long outage: switch the console's network off for about two minutes with the daemon running, then back on (LIMITATIONS 9). Switching to another network already worked (2026-12-23).
