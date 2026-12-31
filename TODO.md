@@ -8,10 +8,8 @@ State on 2026-12-31: the code for parts 1-3 below is written, unit-tested on a P
 
 On a PC, no console needed:
 - [ ] Ideas 1, 4, 5, 6 of the port project (below).
-- [ ] MCP tools: `ps5_wait_event` (`GET /watch`), `ps5_pad_macro` (run, status, cancel), `require_game` for `ps5_pad_send` and `ps5_pad_and_see`, part of a file. The HTTP timeout of the client must be longer than the wait.
+- [ ] MCP tools: `ps5_wait_event` (`GET /watch`), `ps5_pad_macro` (run, status, cancel), `require_game` for `ps5_pad_send` and `ps5_pad_and_see`, part of a file. The HTTP timeout of the client must be longer than the wait. Then point the waiting rules in `AI_AGENT_GUIDE.md`, `AGENTS.md` and the skill to `ps5_wait_event` (they name `ps5_wait_until` for the published version).
 - [ ] README section with a curl example for `/watch`, `/fs?offset=` / `tail=`, `/console/status`, `/pad/macro`; endpoint list, `/ai/capabilities`, CHANGELOG.
-- [ ] Agents must not stop to ask: an AUTONOMY section in `AI_AGENT_GUIDE.md` and `AGENTS.md`. Keep a task list; when a step is done or a conclusion is reached, start the next task; when one task is blocked, write the question down and go on with another; choose the sensible default and note it. Stop only for: everything finished, the console does not answer, something that can lose data or cannot be undone, publishing. A rule alone does not wake an agent whose turn ended: also give the owner a ready prompt for a self-continuing run (`/loop`).
-- [ ] The owner's other projects use their own older copy of this repository, so they do not see these rules: tell the owner how to update it and what to put in the project's own agent file.
 
 On the console, in this order (deploy the build, one game at a time):
 - [ ] 1. `compat_check` and the firmware check still pass (the watchdog changed: a single failed game lookup no longer counts as an exit).
