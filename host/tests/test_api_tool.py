@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -25,6 +26,25 @@ class Client:
 
 
 class Api(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.state = Path(d.name) / "s"
+        p = unittest.mock.patch.object(bridge.daemon_release, "STATE_DIR", self.state)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_record_keeps_facts_and_no_secrets(self):
+        answer = {"ok": True, "code": "E_OK", "data": {"cpu": 0, "api_key": "123456", "pc": "10.0.0.7", "text": "x" * 500, "perf": {"fw_version": "0x1"}}}
+        for _ in range(bridge.call_record.MAX_CALLS + 5):
+            bridge.call_record.record(self.state, "ps5_api", {"method": "GET", "path": "/perf?key=123456"}, answer)
+        raw = (self.state / "calls.jsonl").read_text(encoding="utf-8")
+        self.assertEqual(len(raw.splitlines()), bridge.call_record.MAX_CALLS)
+        for bad in ("123456", "10.0.0.7", "xxx"):
+            self.assertNotIn(bad, raw)
+        last = json.loads(raw.splitlines()[-1])
+        self.assertEqual((last["call"], last["fields"]), ("ps5_api GET /perf", {"data.cpu": 0, "data.perf.fw_version": "0x1"}))
+
     def test_json_passes_through(self):
         c = Client(raw=json.dumps({"ok": False, "code": "E_NO_ACTIVE_GAME"}).encode())
         self.assertEqual(bridge.api_call(c, "GET", "/console/crash")["code"], "E_NO_ACTIVE_GAME")
@@ -53,6 +73,7 @@ class Api(unittest.TestCase):
             bridge.run_mcp_stdio(Off())
         codes = [json.loads(json.loads(x)["result"]["content"][0]["text"])["code"] for x in out.getvalue().splitlines()]
         self.assertEqual(codes, ["E_NET", "E_FILE_NOT_FOUND", "E_INVALID_ARG"])
+        self.assertEqual(len((self.state / "calls.jsonl").read_text(encoding="utf-8").splitlines()), 3)
 
     def test_bad_arguments_are_not_sent(self):
         c = Client()

@@ -5,7 +5,7 @@
 | 13.60 | Verified |
 | Every other firmware | Not checked: the install command sends the tester ELF first |
 
-**How the table is used.** `install-daemon` and the skill read [`compatibility.json`](compatibility.json) from the `main` branch. A listed firmware gets the normal ELF in every release, without a check. Any other firmware is checked once with the tester ELF; after a complete pass that console gets the normal ELF from then on. A firmware that failed is checked again with the next release.
+**How the table is used.** `install-daemon` and the skill read [`compatibility.json`](compatibility.json) from the `main` branch. A listed firmware gets the normal ELF in every release, without a check. Any other firmware is checked once with the tester ELF; after a complete pass that console gets the normal ELF from then on. A firmware that failed is checked again with the next release. Failures that only concern kstuff, a used port or access to `/data` belong to that console, not to the release: they are fixed there, checked again at once and never reported.
 
 **Adding a firmware (maintainer):** after a report with a complete pass, add one line to `compatibility.json` and to the tables here and in the README, and push. It counts for everybody at once, no release is needed.
 

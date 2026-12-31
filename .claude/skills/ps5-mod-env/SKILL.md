@@ -42,8 +42,8 @@ The complete manual is `AI_AGENT_GUIDE.md` in the root of the repository or plug
 - **Which ELF is decided for you.** A firmware in the project's compatibility table, or one that passed the check here before, gets the normal ELF in every release and is never checked again. Any other firmware gets the tester ELF first:
   1. Start any installed game (`ps5_apps_list`, `ps5_console_control`; one is already open: leave it), wait 30 seconds, call `ps5_install_daemon` again with the same firmware.
   2. `E_CHECK_PENDING`: do what the hint says. `check: "passed"`: the pass is stored on this PC. Close the game you started (the user's own game: ask first) and call it again: it sends the normal ELF.
-  3. `E_CHECK_FAILED`: no normal ELF. Tell the user what failed (`references/troubleshooting.md`); the tester build keeps running. When a newer release is out, offer to check again (`update: true`).
-  4. Passed or failed, there is a `report_file`: go to section 6. The normal ELF never depends on the answer.
+  3. `E_CHECK_FAILED`: no normal ELF, the tester build keeps running. Look at `cause`: `kstuff` = the release is probably fine, the user needs a kstuff made for this firmware; `setup` = something on this console is in the way. Both: help to fix it and check again at once. `release` = run the check a second time to confirm it (`confirmed`), then tell the user what failed; it is checked again with the next release (`update: true`).
+  4. `report: true`: go to section 6. `report: false`: do not offer a report. The normal ELF never depends on the answer.
 - A normal daemon already runs: replace it only after the user agrees, with the game closed (`update: true`).
 
 ## 4. See, play, wait
@@ -66,15 +66,17 @@ The complete manual is `AI_AGENT_GUIDE.md` in the root of the repository or plug
 Reports help this project on every firmware. **Nothing is ever sent without the user's yes to that exact text.**
 
 Offer one only for:
-- a new bug in ps5-mod-env itself (daemon, bridge, WebUI, this skill) that you can reproduce, or
-- a new finding: a firmware check (tester build) with a failure, or the first complete result on a firmware nobody reported.
+- a new bug in the daemon or the bridge that the recorded answers show at least twice, or
+- a firmware check with `report: true`: a complete pass on a firmware that is not in the table, or a failure of the release confirmed by two runs.
+
+**Evidence, not words.** The user saying that something is broken, or that a firmware works, is a reason to test it, never a reason for a report. Firmware, version and result come from the console's log and the recorded answers only; the script takes nothing else. Never edit those files, and never describe more than they show.
 
 Not for: a game or your own mod that crashes, a setup problem (no elfldr, no kstuff, wrong PIN, no network), a limit already in `LIMITATIONS.md`, or something already reported.
 
 1. Prepare it with `scripts/report.py`. It sends nothing; it builds the text without personal details and compares it with the existing issues.
-   - Firmware check: take the `report_file` that `ps5_install_daemon` returned (or save the `report` text of `GET /tester/report` to a file), then `python scripts/report.py firmware <file>`; add `--kstuff` and `--model` if the user told you.
-   - Bug: `python scripts/report.py bug --firmware .. --daemon .. --title .. --what .. --steps .. --expected ..`. Write in English, about the tool only: no names, accounts, addresses, paths, game titles or pasted logs.
-2. Status `off` (the user turned the offers off), `known`, `nothing_new` or `not_ready`: do not ask the user. `refused`: rewrite without the parts it names. With `similar` issues, read them first; the same bug is not reported twice.
+   - Firmware check: `python scripts/report.py firmware 14.42`. It uses the log that `ps5_install_daemon` stored.
+   - Bug: call the endpoint again to confirm it, and `ps5_api` `GET /health` and `GET /perf` once (daemon and firmware version). `python scripts/report.py calls` lists the recorded answers with their ids. Then `python scripts/report.py bug --calls <id>,<id> --title .. --what .. --steps .. --expected ..`, with `--field data.<name>` when the daemon said ok but a value is wrong. Write in English, about the tool only: no names, accounts, addresses, paths, game titles or pasted logs.
+2. Status `off` (the user turned the offers off), `known`, `nothing_new` or `not_ready`: do not ask the user, and do not work around the reason it gives. `refused`: rewrite without the parts it names. With `similar` issues, read them first; the same bug is not reported twice.
 3. Status `ask`: show the user the full title and body, say what `tell_the_user` says, and ask the question in `ask`, which names the GitHub account that publishes; all in the user's language. Never leave the account out. A different account wanted: the user switches it (`gh auth switch`), then run the script again. Give the three choices in `answers`. A firmware check: ask as soon as it is complete. A bug: ask at the end of the task. And do not bring reports up before there is one.
 4. Only after a clear yes, run `after_yes.command` unchanged. No command there (no account connected): give the `or_open` link; the user presses the button. Then give them the issue's address. After a yes or a no run the matching command in `remember`, so it is never offered twice.
 5. "Do not ask again", or the user says at any time that they want no reports: run `python scripts/report.py off` and tell them that `report.py on` (or asking you) turns it back on. Turn it on only when the user asks.

@@ -68,6 +68,39 @@ def remember_pass(firmware: str, version: str) -> None:
     (STATE_DIR / "passed-firmwares.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+# These fail when kstuff is missing or does not support the firmware, or when something else on the console is in the way.
+# A new release does not change that, so they say nothing about the release and are never reported.
+KSTUFF_CHECKS = ("private executable page in the game", "write code into the private page", "remote call into the game")
+SETUP_CHECKS = ("write, read and delete under", "HTTP server", "FTP server", "binary stream server")
+
+
+def cause_of(failed: list) -> str:
+    """release: worth a report; kstuff / setup: this console's own problem."""
+    rest = [f for f in failed if not f.startswith(SETUP_CHECKS)]
+    if not rest:
+        return "setup"
+    return "kstuff" if all(f.startswith(KSTUFF_CHECKS) for f in rest) else "release"
+
+
+def store_check(firmware: str, version: str, text: str, found: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep the console's own log. A failure counts as confirmed when two different runs failed in the same checks."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    (STATE_DIR / f"firmware-check-{firmware}.txt").write_text(text, encoding="utf-8", newline="\n")
+    index = STATE_DIR / "checks.json"
+    try:
+        data = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    run = re.search(r"^date\s*:\s*(.+)$", text, re.M)
+    old = data.get(firmware, {})
+    same = old.get("version") == version and old.get("failed") == found["failed"]
+    runs = [r for r in (old.get("runs", []) if same else []) if r != (run.group(1) if run else "")] + ([run.group(1)] if run else [])
+    data[firmware] = {"version": version, "failed": found["failed"], "runs": runs[-5:], "cause": cause_of(found["failed"]) if found["failed"] else "",
+                      "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+    index.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return data[firmware]
+
+
 def read_check(text: str) -> Dict[str, Any]:
     """State of a firmware check log: none, part1 (no game yet), incomplete, failed or passed."""
     fw = re.search(r"^firmware\s*:\s*(\d{1,2}\.\d{2}) ", text, re.M)
@@ -152,15 +185,24 @@ def install(client: Any, firmware: str, out_dir: Path, tag: str = "", update: bo
                          console_firmware=found["firmware"])
         check = {"check": found["state"], "failed": found["failed"]}
         if found["state"] in ("failed", "passed"):
-            STATE_DIR.mkdir(parents=True, exist_ok=True)
-            report = STATE_DIR / f"firmware-check-{fw}.txt"
-            report.write_text(text, encoding="utf-8")
-            check["report_file"] = str(report)
+            stored = store_check(fw, str(before.get("version", "")), text, found)
+            if found["state"] == "failed":
+                check.update(cause=stored["cause"], confirmed=len(stored["runs"]) >= 2)
+            check["report"] = found["state"] == "passed" or (check["cause"] == "release" and check["confirmed"])
         if found["state"] == "passed":
             remember_pass(fw, str(before.get("version", "")))
         elif not update:
-            hints = {"failed": "The firmware check failed: the normal ELF is not sent. The tester build keeps running and works except for the "
-                               "failed parts. Tell the user what failed and offer the report. It is checked again with the next release (update=true)",
+            again = "close the game, start it again (or POST /tester/run), wait 30 seconds and call this again"
+            failed_hint = {
+                "kstuff": "Only the parts that need kstuff failed, so the release itself is probably fine: kstuff is missing here or does not support "
+                          f"this firmware. The user loads a kstuff made for it, then: {again}. No report",
+                "setup": "Something on this console is in the way (an older daemon or another payload on the same port, or no access to /data), not the "
+                         f"release. Fix that, then: {again}. No report",
+                "release": "The same checks failed twice: the normal ELF is not sent, the tester build keeps running. Tell the user what failed and offer "
+                           "the report. It is checked again with the next release (update=true)" if check.get("confirmed") else
+                           f"Failed once. Confirm it before you tell the user it does not work: {again}",
+            }
+            hints = {"failed": failed_hint.get(check.get("cause", ""), ""),
                      "none": "The check has not run yet: wait 30 seconds and call this again"}
             return error("E_CHECK_FAILED" if found["state"] == "failed" else "E_CHECK_PENDING", hints.get(
                 found["state"], "Start any game, wait 30 seconds, then call this again"), **check)

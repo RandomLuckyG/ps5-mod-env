@@ -38,6 +38,7 @@ except ImportError:
 # =============================================================================
 
 from ps5mod import PS5Client, convert_screenshot, verify_sprx  # noqa: E402,F401
+from ps5mod import calls as call_record  # noqa: E402
 from ps5mod import release as daemon_release  # noqa: E402
 from ps5mod.screenshot import HAS_PILLOW  # noqa: E402,F401
 from ps5mod.sprx_audit import (  # noqa: E402,F401
@@ -942,6 +943,7 @@ def run_mcp_stdio(client: PS5Client) -> None:
             res = {"tools": MCP_TOOLS}
         elif method == "tools/call":
             result = safe_mcp_call(client, params.get("name", ""), params.get("arguments") or {})
+            call_record.record(daemon_release.STATE_DIR, params.get("name", ""), params.get("arguments") or {}, result)
             res = {"content": [{"type": "text", "text": json.dumps(result, indent=2)}]}
         elif method == "notifications/initialized":
             continue

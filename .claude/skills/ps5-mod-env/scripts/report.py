@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Prepare a GitHub issue about ps5-mod-env itself. This script never sends anything (stdlib only).
 
-    python report.py firmware <firmware_check.txt> [--kstuff NAME] [--model CFI-1215A]
-    python report.py bug --firmware 13.60 --daemon 1.3.1 --title "..." --what "..." --steps "..." --expected "..."
+    python report.py firmware 14.42            (the check that ps5_install_daemon stored)
+    python report.py calls                     (what the daemon answered lately, with ids)
+    python report.py bug --calls ID,ID [--field data.name] --title "..." --what "..." --steps "..." --expected "..."
     python report.py off | on | setting        (stop or allow the offers on this PC, for every agent)
 
+Nothing is reported on somebody's word: a firmware report needs the log that came from the console, a bug needs at least
+two recorded answers that show it. Firmware and daemon version come from those records, never from an argument.
 A firmware report is rebuilt from a fixed list of fields, so nothing else of the log can get in. Free text is refused
 when it looks like it holds an address, a PIN, an account or a path. Prints JSON: status "ask" (show title and body to
 the user and ask), "off" / "known" / "nothing_new" / "not_ready" (do not ask), or "refused" (rewrite the text).
 """
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -23,7 +27,13 @@ from pathlib import Path
 REPO = "RandomLuckyG/ps5-mod-env"
 TABLE = f"https://raw.githubusercontent.com/{REPO}/main/docs/compatibility.json"
 VERIFIED = ("13.60",)   # the published table (docs/compatibility.json) is used when the script runs
+HOME = Path.home() / ".ps5-mod-env"   # written by the bridge (host/ps5mod/release.py, calls.py)
 ANSWERS = Path.home() / ".ps5-mod-env" / "report-answers.json"
+# Answers that are the caller's or the setup's fault, or the console being off
+NOT_A_BUG = {"E_NET", "E_UNAUTHORIZED", "E_INVALID_ARG", "E_NO_ACTIVE_GAME", "E_GAME_RUNNING", "E_PATH_FORBIDDEN", "E_SYS_PROC_LOCKED", "E_FILE_NOT_FOUND",
+             "E_NOT_FOUND", "E_PROC_NOT_FOUND", "E_LOADER_UNREACHABLE", "E_LOADER_NOT_READY", "E_NO_ANSWER", "E_DOWNLOAD", "E_ALREADY_RUNNING",
+             "E_CHECK_PENDING", "E_CHECK_FAILED", "E_CHECK_UNREADABLE", "E_FIRMWARE_MISMATCH", "E_GAME_UNKNOWN", "E_BUSY", "E_BINARY",
+             "E_NOT_EXECUTABLE", "E_TYPE_DEVICE", "E_TOO_LARGE", "E_UNSUPPORTED"}
 OFF_FILE = Path.home() / ".ps5-mod-env" / "reports-off"   # exists = never offer a report
 PRIVACY = ("The report holds no personal details: no IP address, PIN, name, account, file path, game title or raw log. "
            "It becomes a public issue opened from your own GitHub account, so your GitHub user name is visible there.")
@@ -64,36 +74,91 @@ def key_of(fw, failed):
     return f"ps5-mod-env-report fw={fw} failed={','.join(sorted(re.sub(r'[^a-z0-9]+', '-', f.lower()).strip('-') for f in failed)) or 'none'}"
 
 
-def firmware_report(text, kstuff="", model="", verified=VERIFIED):
+def not_ready(reason):
+    return {"status": "not_ready", "reason": reason}
+
+
+def firmware_report(firmware, verified=VERIFIED):
+    """Only from the log that the bridge fetched from the console and stored, unchanged since then."""
+    try:
+        entry = json.loads((HOME / "checks.json").read_text(encoding="utf-8"))[firmware]
+        text = (HOME / f"firmware-check-{firmware}.txt").read_bytes().decode("utf-8")
+    except (OSError, ValueError, KeyError):
+        return not_ready("no check from the console is stored for this firmware: ps5_install_daemon stores it")
+    if hashlib.sha256(text.encode("utf-8")).hexdigest() != entry.get("sha256"):
+        return not_ready("the stored log was changed after it came from the console")
     p = parse_check(text)
-    if not p or not p["checks"]:
-        return {"status": "not_ready", "reason": "this is not a firmware check log"}
+    if not p or not p["checks"] or p["fw"] != firmware:
+        return not_ready("this is not a complete firmware check log of this firmware")
     failed = [n for s, n, _ in p["checks"] if s == "FAIL"]
     skipped = [n for s, n, _ in p["checks"] if s == "SKIP"]
+    if p["fw"] in verified:
+        return {"status": "nothing_new", "reason": "this firmware works on other consoles" + (", so the failure comes from this console's setup" if failed else "")}
     if not failed and (not p["game"] or skipped):
-        return {"status": "not_ready", "reason": "the game part did not run completely: start a game, wait 30 seconds, read the log again"}
-    if not failed and p["fw"] in verified:
-        return {"status": "nothing_new", "reason": "this firmware is already verified and nothing failed"}
-    for extra in (kstuff, model):
-        if private_parts(extra):
-            return {"status": "refused", "found": private_parts(extra)}
+        return not_ready("the game part did not run completely: start a game, wait 30 seconds, call ps5_install_daemon again")
+    if failed and entry.get("cause") != "release":
+        return not_ready(f"the failure comes from this console ({entry.get('cause')}), not from the release")
+    if failed and len(entry.get("runs", [])) < 2:
+        return not_ready("failed only once: run the check again to confirm it")
     result = f"{len(failed)} checks failed" if failed else "all checks passed"
     lines = [f"- Firmware: {p['fw']} (raw {p['raw']})", f"- Daemon: {p['version']} ({p['flavor']} build)",
              f"- Game part: {'ran with a ' + p['game'] + ' game' if p['game'] else 'not run'}"]
-    lines += [f"- kstuff: {kstuff}"] if kstuff else []
-    lines += [f"- Console model: {model}"] if model else []
+    lines += [f"- The same checks failed in {len(entry['runs'])} separate runs"] if failed else []
     rows = [f"[{s}] {n}" + (f" ({' '.join(c)})" if c else "") for s, n, c in p["checks"]]
-    key = key_of(p["fw"], failed)
-    body = "\n".join(lines) + "\n\n```text\n" + "\n".join(rows) + "\n```\n"
-    return {"status": "ask", "title": f"Firmware report: {p['fw']}, {result}", "body": body, "key": key}
+    body = "\n".join(lines) + "\n\nFrom the console's own log:\n\n```text\n" + "\n".join(rows) + "\n```\n"
+    return {"status": "ask", "title": f"Firmware report: {p['fw']}, {result}", "body": body, "key": key_of(p["fw"], failed)}
 
 
-def bug_report(firmware, daemon, title, what, steps, expected):
-    found = private_parts("\n".join((firmware, daemon, title, what, steps, expected)))
+def recorded():
+    out = []
+    try:
+        for line in (HOME / "calls.jsonl").read_text(encoding="utf-8").splitlines():
+            out.append(json.loads(line))
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def console_facts(calls):
+    """Firmware and daemon version as the console itself gave them (GET /health, GET /perf or ps5_snapshot)."""
+    fw = version = ""
+    for c in calls:
+        fields = c.get("fields", {})
+        if c.get("ok") and c.get("call") == "ps5_api GET /health":
+            version = str(fields.get("data.version", version))
+        for k, v in fields.items():
+            if c.get("ok") and k.endswith("fw_version") and re.fullmatch(r"0x[0-9a-fA-F]+", str(v)) and int(v, 16):
+                n = int(v, 16)
+                fw = f"{n >> 24 & 255:x}.{n >> 16 & 255:02x}"
+    return fw, version
+
+
+def bug_report(ids, fields, title, what, steps, expected, newest=""):
+    calls = recorded()
+    chosen = [c for c in calls if c["id"] in ids]
+    if len(chosen) < 2 or len(chosen) != len(set(ids)):
+        return not_ready("needs the ids of at least two recorded calls that show the problem: do it again, then see report.py calls")
+    if len({(c["call"], c["code"], c["ok"]) for c in chosen}) != 1:
+        return not_ready("the recorded calls are not the same call with the same result, so the problem is not confirmed")
+    first = chosen[0]
+    if first["code"] in NOT_A_BUG:
+        return not_ready(f"{first['code']} is an answer about the setup or the arguments, not a bug")
+    if first["ok"] and not fields:
+        return not_ready("the daemon answered ok: name the --field whose recorded value shows the problem")
+    if any(f not in c["fields"] for f in fields for c in chosen):
+        return not_ready("that field is not in the recorded answers")
+    firmware, daemon = console_facts(calls)
+    if not firmware or not daemon:
+        return not_ready("firmware or daemon version is not recorded: call ps5_api GET /health and GET /perf, then again")
+    if newest and tuple(map(int, re.findall(r"\d+", daemon)[:3])) < tuple(map(int, re.findall(r"\d+", newest)[:3])):
+        return not_ready(f"the daemon is {daemon}, the newest release is {newest}: update and see whether it still happens")
+    rows = [f"{c['call']} -> ok={str(c['ok']).lower()} code={c['code'] or '-'}" + "".join(f" {f}={json.dumps(c['fields'][f])}" for f in fields) for c in chosen]
+    found = private_parts("\n".join([title, what, steps, expected] + rows))
     if found:
         return {"status": "refused", "found": found, "reason": "describe it without these"}
-    body = (f"- Firmware: {firmware}\n- Daemon: {daemon}\n\n### What happens\n{what}\n\n### Steps\n{steps}\n\n### Expected\n{expected}\n")
-    key = "ps5-mod-env-report bug=" + re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    body = (f"- Firmware: {firmware}\n- Daemon: {daemon}\n\n### Recorded answers of the daemon\n```text\n" + "\n".join(rows) +
+            f"\n```\n\n### What happens\n{what}\n\n### Steps\n{steps}\n\n### Expected\n{expected}\n")
+    key = "ps5-mod-env-report bug=" + re.sub(r"[^a-z0-9]+", "-", f"{first['call']} {first['code']} {' '.join(sorted(fields))}".lower()).strip("-")
     return {"status": "ask", "title": title, "body": body, "key": key}
 
 
@@ -112,6 +177,12 @@ def fetch_issues():
 def fetch_verified():
     with urllib.request.urlopen(urllib.request.Request(TABLE, headers={"User-Agent": "ps5-mod-env-report"}), timeout=20) as r:
         return set(json.load(r)["verified"])
+
+
+def fetch_newest():
+    url = f"https://api.github.com/repos/{REPO}/releases/latest"
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ps5-mod-env-report"}), timeout=20) as r:
+        return json.load(r)["tag_name"]
 
 
 def answers():
@@ -189,18 +260,21 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Prepare (never send) an issue about ps5-mod-env")
     sub = ap.add_subparsers(dest="kind", required=True)
     f = sub.add_parser("firmware")
-    f.add_argument("log", type=Path)
-    f.add_argument("--kstuff", default="")
-    f.add_argument("--model", default="")
+    f.add_argument("firmware")
     b = sub.add_parser("bug")
-    for name in ("firmware", "daemon", "title", "what", "steps", "expected"):
+    b.add_argument("--calls", required=True, help="ids from report.py calls, separated by commas")
+    b.add_argument("--field", action="append", default=[], help="recorded field that shows the problem")
+    for name in ("title", "what", "steps", "expected"):
         b.add_argument("--" + name, required=True)
-    for name, text in (("off", "never offer a report"), ("on", "allow the offers"), ("setting", "show the setting")):
+    for name, text in (("calls", "the last recorded answers"), ("off", "never offer a report"), ("on", "allow the offers"), ("setting", "show the setting")):
         sub.add_parser(name, help=text)
     d = sub.add_parser("answered", help="remember the answer, so the same report is not offered again")
     d.add_argument("answer", choices=("yes", "no"))
     d.add_argument("--key", required=True)
     a = ap.parse_args(argv)
+    if a.kind == "calls":
+        print(json.dumps(recorded()[-25:]))
+        return 0
     if a.kind == "answered":
         print(json.dumps(remember(a.key, a.answer)))
         return 0
@@ -215,9 +289,13 @@ def main(argv=None):
             verified = fetch_verified()
         except Exception:
             verified = VERIFIED
-        r = firmware_report(a.log.read_text(encoding="utf-8", errors="replace"), a.kstuff, a.model, verified)
+        r = firmware_report(a.firmware, verified)
     else:
-        r = bug_report(a.firmware, a.daemon, a.title, a.what, a.steps, a.expected)
+        try:
+            newest = fetch_newest()
+        except Exception:
+            newest = ""   # the issue list below fails too without a network, and then nothing is offered
+        r = bug_report([i for i in a.calls.split(",") if i], a.field, a.title, a.what, a.steps, a.expected, newest)
     if r["status"] == "ask":
         try:
             issues = fetch_issues()

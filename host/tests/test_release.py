@@ -13,13 +13,13 @@ from ps5mod import release  # noqa: E402
 ELF = {release.NORMAL: b"\x7fELF normal", release.TESTER: b"\x7fELF tester"}
 
 
-LOG = ("ps5_mod_env firmware check\nfirmware : {fw} (raw 0x14420001)\ndaemon   : 1.4.0 (tester build)\n\n[PASS] process list : ok\n{extra}\n"
+LOG = ("ps5_mod_env firmware check\nfirmware : {fw} (raw 0x14420001)\ndaemon   : 1.4.0 (tester build)\ndate     : {date}\n\n[PASS] process list : ok\n{extra}\n"
        "RESULT: x passed - {result}\n")
 PASSED, PART1 = "ALL TESTS PASSED.", "PART 1 OK, GAME PART NOT RUN (start any game and run the check again)."
 
 
-def log(result=PASSED, fw="14.42", extra=""):
-    return LOG.format(fw=fw, result=result, extra=extra)
+def log(result=PASSED, fw="14.42", extra="", date="d1"):
+    return LOG.format(fw=fw, result=result, extra=extra, date=date)
 
 
 def github(tag="v1.4.0", elf=None, base=release.DOWNLOAD_PREFIX, table=("13.60",)):
@@ -101,7 +101,8 @@ class Release(unittest.TestCase):
         c.report, c.game = log(), True
         r = self.run_install(c, "14.42")
         self.assertEqual((r["code"], r["data"]["check"]), ("E_GAME_RUNNING", "passed"))
-        self.assertEqual(Path(r["data"]["report_file"]).read_text(encoding="utf-8"), c.report)
+        self.assertTrue(r["data"]["report"])
+        self.assertEqual((release.STATE_DIR / "firmware-check-14.42.txt").read_text(encoding="utf-8"), c.report)
         c.game = False
         r = self.run_install(c, "14.42")
         self.assertTrue(r["ok"] and r["data"]["sent"], r)
@@ -121,6 +122,38 @@ class Release(unittest.TestCase):
         old = Console("1.3.0", flavor="tester", report=bad)   # a new release is checked again
         self.assertTrue(self.run_install(old, "14.42", update=True)["ok"])
         self.assertEqual(old.sent[0][0], release.TESTER)
+
+    def failing(self, *lines, dates=("d1", "d2")):
+        c = Console("1.4.0", flavor="tester")
+        for d in dates:
+            c.report = log("SOME CHECKS FAILED.", extra="\n".join(f"[FAIL] {x} : E_X" for x in lines), date=d)
+            r = self.run_install(c, "14.42")
+            self.assertEqual((r["code"], c.sent), ("E_CHECK_FAILED", []))
+        return r
+
+    def test_failure_is_reported_only_after_two_runs(self):
+        self.assertFalse(self.failing("process list and app info", dates=("d1", "d1"))["data"]["report"])
+        r = self.failing("process list and app info")
+        self.assertEqual((r["data"]["cause"], r["data"]["report"]), ("release", True))
+        self.assertFalse(self.failing("VM map of the game", dates=("d3",))["data"]["report"])   # another failure starts over
+
+    def test_kstuff_and_setup_failures_are_not_the_release(self):
+        for lines, cause in ((["private executable page in the game"], "kstuff"), (["remote call into the game (ptrace)", "FTP server answers"], "kstuff"),
+                             (["HTTP server (9500) answers"], "setup"), (["remote call into the game (ptrace)", "VM map of the game"], "release"),
+                             (["hook (ret_int) on the private page"], "release")):
+            r = self.failing(*lines)
+            self.assertEqual((r["data"]["cause"], r["data"]["report"]), (cause, cause == "release"), lines)
+
+    def test_cause_names_match_the_daemon(self):
+        src = (Path(__file__).resolve().parents[2] / "src/firmware_check.cpp").read_text(encoding="utf-8")
+        for name in release.KSTUFF_CHECKS + release.SETUP_CHECKS:
+            self.assertIn(f'add("{name}', src)
+
+    def test_pass_after_the_user_fixed_kstuff(self):
+        self.failing("remote call into the game (ptrace)")
+        c = Console("1.4.0", flavor="tester", report=log(date="d9"))
+        self.run_install(c, "14.42")
+        self.assertEqual(c.sent[0][0], release.NORMAL)
 
     def test_wrong_firmware_from_the_user(self):
         c = Console("1.4.0", flavor="tester", report=log(fw="14.40"))
