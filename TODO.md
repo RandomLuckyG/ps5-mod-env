@@ -18,6 +18,7 @@ On a PC, no console needed:
 - [ ] README section with a curl example for `/watch`, `/fs?offset=` / `tail=`, `/console/status`, `/pad/macro`; endpoint list, `/ai/capabilities`, CHANGELOG.
 
 On the console, in this order (deploy the build, one game at a time):
+- [ ] 0. `install-daemon` (published 2026-12-31, never run against a console): first with no daemon running, then `--update` with a game open (must refuse) and with none. Then remove "not run against a console yet" from CHANGELOG and the release notes.
 - [ ] 1. `compat_check` and the firmware check still pass (the watchdog changed: a single failed game lookup no longer counts as an exit).
 - [ ] 2. `/console/status`: no game, game running, closed by the daemon, closed by hand, crash.
 - [ ] 3. `/fs?offset=` and `tail=` on a growing log; `/dev/klog` must be refused.
