@@ -37,7 +37,7 @@ except ImportError:
 # 1. REST & Binary TCP Client
 # =============================================================================
 
-from ps5mod import PS5Client, convert_screenshot, verify_sprx  # noqa: E402,F401
+from ps5mod import PS5Client, __version__, convert_screenshot, verify_sprx  # noqa: E402,F401
 from ps5mod import calls as call_record  # noqa: E402
 from ps5mod import release as daemon_release  # noqa: E402
 from ps5mod.screenshot import HAS_PILLOW  # noqa: E402,F401
@@ -937,7 +937,7 @@ def run_mcp_stdio(client: PS5Client) -> None:
             res = {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "ps5-ai-bridge", "version": "1.0.0"},
+                "serverInfo": {"name": "ps5-ai-bridge", "version": __version__},
             }
         elif method == "tools/list":
             res = {"tools": MCP_TOOLS}

@@ -1,4 +1,5 @@
 """Guards against the docs/build files drifting away from the source of truth."""
+import json
 import re
 import unittest
 from pathlib import Path
@@ -16,6 +17,14 @@ class VersionSync(unittest.TestCase):
         cmake = re.search(r"project\(ps5_mod_env VERSION ([\d.]+)", read("CMakeLists.txt")).group(1)
         common = re.search(r'#define PS5_MOD_ENV_VERSION "([\d.]+)"', read("src/common.hpp")).group(1)
         self.assertEqual({make, cmake, common}, {make}, f"Makefile={make} CMake={cmake} common.hpp={common}")
+        others = {
+            "pyproject.toml": re.search(r'^version = "([\d.]+)"', read("pyproject.toml"), re.M).group(1),
+            "ps5mod.__version__": re.search(r'^__version__ = "([\d.]+)"', read("host/ps5mod/__init__.py"), re.M).group(1),
+            "openapi.json": json.loads(read("docs/openapi.json"))["info"]["version"],
+            "README /health example": re.search(r'"status":"up","version":"([\d.]+)"', read("README.md")).group(1),
+        }
+        self.assertEqual({v for v in others.values()}, {make}, f"Makefile={make} {others}")
+        self.assertRegex(read("host/ps5_ai_bridge.py"), r'"serverInfo": \{[^}]*"version": __version__\}')
         self.assertIn(f"## [{make}]", read("CHANGELOG.md"), "CHANGELOG has no entry for the current version")
 
 
@@ -29,6 +38,23 @@ class PortsSync(unittest.TestCase):
         readme = read("README.md")
         self.assertIn(f":{http}", readme)
         self.assertIn(f":{binp}", readme)
+
+
+class MarkdownLinks(unittest.TestCase):
+    def test_links_between_files_resolve(self):
+        def anchors(path):
+            heads = re.findall(r"^#+ (.+)$", path.read_text(encoding="utf-8"), re.M)
+            return {re.sub(r"[^\w\- ]", "", h.lower()).strip().replace(" ", "-") for h in heads}
+
+        for md in [*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md")]:
+            for link in re.findall(r"\]\(([^)\s]+)\)", re.sub(r"```.*?```|`[^`]*`", "", md.read_text(encoding="utf-8"), flags=re.S)):
+                if re.match(r"https?:|mailto:|\.\./\.\./", link):   # ../../ = a page of the GitHub site
+                    continue
+                target, _, anchor = link.partition("#")
+                path = (md.parent / target) if target else md
+                self.assertTrue(path.exists(), f"{md.name}: {link}")
+                if anchor:
+                    self.assertIn(anchor, anchors(path), f"{md.name}: {link}")
 
 
 class SourcesListed(unittest.TestCase):

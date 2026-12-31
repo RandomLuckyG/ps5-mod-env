@@ -26,7 +26,7 @@ Prefer putting new logic in dependency-free headers so it can be unit-tested on 
 ## Rules
 
 - A new `src/*.cpp` must be added to **both** `Makefile` and `CMakeLists.txt` (a test enforces it).
-- Bump the version in `Makefile`, `CMakeLists.txt` and `src/common.hpp` together and add a `CHANGELOG.md` entry (a test enforces it).
+- Bump the version in `Makefile`, `CMakeLists.txt`, `src/common.hpp`, `pyproject.toml`, `host/ps5mod/__init__.py` and the `/health` example in the README together, run `python tests/gen_openapi.py --write`, and add a `CHANGELOG.md` entry (a test enforces it).
 - No `strcpy`/`sprintf`/`strcat`/`gets` (a test enforces it); the daemon builds with `-fno-exceptions -fno-rtti`.
 - Anything that writes to the console filesystem must go through the `SafetyGuard` path checks.
 - Don't claim "verified on hardware" in the README unless you ran it on a console; say the firmware.

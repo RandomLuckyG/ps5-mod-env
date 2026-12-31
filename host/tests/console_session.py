@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "host"))
 
-from ps5mod.client import PS5Client  # noqa: E402
+from ps5mod import PS5Client, __version__  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 LOG_DIR = ROOT / "host" / "cache" / "console_logs"
@@ -298,7 +298,7 @@ def main():
     st.add_argument("--elf", default=str(ROOT / "dist" / "ps5_mod_env.elf"))
     st.add_argument("--sha256", default="", help="the approved SHA-256 (required with --deploy)")
     st.add_argument("--deploy", action="store_true", help="send the ELF first (only with the approved SHA-256)")
-    st.add_argument("--expect-version", default="1.2.0")
+    st.add_argument("--expect-version", default=__version__)
     wk = sub.add_parser("wukong")
     wk.add_argument("--title-id", required=True)
     wk.add_argument("--yes-backup", action="store_true")

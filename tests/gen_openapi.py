@@ -6,7 +6,7 @@
 
 The field lists are extracted from jbody.str/i64/u64/f64/boolean("name") and req.params.at/count("name") calls
 inside each route's block, so they show what a handler READS; types follow the accessor used. Descriptions are
-not invented: see README.md for semantics. tests/test_openapi.py fails when this file and the sources drift.
+not invented: see docs/API_REFERENCE.md for semantics. tests/test_openapi.py fails when this file and the sources drift.
 """
 import json
 import re
@@ -71,7 +71,7 @@ def build():
         "openapi": "3.0.3",
         "info": {
             "title": "ps5_mod_env daemon API",
-            "version": "1.2.0",
+            "version": re.search(r'#define PS5_MOD_ENV_VERSION "([\d.]+)"', (ROOT / "src/common.hpp").read_text(encoding="utf-8")).group(1),
             "description": "Generated from the daemon sources by tests/gen_openapi.py. Every response is the envelope "
                            "{ok, code, data, hint}; a 200 may also carry backup_warning. Raw endpoints (/fs, /capture) "
                            "return bytes. Prefix routes: " + ", ".join(prefixes) + ".",
