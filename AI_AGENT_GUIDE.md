@@ -34,6 +34,9 @@ WORK WITHOUT STOPPING:
 - The console does not answer: do not retry in a loop. Continue with the work that needs no console, and say so.
 - The same step fails three times: change the approach instead of repeating it.
 
+ENDPOINTS WITHOUT A TOOL:
+- `ps5_api {method, path, body}` calls any `GET /...` or `POST /...` named in this guide, for example `GET /console/crash` or `POST /scan/value`, and adds the PIN.
+
 REPORTS TO THE PROJECT:
 - Only for a new, reproducible bug in ps5-mod-env itself or a new finding (a failed firmware check, or the first complete result on a firmware nobody reported). Not for a crash of a game or a mod, a setup problem or something already reported.
 - Prepare it with `.claude/skills/ps5-mod-env/scripts/report.py` (it sends nothing, leaves out personal details and looks for the same report). Show the user the exact text and ask. Publish only after a clear yes; working without stopping is not a yes. The user wants no such offers: `report.py off`.

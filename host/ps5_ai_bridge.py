@@ -619,6 +619,27 @@ clean:
 # 7. MCP (Model Context Protocol) JSON-RPC 2.0 Stdio Server
 # =============================================================================
 
+API_TEXT_LIMIT = 60000
+
+
+def api_call(client: PS5Client, method: str, path: str, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Generic REST call for MCP clients, which never see the PIN. Plain text answers (logs) keep their last part."""
+    if method not in ("GET", "POST") or not re.fullmatch(r"/[!-~]*", path) or path.startswith("//"):
+        return {"ok": False, "code": "E_INVALID_ARG", "data": {}, "hint": "method GET or POST; path starts with one / and has no spaces (use %20)"}
+    if method == "POST":
+        return client.request_json("POST", path, body=body or {})
+    status, raw = client.request_raw("GET", path)
+    try:
+        return json.loads(raw)
+    except ValueError:
+        pass
+    if b"\0" in raw[:4096]:
+        return {"ok": False, "code": "E_BINARY", "data": {"status": status, "size": len(raw)}, "hint": "binary answer: use ps5_ftp_transfer or ps5_grab_screenshot"}
+    text = raw.decode("utf-8", errors="replace")
+    return {"ok": 200 <= status < 300, "code": "E_OK" if 200 <= status < 300 else f"E_HTTP_{status}",
+            "data": {"status": status, "size": len(raw), "cut": len(text) > API_TEXT_LIMIT, "text": text[-API_TEXT_LIMIT:]}, "hint": ""}
+
+
 MCP_TOOLS = [
     {"name": "ps5_capabilities", "description": "Get PS5 daemon capabilities, ports, services, and optimal workflows.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "ps5_snapshot", "description": "Single-call PS5 state bundle (TitleID, PID, ImageBase, perf, modules, patches, freezes, VFS, logs).", "inputSchema": {"type": "object", "properties": {"capture": {"type": "boolean"}}}},
@@ -666,6 +687,7 @@ MCP_TOOLS = [
     {"name": "ps5_pad_send", "description": "Send Virtual DualSense button press / combo. buttons is a bit mask: Create 0x1, Options 0x8, Up 0x10, Right 0x20, Down 0x40, Left 0x80, L1 0x400, R1 0x800, Triangle 0x1000, Circle 0x2000, Cross 0x4000, Square 0x8000. Create held ~1200 ms takes a screenshot (works in games and on the home screen) (optionally with delay + read/screenshot).", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "capture": {"type": "boolean"}}}},
     {"name": "ps5_pad_and_see", "description": "AI Vision-Action loop in 1 call: press Virtual DualSense button(s), wait delay_ms, and immediately grab a live screenshot to PC so the AI can decide the next button.", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "out_path": {"type": "string"}, "max_dim": {"type": "integer"}}, "required": ["buttons"]}},
     {"name": "ps5_scan_pointer_chain", "description": "Recursive multi-level pointer scanner (depth 1-4) tracing a dynamic heap address back to static eboot.bin+RVA.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "max_depth": {"type": "integer"}, "max_offset": {"type": "integer"}}, "required": ["addr"]}},
+    {"name": "ps5_api", "description": "Call any REST endpoint of the daemon that has no tool of its own, for example GET /console/crash (last crash), POST /scan/value, GET /tester/report, GET /perf. The PIN is added for you. ps5_capabilities lists the endpoints. The rules of the other tools apply: one memory operation at a time.", "inputSchema": {"type": "object", "properties": {"method": {"type": "string", "enum": ["GET", "POST"]}, "path": {"type": "string", "description": "Path with query, for example /patch/xml_list?title_id=PPSA00000"}, "body": {"type": "object", "description": "JSON body of a POST"}}, "required": ["method", "path"]}},
     {"name": "ps5_install_daemon", "description": "Download the newest ps5-mod-env release from GitHub, check its SHA-256 and send the right ELF to the console: normal build on firmware 13.60, tester build on any other. Use it when the daemon does not answer. Replaces a running daemon only with update=true (ask the user) and never while a game runs. Takes up to 2 minutes.", "inputSchema": {"type": "object", "properties": {"firmware": {"type": "string", "description": "Console firmware, for example 13.60; ask the user once"}, "update": {"type": "boolean"}, "tag": {"type": "string", "description": "A certain release instead of the newest, for example v1.3.0"}}, "required": ["firmware"]}},
     {"name": "ps5_send_payload", "description": "Send an .elf or .bin payload to the PS5 loader (auto-detects ports 9021/9020/9022/9023 or uses explicit port).", "inputSchema": {"type": "object", "properties": {"local_path": {"type": "string"}, "remote_path": {"type": "string"}, "port": {"type": "integer"}}}},
     {"name": "ps5_gen_aob", "description": "Auto-generate a unique wildcarded x86-64 AOB signature from a cached eboot.bin at target_rva.", "inputSchema": {"type": "object", "properties": {"eboot_path": {"type": "string"}, "target_rva": {"type": "string"}}, "required": ["eboot_path", "target_rva"]}},
@@ -847,6 +869,8 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
             if not frontier or len(chains) >= 16:
                 break
         return {"ok": True, "static_chains": chains, "count": len(chains)}
+    if name == "ps5_api":
+        return api_call(client, str(args.get("method", "GET")).upper(), str(args.get("path", "")), args.get("body"))
     if name == "ps5_install_daemon":
         return daemon_release.install(client, str(args.get("firmware", "")), CACHE_DIR, tag=str(args.get("tag") or ""), update=bool(args.get("update")))
     if name == "ps5_send_payload":
@@ -881,6 +905,20 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
     return {"ok": False, "code": "E_UNKNOWN_TOOL", "hint": f"Unknown tool: {name}"}
 
 
+def safe_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    """One failing tool must not end the server: the agent would lose every tool when the console goes off."""
+    try:
+        return handle_mcp_call(client, name, args)
+    except KeyError as e:
+        return {"ok": False, "code": "E_INVALID_ARG", "data": {}, "hint": f"missing argument or field: {e}"}
+    except FileNotFoundError as e:
+        return {"ok": False, "code": "E_FILE_NOT_FOUND", "data": {}, "hint": str(e)}
+    except OSError as e:   # refused, timeout, URLError
+        return {"ok": False, "code": "E_NET", "data": {}, "hint": f"No answer from the console or a file error: {e}. Do not retry in a loop"}
+    except Exception as e:
+        return {"ok": False, "code": "E_BRIDGE", "data": {}, "hint": f"{type(e).__name__}: {e}"}
+
+
 def run_mcp_stdio(client: PS5Client) -> None:
     for raw_line in sys.stdin:
         line = raw_line.strip()
@@ -903,7 +941,7 @@ def run_mcp_stdio(client: PS5Client) -> None:
         elif method == "tools/list":
             res = {"tools": MCP_TOOLS}
         elif method == "tools/call":
-            result = handle_mcp_call(client, params.get("name", ""), params.get("arguments") or {})
+            result = safe_mcp_call(client, params.get("name", ""), params.get("arguments") or {})
             res = {"content": [{"type": "text", "text": json.dumps(result, indent=2)}]}
         elif method == "notifications/initialized":
             continue
