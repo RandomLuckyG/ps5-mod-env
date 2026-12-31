@@ -240,4 +240,4 @@ the PS5 SDK (see above); see [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](S
 
 ## License
 
-Released under the [MIT License](LICENSE).
+The source code is released under the [MIT License](LICENSE). The ready-made ELF files contain parts of the GPL-licensed ps5-payload-sdk and are distributed under GPL-3.0-or-later: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

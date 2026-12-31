@@ -8,6 +8,7 @@ versions follow [SemVer](https://semver.org/).
 ### Added
 - Claude Code plugin (`.claude-plugin/`): the MCP tools and a skill with the agent rules, installed from this repository. The skill looks for new rules once a day.
 - MCP annotations (`title`, `readOnlyHint`, `destructiveHint`) on all 54 tools. Tools that read game memory, scan or use the debugger are never marked read-only, so that a client does not run them in parallel.
+- `THIRD_PARTY_NOTICES.md` and the GPL text: the release ELF files contain parts of the GPL-licensed ps5-payload-sdk and are distributed under GPL-3.0-or-later. The source stays MIT.
 - `PRIVACY.md`: what is stored, sent and fetched, and how to delete it. The plugin has an icon, links for support, documentation and privacy, and the list of internet hosts it reaches.
 - `install-daemon` (CLI) and `ps5_install_daemon` (MCP): download the newest release, check its SHA-256 and send the right ELF. A firmware in `docs/compatibility.json` gets the normal build; any other one gets the tester build, and the normal build after one complete pass. Not run against a console yet.
 - Skill rewritten: a start table, playbooks and a troubleshooting table that also work when only the skill folder is copied, and a script for the daily look for new rules.
