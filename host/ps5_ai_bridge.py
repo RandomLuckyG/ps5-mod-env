@@ -21,8 +21,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 HOST_DIR = Path(__file__).resolve().parent
-PROFILES_DIR = HOST_DIR / "profiles"
-CACHE_DIR = HOST_DIR / "cache"
+# Overrides for an installed copy whose own folder is replaced by an update (the Claude Code plugin sets both)
+PROFILES_DIR = Path(os.environ.get("PS5MOD_PROFILES") or HOST_DIR / "profiles")
+CACHE_DIR = Path(os.environ.get("PS5MOD_CACHE") or HOST_DIR / "cache")
 
 # Optional acceleration libraries
 try:

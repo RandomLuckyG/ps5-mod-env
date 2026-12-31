@@ -1,0 +1,44 @@
+{
+  "name": "ps5-mod-env",
+  "displayName": "PS5 Mod Env",
+  "description": "Mod, debug and port PS5 and PS4 games on a PS5 running the ps5-mod-env daemon: ps5_* tools (memory, scans, patches, SPRX plugins, virtual controller, screenshots) and the rules that go with them",
+  "author": { "name": "RandomLuckyG", "url": "https://github.com/RandomLuckyG" },
+  "homepage": "https://github.com/RandomLuckyG/ps5-mod-env",
+  "repository": "https://github.com/RandomLuckyG/ps5-mod-env",
+  "license": "MIT",
+  "keywords": ["ps5", "homebrew", "modding", "debugging", "reverse-engineering"],
+  "skills": "./.claude/skills/",
+  "mcpServers": {
+    "ps5": {
+      "command": "${user_config.python}",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/host/ps5_ai_bridge.py", "--mcp"],
+      "env": {
+        "PS5_HOST": "${user_config.ps5_host}",
+        "PS5_API_KEY": "${user_config.ps5_pin}",
+        "PS5MOD_CACHE": "${CLAUDE_PLUGIN_DATA}/cache",
+        "PS5MOD_PROFILES": "${CLAUDE_PLUGIN_DATA}/profiles"
+      }
+    }
+  },
+  "userConfig": {
+    "ps5_host": {
+      "type": "string",
+      "title": "PS5 address",
+      "description": "IP address of the console on your network",
+      "required": true
+    },
+    "ps5_pin": {
+      "type": "string",
+      "title": "PIN",
+      "description": "The 6 digits from the notification the daemon shows on the console",
+      "sensitive": true,
+      "required": true
+    },
+    "python": {
+      "type": "string",
+      "title": "Python command",
+      "description": "Python 3 on this computer (python3 on most Macs and Linux systems)",
+      "default": "python"
+    }
+  }
+}

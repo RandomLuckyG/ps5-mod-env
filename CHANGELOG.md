@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Claude Code plugin (`.claude-plugin/`): the MCP tools and a skill with the agent rules, installed from this repository. The skill looks for new rules once a day.
+- `PS5MOD_PROFILES` and `PS5MOD_CACHE` move the bridge's profile and download folders.
+
 ## [1.3.0] - 2026-12-28
 
 ### Tester flow (the tester ELF in the 1.3.0 release was rebuilt with this)

@@ -1,0 +1,12 @@
+{
+  "name": "ps5-mod-env",
+  "description": "PS5 Mod Env for Claude Code",
+  "owner": { "name": "RandomLuckyG" },
+  "plugins": [
+    {
+      "name": "ps5-mod-env",
+      "source": "./",
+      "description": "ps5_* tools and agent rules for a PS5 running the ps5-mod-env daemon"
+    }
+  ]
+}

@@ -72,12 +72,17 @@ Once connected, the user only has to give a high-level goal (e.g., *"Find the pl
 
 ---
 
-### 3. Agent skill (optional): the rules, and a daily look for new ones
+### 3. Claude Code: install it as a plugin (tools and rules in every project)
 
-`.claude/skills/ps5-mod-env/SKILL.md` gives an agent the short rules in **every** project (a port, a mod), not only in this folder: work on without stopping, notice a crash while waiting, use the controller and screenshots. Once a day it also looks whether this repository has new rules; it reports them and never updates by itself.
+```
+/plugin marketplace add RandomLuckyG/ps5-mod-env
+/plugin install ps5-mod-env@ps5-mod-env
+```
 
-- **Claude Code:** copy the folder `.claude/skills/ps5-mod-env` to `~/.claude/skills/` (Windows: `%USERPROFILE%\.claude\skills\`). Inside this repository it is found without that.
-- **Other tools:** if yours reads `SKILL.md` folders, copy it there; else put this line in the project's own agent file: `Read AI_AGENT_GUIDE.md of ps5-mod-env before using the ps5_* tools.`
+It asks for the console's address and the PIN (kept in Claude Code's credential store, not in a settings file) and needs Python 3 on the PC. You get the `ps5_*` tools without the config of step 2, and a skill with the short rules: work on without stopping, notice a crash while waiting, use the controller and screenshots. Once a day the skill looks whether this repository has new rules; it reports them and never updates by itself. The daemon on the console is still needed (step 1).
+
+- **Only the rules, or another tool that reads `SKILL.md` folders:** copy `.claude/skills/ps5-mod-env` to its skills folder (Claude Code: `~/.claude/skills/`).
+- **Everything else:** put this line in the project's own agent file: `Read AI_AGENT_GUIDE.md of ps5-mod-env before using the ps5_* tools.`
 
 An agent whose turn has ended cannot wake itself up. For long unattended work start a run that continues by itself, in Claude Code for example: `/loop work through TODO.md until everything is done or blocked`.
 
