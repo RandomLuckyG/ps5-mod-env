@@ -21,6 +21,7 @@ SRCS := \
 	src/plugin_service.cpp \
 	src/firmware_check.cpp \
 	src/console_io.cpp \
+	src/pad_macro.cpp \
 	src/selftest.cpp \
 	src/ftp_server.cpp \
 	src/net_server.cpp \
@@ -34,6 +35,8 @@ SRCS := \
 	src/handlers/hooks.cpp \
 	src/handlers/debug.cpp \
 	src/handlers/watch.cpp \
+	src/handlers/observe.cpp \
+	src/handlers/macro.cpp \
 	src/handlers/exec.cpp \
 	src/handlers/sprx.cpp \
 	src/handlers/patch.cpp \

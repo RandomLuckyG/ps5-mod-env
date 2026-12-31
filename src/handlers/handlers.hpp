@@ -23,6 +23,8 @@ bool handle_sprx(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
 bool handle_patch(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // PATCH ENGINE
 bool handle_vfs_save(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // VFS & SAVE
 bool handle_console(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // CONSOLE IO / PAD / CAPTURE / PERF / OVERLAY
+bool handle_observe(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // STATUS AND WAITING (/console/status, /watch)
+bool handle_macro(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // PAD MACROS
 bool handle_mods(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // MOD PACKAGES
 void mods_recover_at_start();  // repairs an install/rollback that a crash interrupted
 bool handle_selftest(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp);  // SELF-TEST
@@ -31,6 +33,8 @@ bool handle_selftest(const HttpRequest& req, const JsonVal& jbody, HttpResponse&
 std::string proc_to_json(const ProcInfo& p);
 pid_t resolve_pid_arg(const JsonVal& body, const HttpRequest& req);
 std::string build_snapshot_data(bool include_capture, uint64_t since_id, uint64_t prev_frame_hash);
+std::string game_status_json();                  // GET /console/status
+bool client_gone(const HttpRequest& req);        // the client closed the connection while its request waits
 std::string header_value(const HttpRequest& req, const char* name);
 
 } // namespace ps5mod

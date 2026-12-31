@@ -430,6 +430,7 @@ void NetServer::handle_http_client(int fd) {
 
     HttpRequest req;
     req.peer = peer;
+    req.client_fd = fd;
     req.preauthenticated = preauth_ok;
     size_t first_nl = raw.find("\r\n");
     std::string req_line = raw.substr(0, first_nl);
@@ -498,12 +499,16 @@ void NetServer::handle_http_client(int fd) {
     else if (resp.status == 401) status_text = "Unauthorized";
     else if (resp.status == 403) status_text = "Forbidden";
     else if (resp.status == 404) status_text = "Not Found";
+    else if (resp.status == 409) status_text = "Conflict";
+    else if (resp.status == 416) status_text = "Range Not Satisfiable";
     else if (resp.status == 413) status_text = "Payload Too Large";
     else if (resp.status == 500) status_text = "Internal Server Error";
+    else if (resp.status == 503) status_text = "Service Unavailable";
 
     std::string out_hdr = "HTTP/1.1 " + std::to_string(resp.status) + " " + status_text + "\r\n"
                           "Content-Type: " + resp.content_type + "\r\n"
                           "Content-Length: " + std::to_string(resp.body.size()) + "\r\n"
+                          + resp.extra_headers +
                           "Cache-Control: no-store, no-cache, must-revalidate\r\n"
                           "Connection: close\r\n\r\n";
     send_all(fd, out_hdr.data(), out_hdr.size());
@@ -607,6 +612,8 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     if (handle_sprx(req, jbody, resp)) return resp;
     if (handle_patch(req, jbody, resp)) return resp;
     if (handle_vfs_save(req, jbody, resp)) return resp;
+    if (handle_observe(req, jbody, resp)) return resp;
+    if (handle_macro(req, jbody, resp)) return resp;
     if (handle_console(req, jbody, resp)) return resp;
     if (handle_mods(req, jbody, resp)) return resp;
     if (handle_selftest(req, jbody, resp)) return resp;

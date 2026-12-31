@@ -7,6 +7,7 @@
 #include "injector.hpp"
 #include "vfs_save.hpp"
 #include "console_io.hpp"
+#include "pad_macro.hpp"
 #include "selftest.hpp"
 #include "ftp_server.hpp"
 #include "webui.hpp"
@@ -26,6 +27,12 @@ namespace ps5mod {
 
 // Returns true when it answered the request (resp is filled in), false when the route is not one of its own.
 bool handle_console(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp) {
+    // A running macro owns the pad: other presses would mix into its steps
+    if (req.method == "POST" && req.path.compare(0, 5, "/pad/") == 0 && PadMacro::instance().running()) {
+        resp.status = 409;
+        resp.body = err_resp("E_BUSY", "A pad macro is running; wait for it or POST /pad/macro/cancel");
+        return true;
+    }
     if (req.method == "POST" && req.path == "/console/kill") {
         std::string err;
         bool ok = ConsoleIO::instance().kill_game(static_cast<pid_t>(jbody.i64("pid", -1)), err);
@@ -190,6 +197,14 @@ bool handle_console(const HttpRequest& req, const JsonVal& jbody, HttpResponse& 
         ps.hold_ms = static_cast<uint32_t>(jbody.i64("hold_ms", 100));
         int32_t uid = static_cast<int32_t>(jbody.i64("user_id", SafetyGuard::instance().config().default_user_id));
         std::string err;
+        // Opt-in guard for scripts: after a crash the buttons would land on the home screen
+        if (jbody.boolean("require_game", false)) {
+            const GameRun run = ConsoleIO::instance().game_run();
+            if (!run.running || !MemEngine::instance().is_process_alive(static_cast<pid_t>(run.pid))) {
+                resp.body = err_resp("E_NO_ACTIVE_GAME", "No game is running, nothing was pressed", game_status_json());
+                return true;
+            }
+        }
         ConsoleIO::instance().inject_pad(ps, uid, err);
         if (req.path == "/pad/combo") {
             uint32_t delay = static_cast<uint32_t>(std::min<int64_t>(jbody.i64("delay_ms", 200), 5000));
@@ -246,7 +261,7 @@ bool handle_console(const HttpRequest& req, const JsonVal& jbody, HttpResponse& 
 
     if (req.method == "GET" && req.path == "/capture") {
         bool hash_only = req.params.count("hash_only") && req.params.at("hash_only") == "1";
-        bool trigger   = req.params.count("trigger") && req.params.at("trigger") == "1";
+        bool trigger   = req.params.count("trigger") && req.params.at("trigger") == "1" && !PadMacro::instance().running();
         int cx = req.params.count("x") ? atoi(req.params.at("x").c_str()) : 0;
         int cy = req.params.count("y") ? atoi(req.params.at("y").c_str()) : 0;
         int cw = req.params.count("w") ? atoi(req.params.at("w").c_str()) : 0;
@@ -274,7 +289,7 @@ bool handle_console(const HttpRequest& req, const JsonVal& jbody, HttpResponse& 
     }
 
     if (req.method == "GET" && req.path == "/capture/live") {
-        bool trigger = !(req.params.count("trigger") && req.params.at("trigger") == "0");
+        bool trigger = !(req.params.count("trigger") && req.params.at("trigger") == "0") && !PadMacro::instance().running();
         CaptureResult cr;
         std::string err;
         if (!ConsoleIO::instance().capture_screen(false, 0, 0, 0, 0, cr, err, trigger)) {

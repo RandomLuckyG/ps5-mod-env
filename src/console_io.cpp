@@ -262,6 +262,7 @@ void ConsoleIO::on_fatal_klog_line(const std::string& trigger_line) {
         last_crash_.fault_addr = fault_addr;
         last_crash_.fault_module = fault_module;
         last_crash_.report_path = fname;
+        if (!signal_text.empty() && pid > 0) run_.on_crash(pid);   // only a real kernel dump, not any line that says "fault"
     }
 
     LogHub::instance().push("watchdog", "ERROR",
@@ -326,12 +327,16 @@ void ConsoleIO::watchdog_loop() {
                         LogHub::instance().push("daemon", "INFO", "auto_load_patches: " + std::to_string(n) + " patch lines applied for " + game.title_id);
                 }
             }
+            game_misses_ = 0;
             MutexGuard g(&mu_);
+            run_.on_running(game.pid, game.title_id, monotonic_ms());
             watched_pid_ = game.pid;
             watched_proc_ = game.comm;
             watched_title_ = game.title_id;
             watched_base_ = game.image_base;
         } else if (watched_pid_ > 0) {
+            // One failed lookup is not an exit: look again before the hooks and redirects of a live game are dropped
+            if (++game_misses_ <= 3 && MemEngine::instance().is_process_alive(watched_pid_)) { usleep(200000); continue; }
             VfsApply::instance().on_game_exited();
             PluginHooks::instance().on_game_exited();
             bool dump_pending;
@@ -350,7 +355,10 @@ void ConsoleIO::watchdog_loop() {
                 if (crashdump::parse_last_dump(lines, static_cast<long>(watched_pid_)).found)
                     on_fatal_klog_line("kernel crash dump found for pid " + std::to_string(watched_pid_));
             }
+            game_misses_ = 0;
+            MutexGuard g(&mu_);
             watched_pid_ = -1;
+            run_.on_gone(monotonic_ms());
         }
         last_klog_id_ = LogHub::instance().latest_id();
         usleep(500000);
@@ -360,6 +368,11 @@ void ConsoleIO::watchdog_loop() {
 CrashReport ConsoleIO::last_crash() const {
     MutexGuard g(&mu_);
     return last_crash_;
+}
+
+GameRun ConsoleIO::game_run() const {
+    MutexGuard g(&mu_);
+    return run_;
 }
 
 static void* g_sys_svc_h = nullptr;
@@ -396,6 +409,7 @@ bool ConsoleIO::kill_game(pid_t pid, std::string& err) {
         ProcInfo pi;
         if (MemEngine::instance().get_process_info(pid, pi)) app_id = pi.app_id;
     }
+    { MutexGuard g(&mu_); run_.on_close_requested(pid); }
     bool asked = false;
     if (app_id != 0) {
         auto p_init = resolve_mod_fn<int (*)()>(g_sys_svc_h, kSysSvcSprx, "sceLncUtilInitialize");
