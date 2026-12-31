@@ -1,4 +1,4 @@
-# PS5 Mod Env — AI-Native PS5 Modding, Debugging & RE Studio
+# PS5 Mod Env: PS5 modding and debugging, by hand or with an AI agent
 
 [![Release](https://img.shields.io/github/v/release/RandomLuckyG/ps5-mod-env)](https://github.com/RandomLuckyG/ps5-mod-env/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/RandomLuckyG/ps5-mod-env/total?label=downloads)](https://github.com/RandomLuckyG/ps5-mod-env/releases)
@@ -6,7 +6,7 @@
 [![Tested on firmware 13.60](https://img.shields.io/badge/tested%20on%20firmware-13.60-blue)](docs/FIRMWARE_COMPATIBILITY.md)
 [![License: MIT](https://img.shields.io/github/license/RandomLuckyG/ps5-mod-env)](LICENSE)
 
-A lean PlayStation 5 homebrew modding & reverse-engineering environment built for **both human modders and autonomous AI coding agents** (via MCP / REST / CLI / WebUI).
+A homebrew toolkit for PS5 modding, debugging and reverse engineering: a daemon on the console, a WebUI, and MCP tools for Claude Code, Codex and Gemini CLI.
 
 - **PS5 Daemon (`dist/ps5_mod_env.elf`):** All-in-one standalone stripped C++17 ELF built with `ps5-payload-sdk` (`-Os`, about 1.2 MB in the current build; the v1.1.0 release was 870 KB), loaded via `elfldr` (`:9021`) alongside `kstuff`. Protected by a per-console **6-digit PIN** on HTTP `:9500` (REST API + embedded WebUI), raw TCP binary stream `:9501`, and **built-in high-speed FTP server `:1337`** (auto-fallback `:2121`) — no external `ftpsrv` required.
 - **Host CLI & MCP Server (`host/ps5_ai_bridge.py`):** Zero-required-dependency Python 3 bridge that offloads heavy reverse engineering (x86-64 disassembly, ASCII/UTF-16 string & `LEA [rip+disp32]` XREF search, Ghidra/IDA symbol maps, `XML`/`JSON`/`.shn`/`.mc4`/Cheat Engine `.CT` conversion, x86-64 patch assembly presets, `.jxr` HDR → JPEG/PNG conversion, Sony NID preflight auditing, `game_offsets.hpp` & freestanding SPRX scaffolding) to the PC.
