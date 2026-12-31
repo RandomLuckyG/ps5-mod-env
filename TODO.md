@@ -23,8 +23,6 @@ Build: `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk-1442`, `MSYSTEM=UCRT64`, PATH with 
 Do not press Cross without a screenshot first: it started a new game in Storm Boy.
 
 Waiting for a yes from the owner (ask together, at the end):
-- [ ] GitHub topics `claude-code-plugin` and `claude-skills` (the others are set).
-- [ ] `docs/webui-logs.png` shows a local user id of the console: blur it.
 - [ ] `version` in `plugin.json` at the next release: without it every commit on `main` is an update; with it users get one only when the number goes up, so it must be raised in every release.
 - [ ] Review of the whole code in a session of its own: first parts 1-3, then login, FTP, path checks and the bridge.
 
