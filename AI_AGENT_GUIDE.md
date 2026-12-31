@@ -34,6 +34,10 @@ WORK WITHOUT STOPPING:
 - The console does not answer: do not retry in a loop. Continue with the work that needs no console, and say so.
 - The same step fails three times: change the approach instead of repeating it.
 
+REPORTS TO THE PROJECT:
+- Only for a new, reproducible bug in ps5-mod-env itself or a new finding (a failed firmware check, or the first complete result on a firmware nobody reported). Not for a crash of a game or a mod, a setup problem or something already reported.
+- Prepare it with `.claude/skills/ps5-mod-env/scripts/report.py` (it sends nothing, leaves out personal details and looks for the same report). Show the user the exact text and ask. Publish only after a clear yes; working without stopping is not a yes.
+
 WAITING:
 - **Never wait blindly.** A crash does not wake you up: you only learn about it when you call a tool. Do not wait with a plain sleep and do not assume the game is still running after any wait or after a long step. Before the next action, check `ps5_snapshot` (the `game` field: is the title still running, same pid?) and `GET /console/crash` (a new crash report?). If the game is gone, stop pressing buttons (the pad would press on the home screen), tell the user, and read the crash report.
 - `ps5_wait_until` waits on the console for at most 30 s per call. For a longer wait (a level load) call it again and check the game between two calls.

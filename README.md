@@ -116,6 +116,16 @@ gemini mcp add -s user -e PS5_HOST=<PS5_IP> -e PS5_API_KEY=<PIN> ps5 python /pat
 
 These two keep the PIN as plain text in their own settings file. ChatGPT and Gemini in a browser cannot reach your console; there you can only paste `AI_AGENT_GUIDE.md` and run the commands yourself.
 
+### Reports: nothing is sent without your yes
+
+When the skill finds a **new bug in this project** or a **new firmware result**, on any firmware, it can prepare a GitHub issue. It first checks that nobody reported it, shows you the exact text and asks: *"Do you want to publish this report for review?"* Without a yes no report is sent.
+
+- **In the report:** firmware, daemon version, the checks and their error codes or a description of the bug, and the kstuff version and console model if you gave them.
+- **Not in the report:** IP address, PIN, names, accounts, file paths, game titles, raw logs.
+- An issue is public and opened from your own GitHub account, so your GitHub user name is visible there.
+
+It is only for the development of this project and its skill. The code is one short file: [`report.py`](.claude/skills/ps5-mod-env/scripts/report.py).
+
 ### Long unattended work
 
 An agent whose turn has ended cannot wake itself up. For long unattended work start a run that continues by itself, in Claude Code for example: `/loop work through TODO.md until everything is done or blocked`.

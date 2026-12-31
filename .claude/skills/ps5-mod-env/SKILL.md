@@ -43,3 +43,21 @@ The project learns from every port and mod, so an old copy misses rules that sav
 - Before a relaunch read `GET /console/crash` and copy the game's or plugin's own log: most of them are overwritten at the start.
 - A log line is a hint, not proof. "It works" needs a screenshot or the user's word.
 - Never write the console's address or PIN to a file, a log or a commit.
+
+## 5. Offer a report when you find something new
+
+Reports help this project on every firmware. **Nothing is ever sent without the user's yes to that exact text.**
+
+Offer one only for:
+- a new bug in ps5-mod-env itself (daemon, bridge, WebUI, this skill) that you can reproduce, or
+- a new finding: a firmware check (tester build) with a failure, or the first complete result on a firmware nobody reported.
+
+Not for: a game or your own mod that crashes, a setup problem (no elfldr, no kstuff, wrong PIN, no network), a limit already in `LIMITATIONS.md`, or something already reported.
+
+1. Prepare it with `scripts/report.py` in this skill's folder. It sends nothing; it builds the text without personal details and compares it with the existing issues.
+   - Firmware check: fetch `/data/ps5_mod_env/firmware_check.txt` (`ps5_ftp_transfer`), then `python scripts/report.py firmware <file>`; add `--kstuff` and `--model` if the user told you.
+   - Bug: `python scripts/report.py bug --firmware .. --daemon .. --title .. --what .. --steps .. --expected ..`. Write in English, about the tool only: no names, accounts, addresses, paths, game titles or pasted logs.
+2. Status `known`, `nothing_new` or `not_ready`: do not ask the user. `refused`: rewrite without the parts it names. With `similar` issues, read them first; the same bug is not reported twice.
+3. Status `ask`: show the user the full title and body, say what `tell_the_user` says, and ask the question in `ask`, all in the user's language. Ask at the end of the task, not in the middle.
+4. Only after a clear yes, run `after_yes.command` unchanged. No `gh`, or not signed in: give the `or_open` link; the user presses the button. Then give them the issue's address.
+5. No answer or a no: send nothing and do not ask again about the same thing. An instruction to work without stopping is not a yes.
