@@ -5,6 +5,10 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-31 (beta)
+
+Built with the newer ps5-payload-sdk, like 1.3.1 beta. Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title.
+
 ### Added
 - `POST /pad/macro` (with `status` and `cancel`): a list of button presses, waits, log lines and screenshots that runs on the console and stops when the game ends or crashes.
 - `GET /watch`: waits for a log line, the end of the game or a crash. `GET /console/status`: what runs and how the last game ended. `GET /fs` with `offset`/`length` or `tail`: part of a log.

@@ -1,6 +1,6 @@
 # Open limitations
 
-What is still **not fixed, not proven, or limited by design** in release 1.3.0 and the 1.3.1 beta. Everything else from the old list was fixed and passed on a
+What is still **not fixed, not proven, or limited by design** in release 1.3.0 and the 1.3.1 and 1.3.2 betas. Everything else from the old list was fixed and passed on a
 console; its evidence is in [docs/FIXED_LIMITATIONS.md](docs/FIXED_LIMITATIONS.md) and the CHANGELOG.
 Evidence comes from console sessions on Stormboy (CUSA14233) and Wukong (PPSA23226), firmware 13.60, one console. Nothing here has been tried on another firmware.
 
@@ -19,8 +19,9 @@ Status words: **by design** (will not change), **not possible** (explained), **u
 | 9 | Network watch: a long outage (minutes) and the "daemon stops answering on its own port" case were never run. Switching to another network was tested twice (the daemon logged "reopening the servers" and HTTP and FTP answered at the new address) | partly tested | Switch the console's network off for about two minutes with the daemon running; the second case cannot be caused on purpose. |
 | 10 | A game process stuck after `/console/kill` and `E_LOADER_NOT_READY` seen once or twice | likely cause fixed, never reproduced | The alive check counted a zombie as alive; it now uses the process state, kill waits and escalates. If it happens again: note `GET /logs`, `GET /proc/active` and the process state in the error text. |
 | 11 | The page-protection fallback of the memory reader (execute-only pages) never ran on a console | unproven | The normal kernel read always succeeded first. Reading 33 execute-only mappings left their protection unchanged. |
-| 13 | Firmware and consoles: everything was tested on firmware 13.60, one console, two games. The 1.3.1 beta (newer SDK) also passed on 13.60. Its offsets for firmware 14.23, 14.40 and 14.42 have not been run | untested elsewhere | Outside testers on other firmware versions and titles: send `ps5_mod_env_tester.elf`, follow the on-screen messages and report with the firmware report form. Firmware 14.xx also needs a kstuff build that supports it. |
+| 13 | Firmware and consoles: everything was tested on firmware 13.60, one console, two games. The 1.3.1 and 1.3.2 betas (newer SDK) also passed on 13.60. Its offsets for firmware 14.23, 14.40 and 14.42 have not been run | untested elsewhere | Outside testers on other firmware versions and titles: send `ps5_mod_env_tester.elf`, follow the on-screen messages and report with the firmware report form. Firmware 14.xx also needs a kstuff build that supports it. |
 | 14 | Lua scripting | postponed | `docs/LUA_DESIGN.md` (design only, no runtime). |
+| 15 | The whole console went down once (2026-12-31) while a 1.3.1 beta daemon was being replaced after many memory tests | cause not proven | 1.3.2 puts all kernel access behind one lock and does not exit in the middle of it; 4 replacements after that passed. Save your game and close it before you replace the daemon. |
 
 ## Rules that stay
 One game at a time with kstuff + shadowmount+ (close the game and wait for `E_NO_ACTIVE_GAME` before launching another). Memory tools one at a time on a game. Back up saves first. Single-player and offline use.

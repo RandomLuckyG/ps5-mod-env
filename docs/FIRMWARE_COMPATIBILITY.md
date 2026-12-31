@@ -15,6 +15,8 @@ exist to turn "unknown" into "verified" quickly.
 
 **Beta build with the newer SDK (v1.3.1 beta, offsets for 14.23, 14.40 and 14.42):** it was run on the same 13.60 console on 2026-12-29 and works there: the tester ELF passed 24 of 24 checks with a PS4 game running (`ALL TESTS PASSED`), and the normal ELF passed `compat_check` with 0 failures. **14.23, 14.40 and 14.42 have not been run by the author**; the beta stays a beta because of those.
 
+**v1.3.2 beta:** the released files were run on the same 13.60 console on 2026-12-31: tester 24 of 24 with a PS4 game, normal ELF `compat_check` with 0 failures on a PS5 title.
+
 ## What depends on the firmware
 
 | Area | Depends on | Risk on other firmwares |

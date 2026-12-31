@@ -92,7 +92,7 @@ PS5_HOST=<PS5_IP> PS5_PORT=9021 make deploy
 # or using Python:
 python -c "import socket; s=socket.create_connection(('<PS5_IP>',9021)); s.sendall(open('dist/ps5_mod_env.elf','rb').read())"
 ```
-- **Check that it runs:** `curl http://<PS5_IP>:9500/health` answers `{"ok":true,...,"status":"up","version":"1.3.0"}` about 50 seconds after sending the ELF.
+- **Check that it runs:** `curl http://<PS5_IP>:9500/health` answers `{"ok":true,...,"status":"up","version":"1.3.2"}` about 50 seconds after sending the ELF.
 - **Embedded WebUI:** Open `http://<PS5_IP>:9500/` in any browser (live telemetry, value/AOB scanner, memory watch/freeze/dissect, drag-and-drop SPRX upload, live logs, 1-click auto-refreshing screenshot).
 - **Screenshot Bridge to PC:**
   ```bash

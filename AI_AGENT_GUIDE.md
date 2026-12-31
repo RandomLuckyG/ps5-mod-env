@@ -44,7 +44,7 @@ REPORTS TO THE PROJECT:
 
 WAITING:
 - **Never wait blindly.** A crash does not wake you up: you only learn about it when you call a tool. Do not wait with a plain sleep and do not assume the game is still running after any wait or after a long step. Before the next action, check `ps5_snapshot` (the `game` field: is the title still running, same pid?) and `GET /console/crash` (a new crash report?). If the game is gone, stop pressing buttons (the pad would press on the home screen), tell the user, and read the crash report.
-- `ps5_wait_event` waits up to 300 s for a log line and answers at once when the game exits or crashes: prefer it for a level load. `ps5_pad_macro` runs a list of presses and stops by itself when the game ends. Both need a daemon newer than 1.3.0 (`GET /console/status` answers); with an older one use the next rule.
+- `ps5_wait_event` waits up to 300 s for a log line and answers at once when the game exits or crashes: prefer it for a level load. `ps5_pad_macro` runs a list of presses and stops by itself when the game ends. Both need daemon 1.3.2 or newer; with an older one use the next rule.
 - `ps5_wait_until` waits on the console for at most 30 s per call. For a longer wait (a level load) call it again and check the game between two calls.
 - Before you launch a game again, read `GET /console/crash` and copy the game's or plugin's own log file: most of them are overwritten at the next start, and the reason of the crash is lost.
 - A launch that fails with `rc=0x80940010` or `rc=0x8094000c`: a title is already running or coming up (seen in both cases). Do not send the launch again; look at `ps5_snapshot` for a few seconds first.

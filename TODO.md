@@ -10,19 +10,19 @@ Rules for console work: never write the console IP or PIN to a file; deploy exac
 - Say what was tested on a console and what was not. Text about a feature goes to GitHub together with its code, not before.
 
 ## START HERE (when the owner says "continue the todo")
-State on 2026-12-31, night. Branch **`daemon-macros-watch`**: code, documentation and console tests are done. Next: the owner decides about the merge to `main` and a release.
+State on 2026-12-31, night. The work of the branch `daemon-macros-watch` is in **1.3.2 beta**: merged to `main` and released. Work on `main` from now on (the local `main` was old: `git fetch`, then check that it equals `origin/main`).
 
 Two problems, each seen once, cause not proven:
 1. **The whole console went down** while the published 1.3.1-beta (after 6 rounds of `compat_check` on Wukong) was being replaced by the published tester ELF. The time fits the exit of the old daemon, before the tester's own checks start (15 s after its start).
 2. **The daemon lost its capabilities** during `compat_check` on a loading Wukong and reported the running game as `exit`.
 
+The second one is not new: 1.1.1 had the same symptom after 64 MB scans (CHANGELOG); 4 MB stacks made it go away and the cause was not found.
 One explanation fits both, unproven: two threads inside the SDK's kernel access at once (the module lookups of the watchdog took no lock). Published versions have that code. The fix: `src/kmem_lock.hpp` (one lock, authid and caps checked and put back, `/daemon/creds` counts repairs), and the daemon does not exit while a thread is inside a kernel access.
 With the fix, after a fresh boot: 1 round on CUSA14233, 5 on PPSA23226 (2 at its menu), 3 replacements normal -> normal and tester -> normal, no crash, 0 repairs. Not tried again: the published files, and normal -> tester (nobody does that).
-Build: `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk-1442`, `MSYSTEM=UCRT64`, PATH with `/ucrt64/bin`, a clean `OBJ_DIR` (an old one mixes objects of both SDKs). Tested files: `build/final/ps5_mod_env.elf` SHA-256 `19544b25530a327c8d67e857b8c3383c7a12db3d765b3610b60d98a9ebcb163f`, `build/ftest/ps5_mod_env_tester.elf` SHA-256 `416931136bacb2fe3546fb1b9a393065641843e6776bd7d7eded99d2146a205a`. Both still say 1.3.0: a release needs a new version number, a new build and a short retest.
+Build: `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk-1442`, `MSYSTEM=UCRT64`, PATH with `/ucrt64/bin`, a clean `OBJ_DIR` (an old one mixes objects of both SDKs). Files before the version change: `build/final/ps5_mod_env.elf` SHA-256 `19544b25530a327c8d67e857b8c3383c7a12db3d765b3610b60d98a9ebcb163f`, `build/ftest/ps5_mod_env_tester.elf` SHA-256 `416931136bacb2fe3546fb1b9a393065641843e6776bd7d7eded99d2146a205a`. The released files are in `build/rel/` (hashes in the release).
 Do not press Cross without a screenshot first: it started a new game in Storm Boy.
 
 Waiting for a yes from the owner (ask together, at the end):
-- [ ] Release notes of v1.3.1-beta: a line that the ELF files are GPL-3.0-or-later, with a link to `THIRD_PARTY_NOTICES.md`.
 - [ ] GitHub topics `claude-code-plugin` and `claude-skills` (the others are set).
 - [ ] `docs/webui-logs.png` shows a local user id of the console: blur it.
 - [ ] `version` in `plugin.json` at the next release: without it every commit on `main` is an update; with it users get one only when the number goes up, so it must be raised in every release.
@@ -75,6 +75,7 @@ Check first what already exists; new behaviour only if the API stays backward co
 - [ ] Lua scripting (postponed, `docs/LUA_DESIGN.md`).
 
 ## Testing still missing
+- [ ] Watch the issues for reports of a console crash with 1.3.2 beta, and for `"repairs"` above 0 in `GET /daemon/creds`.
 - [ ] 3-5 outside testers with other firmwares and games (all verification is firmware 13.60, one console).
 - [ ] One recorded demo on an offline game, driven by the agent: find a value, patch it, XML patch that works.
 - [ ] Patch porting on a real pair of dumps (two versions of one title; today only synthetic data).

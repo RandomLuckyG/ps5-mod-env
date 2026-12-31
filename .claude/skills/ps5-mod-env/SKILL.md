@@ -51,7 +51,7 @@ The complete manual is `AI_AGENT_GUIDE.md` in the root of the repository or plug
 
 - **You can see and play the game.** `ps5_pad_control open`, then `ps5_pad_and_see` presses and returns a picture; `ps5_pad_send` only presses. Do not ask the user for buttons or screenshots. Look at the picture before the next press (Cross on "New Game" can overwrite a save), and `close` the pad at the end.
 - A picture with `fresh: false` is old. Do not judge by it.
-- **A crash does not wake you.** Never wait with a plain sleep. Use `ps5_wait_event` (up to 300 seconds, answers at once on an exit or a crash; needs a daemon newer than 1.3.0) or `ps5_wait_until` (30 seconds at most, repeat it), and after every wait check `ps5_snapshot`: same game, same pid? Game gone: stop pressing (you would press on the home screen), read `GET /console/crash`, tell the user.
+- **A crash does not wake you.** Never wait with a plain sleep. Use `ps5_wait_event` (up to 300 seconds, answers at once on an exit or a crash; needs daemon 1.3.2 or newer) or `ps5_wait_until` (30 seconds at most, repeat it), and after every wait check `ps5_snapshot`: same game, same pid? Game gone: stop pressing (you would press on the home screen), read `GET /console/crash`, tell the user.
 - Before a relaunch save `GET /console/crash` and the game's or plugin's own log: the next start overwrites most of them.
 - Plugins work on PS4 (`CUSA*`) and PS5 (`PPSA*`) titles.
 

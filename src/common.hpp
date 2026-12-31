@@ -17,7 +17,7 @@
 #include <atomic>
 
 #ifndef PS5_MOD_ENV_VERSION
-#define PS5_MOD_ENV_VERSION "1.3.0"
+#define PS5_MOD_ENV_VERSION "1.3.2"
 #endif
 
 // "tester" build (make tester): same sources, but the opt-in features (VFS redirects, plugin hooks) are ON unless

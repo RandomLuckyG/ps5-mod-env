@@ -40,9 +40,9 @@ Every tool carries MCP annotations (`title`, `readOnlyHint`, `destructiveHint`).
 - **Opt-in features:** `GET /vfs/status`, `POST /vfs/apply`, `POST /vfs/unapply`, `GET /plugin_hooks/status`, `POST /plugin_hooks/clear`
 - **Mod packages:** `GET /mods/list`, `GET /mods/journal?id=`, `POST /mods/validate`, `POST /mods/enable`, `POST /mods/disable`, `POST /mods/recover`
 
-### New after 1.3.0: waiting, log parts and controller macros
+### New in 1.3.2: waiting, log parts and controller macros
 
-`GET /console/status` answers 404 on a daemon that does not have these yet (the version number is still 1.3.0).
+`GET /console/status` answers 404 on a daemon that does not have these yet (1.3.1 and older).
 
 - `GET /console/status`: the running title, its pid and uptime, how the last one ended (`last_run.reason`: `exit`, `crash`, `closed_by_daemon`) and the last crash.
 - `GET /watch?path=&pattern=&timeout=`: waits until a new line of the log matches (extended regular expression) or the game ends. `event` is `match`, `exit`, `crash` or `timeout`. Without `path` it waits only for the end of the game. Give `offset` from an earlier answer to miss nothing in between. At most 300 s and 4 waiting requests; the next one gets `E_BUSY`.

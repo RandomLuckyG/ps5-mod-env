@@ -36,7 +36,7 @@ def main():
     c = PS5Client(a.host, a.api_key, timeout=60)
 
     health = c.request_json("GET", "/health").get("data", {})
-    check("daemon version", health.get("version") == "1.3.0", health.get("version", "no answer"))
+    check("daemon version", health.get("version") == "1.3.2", health.get("version", "no answer"))
     game = c.request_json("GET", "/proc/active")
     if not game.get("ok"):
         check("a game is running", False, game.get("hint", ""))
