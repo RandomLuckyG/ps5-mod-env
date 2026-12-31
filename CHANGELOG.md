@@ -7,6 +7,8 @@ versions follow [SemVer](https://semver.org/).
 
 ### Added
 - Claude Code plugin (`.claude-plugin/`): the MCP tools and a skill with the agent rules, installed from this repository. The skill looks for new rules once a day.
+- MCP annotations (`title`, `readOnlyHint`, `destructiveHint`) on all 54 tools. Tools that read game memory, scan or use the debugger are never marked read-only, so that a client does not run them in parallel.
+- `PRIVACY.md`: what is stored, sent and fetched, and how to delete it. The plugin has an icon, links for support, documentation and privacy, and the list of internet hosts it reaches.
 - `install-daemon` (CLI) and `ps5_install_daemon` (MCP): download the newest release, check its SHA-256 and send the right ELF. A firmware in `docs/compatibility.json` gets the normal build; any other one gets the tester build, and the normal build after one complete pass. Not run against a console yet.
 - Skill rewritten: a start table, playbooks and a troubleshooting table that also work when only the skill folder is copied, and a script for the daily look for new rules.
 - Skill: prepares a report about a new bug or a new firmware result, without personal details, and publishes it only after the user says yes. It is built only from the console's log and from recorded answers of the daemon (`~/.ps5-mod-env/calls.jsonl`, on the PC only), and a failure has to happen twice. The offers can be turned off (`report.py off`).
@@ -14,7 +16,15 @@ versions follow [SemVer](https://semver.org/).
 - README: setup for Codex and Gemini CLI, download count.
 - `PS5MOD_PROFILES` and `PS5MOD_CACHE` move the bridge's profile and download folders.
 
+### Changed
+- Skill: the daily look for news no longer makes the agent follow downloaded rules. The text is information for the user; new rules count only after an update. It also gives the complete update commands for the plugin.
+- README: example requests, a short plugin section and one table of what the plugin runs, fetches and stores. Playbooks, API reference, usage, hardware results and reports moved to `docs/`.
+- One version number everywhere (`pyproject.toml`, `ps5mod`, MCP `serverInfo`, `openapi.json`, README), with a test.
+
 ### Fixed
+- `ps5_dlsym_batch` (MCP) failed on every call with a `TypeError` before it reached the console. Not run against a console yet.
+- The call record (`calls.jsonl`) no longer keeps short texts with a 6-digit number: reading `pin.log` through `ps5_api` would have stored the PIN there.
+- `ps5_gen_header` and `ps5_export_ct` no longer create the profiles folder.
 - MCP bridge: a tool that failed (console off, file missing) ended the whole server and the agent lost all tools. It now returns an error.
 
 ## [1.3.0] - 2026-12-28
