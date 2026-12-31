@@ -54,7 +54,7 @@ Jailbreak the console with `elfldr` and kstuff loaded, then let the bridge do th
 ```bash
 python host/ps5_ai_bridge.py --host <PS5_IP> install-daemon --firmware 13.60
 ```
-It downloads the newest release, checks its SHA-256, sends the right ELF (the normal build on 13.60, the tester build on every other firmware, which is untested) and waits until the daemon answers. `--update` replaces a daemon that already runs (close the game first), `--tag v1.3.0` takes a certain release. An AI agent does the same with `ps5_install_daemon`.
+It downloads the newest release, checks its SHA-256, sends the right ELF and waits until the daemon answers. A firmware in the [compatibility table](docs/FIRMWARE_COMPATIBILITY.md) gets the normal build. Any other one gets the tester build first: start a game, wait 30 seconds and run the same command again. After a complete pass it sends the normal build, and your firmware is never checked again. `--update` replaces a daemon that already runs (close the game first), `--tag v1.3.0` takes a certain release. An AI agent does the same with `ps5_install_daemon`.
 
 Or send `dist/ps5_mod_env.elf` (from Releases or built locally) to `elfldr` on port `9021` yourself:
 ```bash
@@ -126,6 +126,7 @@ When the skill finds a **new bug in this project** or a **new firmware result**,
 
 - **In the report:** firmware, daemon version, the checks and their error codes or a description of the bug, and the kstuff version and console model if you gave them.
 - **Not in the report:** IP address, PIN, names, accounts, file paths, game titles, raw logs.
+- **Passed on a firmware that is not in the table yet?** Your console gets the normal build whether you publish the result or not. If you do, the firmware can be added to the table and nobody else has to check it.
 - An issue is public and opened from your own GitHub account, so your GitHub user name is visible there. The question names the connected account; with none connected you get a link and publish it yourself.
 - **Turn the offers off:** answer "No, and do not ask again", tell the agent, or run `python .claude/skills/ps5-mod-env/scripts/report.py off` (`on` brings them back). It counts for every agent on that PC.
 

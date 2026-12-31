@@ -21,7 +21,9 @@ import urllib.request
 from pathlib import Path
 
 REPO = "RandomLuckyG/ps5-mod-env"
-VERIFIED = ("13.60",)
+TABLE = f"https://raw.githubusercontent.com/{REPO}/main/docs/compatibility.json"
+VERIFIED = ("13.60",)   # the published table (docs/compatibility.json) is used when the script runs
+ANSWERS = Path.home() / ".ps5-mod-env" / "report-answers.json"
 OFF_FILE = Path.home() / ".ps5-mod-env" / "reports-off"   # exists = never offer a report
 PRIVACY = ("The report holds no personal details: no IP address, PIN, name, account, file path, game title or raw log. "
            "It becomes a public issue opened from your own GitHub account, so your GitHub user name is visible there.")
@@ -62,7 +64,7 @@ def key_of(fw, failed):
     return f"ps5-mod-env-report fw={fw} failed={','.join(sorted(re.sub(r'[^a-z0-9]+', '-', f.lower()).strip('-') for f in failed)) or 'none'}"
 
 
-def firmware_report(text, kstuff="", model=""):
+def firmware_report(text, kstuff="", model="", verified=VERIFIED):
     p = parse_check(text)
     if not p or not p["checks"]:
         return {"status": "not_ready", "reason": "this is not a firmware check log"}
@@ -70,7 +72,7 @@ def firmware_report(text, kstuff="", model=""):
     skipped = [n for s, n, _ in p["checks"] if s == "SKIP"]
     if not failed and (not p["game"] or skipped):
         return {"status": "not_ready", "reason": "the game part did not run completely: start a game, wait 30 seconds, read the log again"}
-    if not failed and p["fw"] in VERIFIED:
+    if not failed and p["fw"] in verified:
         return {"status": "nothing_new", "reason": "this firmware is already verified and nothing failed"}
     for extra in (kstuff, model):
         if private_parts(extra):
@@ -107,6 +109,27 @@ def fetch_issues():
     return out
 
 
+def fetch_verified():
+    with urllib.request.urlopen(urllib.request.Request(TABLE, headers={"User-Agent": "ps5-mod-env-report"}), timeout=20) as r:
+        return set(json.load(r)["verified"])
+
+
+def answers():
+    try:
+        data = json.loads(ANSWERS.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def remember(key, answer):
+    data = answers()
+    data[key] = answer
+    ANSWERS.parent.mkdir(parents=True, exist_ok=True)
+    ANSWERS.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return {"remembered": answer}
+
+
 def words(text):
     return {w for w in re.findall(r"[a-z0-9_./]{4,}", text.lower()) if w not in ("when", "with", "after", "does", "from", "that")}
 
@@ -134,6 +157,8 @@ def finish(r, issues, out_dir, account=""):
     """Drop what is already reported, then add the exact files and commands for sending."""
     if r["status"] != "ask":
         return r
+    if r["key"] in answers():
+        return {"status": "known", "reason": f"the user already answered: {answers()[r['key']]}"}
     for i in issues:
         if f"<!-- {r['key']} -->" in (i.get("body") or ""):
             return {"status": "known", "reason": "already reported", "issue": i["html_url"]}
@@ -149,6 +174,7 @@ def finish(r, issues, out_dir, account=""):
     r["tell_the_user"] = PRIVACY
     link = f"https://github.com/{REPO}/issues/new?" + urllib.parse.urlencode({"title": r["title"], "body": r["body"]})
     r["account"] = account
+    r["remember"] = {a: [sys.executable, str(Path(__file__).resolve()), "answered", a, "--key", key] for a in ("yes", "no")}
     r["answers"] = ["Yes, publish it", "No", "No, and do not ask again"]
     if account:
         r["ask"] = f"This will be published publicly from the GitHub account @{account}. " + QUESTION
@@ -171,7 +197,13 @@ def main(argv=None):
         b.add_argument("--" + name, required=True)
     for name, text in (("off", "never offer a report"), ("on", "allow the offers"), ("setting", "show the setting")):
         sub.add_parser(name, help=text)
+    d = sub.add_parser("answered", help="remember the answer, so the same report is not offered again")
+    d.add_argument("answer", choices=("yes", "no"))
+    d.add_argument("--key", required=True)
     a = ap.parse_args(argv)
+    if a.kind == "answered":
+        print(json.dumps(remember(a.key, a.answer)))
+        return 0
     if a.kind in ("off", "on", "setting"):
         print(json.dumps(setting(a.kind)))
         return 0
@@ -179,7 +211,11 @@ def main(argv=None):
         print(json.dumps({"status": "off", "reason": "the user turned the report offers off"}))
         return 0
     if a.kind == "firmware":
-        r = firmware_report(a.log.read_text(encoding="utf-8", errors="replace"), a.kstuff, a.model)
+        try:
+            verified = fetch_verified()
+        except Exception:
+            verified = VERIFIED
+        r = firmware_report(a.log.read_text(encoding="utf-8", errors="replace"), a.kstuff, a.model, verified)
     else:
         r = bug_report(a.firmware, a.daemon, a.title, a.what, a.steps, a.expected)
     if r["status"] == "ask":

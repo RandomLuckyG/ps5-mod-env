@@ -1,5 +1,14 @@
 # Firmware compatibility
 
+| Firmware | Status |
+|---|---|
+| 13.60 | Verified |
+| Every other firmware | Not checked: the install command sends the tester ELF first |
+
+**How the table is used.** `install-daemon` and the skill read [`compatibility.json`](compatibility.json) from the `main` branch. A listed firmware gets the normal ELF in every release, without a check. Any other firmware is checked once with the tester ELF; after a complete pass that console gets the normal ELF from then on. A firmware that failed is checked again with the next release.
+
+**Adding a firmware (maintainer):** after a report with a complete pass, add one line to `compatibility.json` and to the tables here and in the README, and push. It counts for everybody at once, no release is needed.
+
 **Verified on a console: firmware 13.60 only** (PS4 and PS5 titles, kstuff + shadowmount+). On every other firmware the
 daemon has not been run by the author, so nothing below is a claim that it works there. The tester build and its log
 exist to turn "unknown" into "verified" quickly.

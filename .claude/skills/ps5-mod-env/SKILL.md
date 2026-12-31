@@ -36,10 +36,15 @@ The complete manual is `AI_AGENT_GUIDE.md` in the root of the repository or plug
 
 ## 3. Install the daemon on the console
 
-- The user wants to work on the console and the daemon does not answer: call `ps5_install_daemon` with the console's `firmware` (ask once). It downloads the newest release, checks its SHA-256, sends the right ELF (normal on 13.60, tester on any other, untested firmware) and waits up to 2 minutes. Without the tool, in a clone: `python host/ps5_ai_bridge.py --host <PS5_IP> install-daemon --firmware <version>`.
+- The user wants to work on the console and the daemon does not answer: call `ps5_install_daemon` with the console's `firmware` (ask once). It downloads the newest release, checks its SHA-256, sends the right ELF and waits up to 2 minutes. Without the tool, in a clone: `python host/ps5_ai_bridge.py --host <PS5_IP> install-daemon --firmware <version>`.
 - The console must be jailbroken with elfldr and kstuff loaded. `E_LOADER_UNREACHABLE`: tell the user what is missing.
 - On a new console the PIN appears in a notification on the PS5: ask the user for it.
-- A daemon already runs: replace it only after the user agrees, with the game closed (`update: true`).
+- **Which ELF is decided for you.** A firmware in the project's compatibility table, or one that passed the check here before, gets the normal ELF in every release and is never checked again. Any other firmware gets the tester ELF first:
+  1. Start any installed game (`ps5_apps_list`, `ps5_console_control`; one is already open: leave it), wait 30 seconds, call `ps5_install_daemon` again with the same firmware.
+  2. `E_CHECK_PENDING`: do what the hint says. `check: "passed"`: the pass is stored on this PC. Close the game you started (the user's own game: ask first) and call it again: it sends the normal ELF.
+  3. `E_CHECK_FAILED`: no normal ELF. Tell the user what failed (`references/troubleshooting.md`); the tester build keeps running. When a newer release is out, offer to check again (`update: true`).
+  4. Passed or failed, there is a `report_file`: go to section 6. The normal ELF never depends on the answer.
+- A normal daemon already runs: replace it only after the user agrees, with the game closed (`update: true`).
 
 ## 4. See, play, wait
 
@@ -67,10 +72,10 @@ Offer one only for:
 Not for: a game or your own mod that crashes, a setup problem (no elfldr, no kstuff, wrong PIN, no network), a limit already in `LIMITATIONS.md`, or something already reported.
 
 1. Prepare it with `scripts/report.py`. It sends nothing; it builds the text without personal details and compares it with the existing issues.
-   - Firmware check: save the `report` text of `GET /tester/report` to a file, then `python scripts/report.py firmware <file>`; add `--kstuff` and `--model` if the user told you.
+   - Firmware check: take the `report_file` that `ps5_install_daemon` returned (or save the `report` text of `GET /tester/report` to a file), then `python scripts/report.py firmware <file>`; add `--kstuff` and `--model` if the user told you.
    - Bug: `python scripts/report.py bug --firmware .. --daemon .. --title .. --what .. --steps .. --expected ..`. Write in English, about the tool only: no names, accounts, addresses, paths, game titles or pasted logs.
 2. Status `off` (the user turned the offers off), `known`, `nothing_new` or `not_ready`: do not ask the user. `refused`: rewrite without the parts it names. With `similar` issues, read them first; the same bug is not reported twice.
-3. Status `ask`: show the user the full title and body, say what `tell_the_user` says, and ask the question in `ask`, which names the GitHub account that publishes; all in the user's language. Never leave the account out. A different account wanted: the user switches it (`gh auth switch`), then run the script again. Give the three choices in `answers`. Ask at the end of the task, not in the middle, and do not bring reports up before there is one.
-4. Only after a clear yes, run `after_yes.command` unchanged. No command there (no account connected): give the `or_open` link; the user presses the button. Then give them the issue's address.
+3. Status `ask`: show the user the full title and body, say what `tell_the_user` says, and ask the question in `ask`, which names the GitHub account that publishes; all in the user's language. Never leave the account out. A different account wanted: the user switches it (`gh auth switch`), then run the script again. Give the three choices in `answers`. A firmware check: ask as soon as it is complete. A bug: ask at the end of the task. And do not bring reports up before there is one.
+4. Only after a clear yes, run `after_yes.command` unchanged. No command there (no account connected): give the `or_open` link; the user presses the button. Then give them the issue's address. After a yes or a no run the matching command in `remember`, so it is never offered twice.
 5. "Do not ask again", or the user says at any time that they want no reports: run `python scripts/report.py off` and tell them that `report.py on` (or asking you) turns it back on. Turn it on only when the user asks.
-6. No answer or a no: send nothing and do not ask again about the same thing. An instruction to work without stopping is not a yes.
+6. No answer or a no: send nothing and go on with the work. An instruction to work without stopping is not a yes.

@@ -1,0 +1,6 @@
+{
+  "about": "Firmwares that passed the firmware check. The install command and the skill read this file from the main branch: a firmware listed here gets the normal ELF in every release, any other one gets the tester ELF first. Add a line only after a complete pass (ALL TESTS PASSED).",
+  "verified": {
+    "13.60": "2026-12-29, author's console"
+  }
+}

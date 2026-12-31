@@ -23,6 +23,25 @@ def log(fw="14.42", game="PPSA00000 PS5 (PPSA)", fail=False, skip=False, extra="
 
 
 class Report(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        p = unittest.mock.patch.object(report, "ANSWERS", Path(d.name) / "answers.json")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_an_answered_report_is_not_offered_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = report.finish(report.firmware_report(log()), [], d)
+            with contextlib.redirect_stdout(io.StringIO()):
+                report.main(r["remember"]["no"][2:])
+            again = report.finish(report.firmware_report(log()), [], d)
+            self.assertEqual(again["status"], "known")
+            self.assertEqual(report.finish(report.firmware_report(log(fail=True)), [], d)["status"], "ask")
+
+    def test_a_firmware_in_the_table_is_nothing_new(self):
+        self.assertEqual(report.firmware_report(log(), verified={"14.42"})["status"], "nothing_new")
+
     def test_nothing_private_from_the_log(self):
         r = report.firmware_report(log(fail=True, extra="user someone 10.0.0.7\n"))
         self.assertEqual(r["status"], "ask")

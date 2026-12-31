@@ -22,7 +22,7 @@ CAPABILITIES YOU HAVE (do not ask the user for these, do them yourself):
 - Combine them: change something, press the buttons that exercise it, grab a screenshot, compare. That is the normal loop, not an advanced trick.
 
 INSTALLING THE DAEMON:
-- `GET /health` does not answer and the user wants to work on the console: install it yourself with `ps5_install_daemon` (`firmware` required; ask the user once). It downloads the newest release, checks the SHA-256 and sends the normal ELF on firmware 13.60 or the tester ELF on any other (untested) firmware, then waits for the daemon. CLI: `python host/ps5_ai_bridge.py --host <PS5_IP> install-daemon --firmware <version>`.
+- `GET /health` does not answer and the user wants to work on the console: install it yourself with `ps5_install_daemon` (`firmware` required; ask the user once). It downloads the newest release, checks the SHA-256 and sends the normal ELF when the firmware is in the compatibility table or passed the check here before, else the tester ELF, then waits for the daemon. After the tester ELF: start a game, wait 30 seconds, call it again; after a complete pass (close the game) it sends the normal ELF, and that firmware is never checked again. After a failed check it stays on the tester ELF until a newer release. CLI: `python host/ps5_ai_bridge.py --host <PS5_IP> install-daemon --firmware <version>`.
 - A daemon that already runs is replaced only with `update: true`: ask the user first, and close the game.
 - `E_LOADER_UNREACHABLE`: the console is off, not jailbroken, or elfldr is not loaded. Tell the user, do not retry in a loop. `E_NO_ANSWER`: it was sent; do not send it again right away.
 - On a new console the PIN appears in a notification on the PS5: ask the user for it.

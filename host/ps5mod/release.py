@@ -1,7 +1,9 @@
 """Download the newest published daemon, check it, and send the right build to the console (stdlib only).
 
-Which build: the normal ELF on firmware 13.60 (the only one it was tested on), the tester ELF on every other one. The
-firmware has to come from the user: nothing on the console answers before the daemon runs.
+Which build: a firmware that passed the firmware check gets the normal ELF, in every release. "Passed" means listed in
+docs/compatibility.json (read from the main branch) or passed on this PC's console before. Any other firmware gets the
+tester ELF; install() is then called again until the check is complete, and after a pass it sends the normal ELF.
+The firmware has to come from the user: nothing on the console answers before the daemon runs.
 """
 
 import hashlib
@@ -15,7 +17,9 @@ from typing import Any, Callable, Dict, Optional
 REPO = "RandomLuckyG/ps5-mod-env"
 API = f"https://api.github.com/repos/{REPO}/releases"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
-TESTED_FIRMWARES = ("13.60",)
+TABLE_URL = f"https://raw.githubusercontent.com/{REPO}/main/docs/compatibility.json"
+TABLE_FILE = Path(__file__).resolve().parents[2] / "docs" / "compatibility.json"
+STATE_DIR = Path.home() / ".ps5-mod-env"   # shared with the skill's scripts
 NORMAL, TESTER, SUMS = "ps5_mod_env.elf", "ps5_mod_env_tester.elf", "SHA256SUMS.txt"
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -39,8 +43,45 @@ def normal_firmware(text: str) -> str:
     return f"{int(m.group(1))}.{m.group(2).ljust(2, '0')}" if m else ""
 
 
-def pick_asset(firmware: str) -> str:
-    return NORMAL if firmware in TESTED_FIRMWARES else TESTER
+def listed(get: Callable[[str], bytes]) -> set:
+    """Firmwares of the published table; the copy next to this file when GitHub does not answer."""
+    for read in (lambda: get(TABLE_URL), TABLE_FILE.read_bytes):
+        try:
+            return set(json.loads(read())["verified"])
+        except Exception:
+            continue
+    return set()
+
+
+def passed_here() -> Dict[str, str]:
+    try:
+        data = json.loads((STATE_DIR / "passed-firmwares.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def remember_pass(firmware: str, version: str) -> None:
+    data = passed_here()
+    data.setdefault(firmware, version)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    (STATE_DIR / "passed-firmwares.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def read_check(text: str) -> Dict[str, Any]:
+    """State of a firmware check log: none, part1 (no game yet), incomplete, failed or passed."""
+    fw = re.search(r"^firmware\s*:\s*(\d{1,2}\.\d{2}) ", text, re.M)
+    result = re.search(r"^RESULT: .*$", text, re.M)
+    failed = [m.split(" : ")[0].strip() for m in re.findall(r"^\[FAIL\] (.*)$", text, re.M)]
+    if not fw or not result:
+        state = "none"
+    elif failed or "FAILED." in result.group(0):
+        state = "failed"
+    elif result.group(0).endswith("- ALL TESTS PASSED."):
+        state = "passed"
+    else:
+        state = "part1" if "GAME PART NOT RUN" in result.group(0) else "incomplete"
+    return {"state": state, "firmware": fw.group(1) if fw else "", "failed": failed}
 
 
 def parse_sums(text: str) -> Dict[str, str]:
@@ -90,48 +131,80 @@ def install(client: Any, firmware: str, out_dir: Path, tag: str = "", update: bo
             return None
         return r.get("data") if r.get("ok") else None
 
-    asset = pick_asset(fw)
     before = health()
-    if before and not update:
+    testing = bool(before) and before.get("flavor") == "tester"
+    if before and not testing and not update:
         return error("E_ALREADY_RUNNING", "The daemon already runs. Send update=true to replace it with the newest release "
                      "(ask the user first; close the game before)", version=before.get("version"), flavor=before.get("flavor"))
+    known = fw in listed(get)
+    check: Dict[str, Any] = {}
+    if testing and not known and fw not in passed_here():
+        try:
+            answer = client.request_json("GET", "/tester/report")
+        except Exception as e:
+            answer = {"hint": str(e)}
+        if not answer.get("ok"):
+            return error("E_CHECK_UNREADABLE", "The tester build runs but its report could not be read (wrong PIN?)", answer=answer.get("code"))
+        text = str((answer.get("data") or {}).get("report", ""))
+        found = read_check(text)
+        if found["firmware"] and found["firmware"] != fw:
+            return error("E_FIRMWARE_MISMATCH", f"The console says its firmware is {found['firmware']}, not {fw}. Call again with that",
+                         console_firmware=found["firmware"])
+        check = {"check": found["state"], "failed": found["failed"]}
+        if found["state"] in ("failed", "passed"):
+            STATE_DIR.mkdir(parents=True, exist_ok=True)
+            report = STATE_DIR / f"firmware-check-{fw}.txt"
+            report.write_text(text, encoding="utf-8")
+            check["report_file"] = str(report)
+        if found["state"] == "passed":
+            remember_pass(fw, str(before.get("version", "")))
+        elif not update:
+            hints = {"failed": "The firmware check failed: the normal ELF is not sent. The tester build keeps running and works except for the "
+                               "failed parts. Tell the user what failed and offer the report. It is checked again with the next release (update=true)",
+                     "none": "The check has not run yet: wait 30 seconds and call this again"}
+            return error("E_CHECK_FAILED" if found["state"] == "failed" else "E_CHECK_PENDING", hints.get(
+                found["state"], "Start any game, wait 30 seconds, then call this again"), **check)
+    asset = NORMAL if known or fw in passed_here() else TESTER
     if before:
         try:
             game = client.request_json("GET", "/proc/active")
         except Exception as e:
-            return error("E_GAME_UNKNOWN", f"Could not check whether a game is open: {e}")
+            return error("E_GAME_UNKNOWN", f"Could not check whether a game is open: {e}", **check)
         if game.get("ok") or game.get("code") != "E_NO_ACTIVE_GAME":
-            return error("E_GAME_RUNNING", "Close the game first: hooks and patches of a running game belong to the old daemon "
-                         "(or the PIN is wrong, so this could not be checked)", answer=game.get("code"))
+            return error("E_GAME_RUNNING", "Close the game first, then call this again: hooks and patches of a running game belong to the old "
+                         "daemon (or the PIN is wrong, so this could not be checked)", answer=game.get("code"), **check)
     try:
         got = download(asset, out_dir, tag, get)
     except Exception as e:
-        return error("E_DOWNLOAD", f"GitHub: {e}")
+        return error("E_DOWNLOAD", f"GitHub: {e}", **check)
     if not got["ok"]:
         return got
-    if before and version_key(got["tag"]) <= version_key(before.get("version", "")) and not tag:
-        return {"ok": True, "code": "E_OK", "data": {"sent": False, "version": before.get("version"), "newest": got["tag"]},
+    same_build = bool(before) and testing == (asset == TESTER)
+    if same_build and version_key(got["tag"]) <= version_key(before.get("version", "")) and not tag:
+        return {"ok": True, "code": "E_OK", "data": {"sent": False, "version": before.get("version"), "newest": got["tag"], **check},
                 "hint": "The newest release already runs"}
     sent = client.send_payload(Path(got["path"]), 9021)
     if not sent.get("ok"):
         return error("E_LOADER_UNREACHABLE", "No answer from elfldr on port 9021: is the console on, jailbroken, with elfldr and kstuff loaded?",
-                     detail=sent.get("hint"), downloaded=got["path"])
-    # The old daemon answers for a few seconds more: wait for the version that was sent
+                     detail=sent.get("hint"), downloaded=got["path"], **check)
+    # The old daemon answers for a few seconds more: wait for the version and the build that were sent
     now = None
     waited = 0.0
+    flavor = "tester" if asset == TESTER else "release"
     while waited < wait_s:
         sleep(5)
         waited += 5
         now = health()
-        if now and version_key(now.get("version", "")) == version_key(got["tag"]):
+        if now and version_key(now.get("version", "")) == version_key(got["tag"]) and now.get("flavor", flavor) == flavor:
             break
         now = None
-    data = {"sent": True, "tag": got["tag"], "file": asset, "sha256": got["sha256"], "tested_on_this_firmware": fw in TESTED_FIRMWARES}
+    data = {"sent": True, "tag": got["tag"], "file": asset, "sha256": got["sha256"], "firmware_listed": known, **check}
     if not now:
         return error("E_NO_ANSWER", "The ELF was sent but the daemon does not answer yet. Do not send it again right away; look at the "
                      "console for its notification", **data)
     data.update(version=now.get("version"), flavor=now.get("flavor"))
     hint = "Running. A new console shows the PIN in a notification; the tools need it."
     if asset == TESTER:
-        hint += " Tester build: start any game and wait 30 seconds, then read GET /tester/report."
+        hint += (" This firmware is not in the compatibility table, so the tester build was sent. Start any game, wait 30 seconds and call this "
+                 "again: after a complete pass it sends the normal ELF, and this firmware is never checked again.")
     return {"ok": True, "code": "E_OK", "data": data, "hint": hint}
