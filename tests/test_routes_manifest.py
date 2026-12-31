@@ -1,4 +1,4 @@
-"""Guards the REST surface: the sources, tests/routes.manifest and the README must agree."""
+"""Guards the REST surface: the sources, tests/routes.manifest and docs/API_REFERENCE.md must agree."""
 import re
 import sys
 import unittest
@@ -17,17 +17,17 @@ class RoutesManifest(unittest.TestCase):
                          "route table changed: if intended run `python tests/gen_routes.py --write` and review the diff "
                          "(removing or renaming an endpoint breaks API compatibility)")
 
-    def test_readme_endpoints_exist(self):
+    def test_documented_endpoints_exist(self):
         paths = {p for _, p in gen_routes.routes(gen_routes.sources())}
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        section = readme[readme.index("### HTTP REST Endpoints"):readme.index("### Raw TCP Binary Stream")]
+        doc = (ROOT / "docs/API_REFERENCE.md").read_text(encoding="utf-8")
+        section = doc[doc.index("## HTTP REST Endpoints"):doc.index("## Raw TCP Binary Stream")]
         missing = []
         for tok in re.findall(r"`([^`]+)`", section):
             for m in re.finditer(r"(?:GET|POST|PUT|DELETE|/)[A-Z/]*\s*(/[A-Za-z0-9_/]*)", tok):
                 p = m.group(1).rstrip("/") or "/"
                 if p not in paths and not any(q.startswith(p + "/") for q in paths if q != p):
                     missing.append(p)
-        self.assertEqual(sorted(set(missing)), [], "README documents endpoints the code does not have")
+        self.assertEqual(sorted(set(missing)), [], "docs/API_REFERENCE.md documents endpoints the code does not have")
 
 
 if __name__ == "__main__":

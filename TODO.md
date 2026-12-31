@@ -39,7 +39,7 @@ Problem: an AI agent works on a game, waits (a sleep, or its turn simply ends), 
 
 ## Release readiness (from the same review)
 - [ ] Stabilisation release: stop adding features for a while, run the tester ELF with 3-5 outside testers on other firmwares and games (the owner organizes the testers), fix what they find, then release.
-- [ ] Shorten the README further (what it is, a short demo, install, main limits) and keep the rest in `docs/`. Do not move anything to the GitHub wiki: it is a separate repository and AI agents that scan the project would not see it.
+- The README stays short (what it is, install, main limits); the rest goes to `docs/`. Do not move anything to the GitHub wiki: it is a separate repository and AI agents that scan the project would not see it.
 
 ## Feature work
 - [ ] General detour from a plugin hook (LIMITATIONS 2); needs its own design and approval.
