@@ -97,7 +97,7 @@ class PS5Client:
         ftp.sendcmd(f"PASS r:{nonce}:{challenge_mac(self._mac_key(), nonce, 'FTP', '/')}")
 
     def request_json(self, method: str, path: str, body: Optional[Dict[str, Any]] = None,
-                     params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                     params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Dict[str, Any]:
         url = self.base_url + path
         if params:
             q = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
@@ -110,7 +110,7 @@ class PS5Client:
             data = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 return json.loads(raw)
         except urllib.error.HTTPError as e:

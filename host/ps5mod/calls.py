@@ -1,7 +1,7 @@
 """Record of what the daemon really answered: the only accepted evidence for a bug report (stdlib only).
 
 One JSON line per MCP tool call in ~/.ps5-mod-env/calls.jsonl, newest last, at most MAX_CALLS. It stays on this PC.
-Addresses, PINs and long texts are left out before anything is written.
+IP addresses, PINs and long texts are left out before anything is written.
 """
 
 import json
@@ -14,7 +14,7 @@ from typing import Any, Dict
 MAX_CALLS = 300
 MAX_FIELDS = 80
 SECRET = re.compile(r"(?i)key|pin$|pass|secret|token|nonce|(^|_)ip$|host|user|account")
-ADDRESS = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+PRIVATE = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}|(?<![\w.])\d{6}(?!\w)")   # an IP address or a 6-digit PIN (GET /fs of pin.log)
 
 
 def flat(value: Any, name: str = "", out: Any = None) -> Dict[str, Any]:
@@ -27,7 +27,7 @@ def flat(value: Any, name: str = "", out: Any = None) -> Dict[str, Any]:
             flat(v, f"{name}.{k}" if name else str(k), out)
     elif isinstance(value, (bool, int, float)) or value is None:
         out[name] = value
-    elif isinstance(value, str) and len(value) <= 60 and not ADDRESS.search(value):
+    elif isinstance(value, str) and len(value) <= 60 and not PRIVATE.search(value):
         out[name] = value
     return out
 
