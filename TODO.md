@@ -19,6 +19,8 @@ On a PC, no console needed:
 
 On the console, in this order (deploy the build, one game at a time):
 - [ ] 0a. `ps5_api` on the console: `GET /console/crash`, `GET /perf`, one `POST /scan/value` and a log through `GET /fs`.
+- [ ] 0b. The check flow on 13.60 with the firmware taken out of a local copy of the table: tester ELF, start a game, call again (`E_GAME_RUNNING`, passed), close it, call again: the normal ELF runs. Then once more: no check.
+- Releases are built with the new SDK only (decided 2026-12-31).
 - [ ] 0. `install-daemon` (published 2026-12-31, never run against a console): first with no daemon running, then `--update` with a game open (must refuse) and with none. Then remove "not run against a console yet" from CHANGELOG and the release notes.
 - [ ] 1. `compat_check` and the firmware check still pass (the watchdog changed: a single failed game lookup no longer counts as an exit).
 - [ ] 2. `/console/status`: no game, game running, closed by the daemon, closed by hand, crash.
