@@ -10,7 +10,23 @@ Rules for console work: never write the console IP or PIN to a file; deploy exac
 - Say what was tested on a console and what was not. Text about a feature goes to GitHub together with its code, not before.
 
 ## START HERE (when the owner says "continue the todo")
-State on 2026-12-31: the code for parts 1-3 below is written, unit-tested on a PC and builds with both flavors. **None of it has run on a console yet.** The owner was away from the console; ask once for its address and PIN if the last ones do not answer. The owner gave the go-ahead to test everything here on the console; what is known to hang it stays off limits (kernel reads of DEVICE pages, live scans of code over 32 MB, several memory operations at once).
+State on 2026-12-31. Work on the branch **`daemon-macros-watch`** (on GitHub too). It holds everything: the plugin work that is already on `main`, and the code for parts 1-3 below. That code is unit-tested on a PC and builds, but **none of it has run on a console yet**. The local `main` is older and has diverged from GitHub: do not work on it and do not push it.
+
+What to do when the owner says "continue":
+1. `git status` and `git switch daemon-macros-watch`. Ask once for the console's address, the PIN and which game to use.
+2. The ELF to test is `build/branch-test/ps5_mod_env.elf` (normal build, not in git), SHA-256 `5c04c713b5d2bf93a25f614df0494035850507d54d8b003394b9b248ae9305ed`. Check the hash. Missing, or `src/` changed since: `make TARGET_DIR=build/branch-test TARGET=build/branch-test/ps5_mod_env.elf TARGET_DBG=build/branch-test/ps5_mod_env.debug.elf OBJ_DIR=build/obj-branch`, and write the new hash here.
+3. Close the game, then send it: `python host/ps5_ai_bridge.py --host <PS5_IP> send-payload build/branch-test/ps5_mod_env.elf --port 9021`. Not with `install-daemon`: that sends the official release. Both say version 1.3.0; only the new build answers `GET /console/status`.
+4. Run the console list below: 1 to 6 first (the new code), then 0a to 0c and 0, which need no new daemon. Item 0 replaces the test build with the release, so it comes last. Note pass or fail for each one here.
+5. Fix what fails, test again, write the documentation (below), then report to the owner. **Merge to `main` only after the owner says so.**
+
+The owner gave the go-ahead to test everything here on the console; what is known to hang it stays off limits (kernel reads of DEVICE pages, live scans of code over 32 MB, several memory operations at once).
+
+Waiting for a yes from the owner (ask together, at the end):
+- [ ] Release notes of v1.3.1-beta: a line that the ELF files are GPL-3.0-or-later, with a link to `THIRD_PARTY_NOTICES.md`.
+- [ ] GitHub topics `claude-code-plugin` and `claude-skills` (the others are set).
+- [ ] `docs/webui-logs.png` shows a local user id of the console: blur it.
+- [ ] `version` in `plugin.json` at the next release: without it every commit on `main` is an update; with it users get one only when the number goes up, so it must be raised in every release.
+- [ ] Review of the whole code in a session of its own: first parts 1-3, then login, FTP, path checks and the bridge.
 
 On a PC, no console needed:
 - [ ] Ideas 1, 4, 5, 6 of the port project (below).
