@@ -1,7 +1,11 @@
 """Offline tests for the skill's report script (no network, no console)."""
+import contextlib
 import importlib.util
+import io
+import json
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 PATH = Path(__file__).resolve().parents[2] / ".claude/skills/ps5-mod-env/scripts/report.py"
@@ -52,6 +56,24 @@ class Report(unittest.TestCase):
             r = report.finish(report.firmware_report(log()), [], d)
             self.assertIn("No GitHub account", r["ask"])
             self.assertNotIn("command", r["after_yes"])
+
+    def test_offers_can_be_turned_off(self):
+        def run(*args):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                report.main(list(args))
+            return json.loads(out.getvalue())
+        bug = ("bug", "--firmware", "13.60", "--daemon", "1.3.1", "--title", "t", "--what", "a", "--steps", "b", "--expected", "c")
+        with tempfile.TemporaryDirectory() as d, \
+                unittest.mock.patch.object(report, "OFF_FILE", Path(d) / "x" / "reports-off"), \
+                unittest.mock.patch.object(report, "signed_in", return_value=""), \
+                unittest.mock.patch.object(report, "fetch_issues", return_value=[]) as net:
+            self.assertEqual(run("setting"), {"offers": "on"})
+            self.assertEqual(run("off"), {"offers": "off"})
+            self.assertEqual(run(*bug)["status"], "off")
+            net.assert_not_called()
+            self.assertEqual(run("on"), {"offers": "on"})
+            self.assertEqual(run(*bug)["status"], "ask")
 
     def test_bug_text_with_private_parts_is_refused(self):
         good = dict(firmware="13.60", daemon="1.3.1", title="GET /perf returns zero", what="cpu_temp_c is 0", steps="call it", expected="a value")

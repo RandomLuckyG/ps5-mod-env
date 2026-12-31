@@ -123,6 +123,7 @@ When the skill finds a **new bug in this project** or a **new firmware result**,
 - **In the report:** firmware, daemon version, the checks and their error codes or a description of the bug, and the kstuff version and console model if you gave them.
 - **Not in the report:** IP address, PIN, names, accounts, file paths, game titles, raw logs.
 - An issue is public and opened from your own GitHub account, so your GitHub user name is visible there. The question names the connected account; with none connected you get a link and publish it yourself.
+- **Turn the offers off:** answer "No, and do not ask again", tell the agent, or run `python .claude/skills/ps5-mod-env/scripts/report.py off` (`on` brings them back). It counts for every agent on that PC.
 
 It is only for the development of this project and its skill. The code is one short file: [`report.py`](.claude/skills/ps5-mod-env/scripts/report.py).
 

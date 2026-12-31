@@ -3,10 +3,11 @@
 
     python report.py firmware <firmware_check.txt> [--kstuff NAME] [--model CFI-1215A]
     python report.py bug --firmware 13.60 --daemon 1.3.1 --title "..." --what "..." --steps "..." --expected "..."
+    python report.py off | on | setting        (stop or allow the offers on this PC, for every agent)
 
 A firmware report is rebuilt from a fixed list of fields, so nothing else of the log can get in. Free text is refused
 when it looks like it holds an address, a PIN, an account or a path. Prints JSON: status "ask" (show title and body to
-the user and ask), "known" / "nothing_new" / "not_ready" (do not ask), or "refused" (rewrite the text).
+the user and ask), "off" / "known" / "nothing_new" / "not_ready" (do not ask), or "refused" (rewrite the text).
 """
 
 import argparse
@@ -21,6 +22,7 @@ from pathlib import Path
 
 REPO = "RandomLuckyG/ps5-mod-env"
 VERIFIED = ("13.60",)
+OFF_FILE = Path.home() / ".ps5-mod-env" / "reports-off"   # exists = never offer a report
 PRIVACY = ("The report holds no personal details: no IP address, PIN, name, account, file path, game title or raw log. "
            "It becomes a public issue opened from your own GitHub account, so your GitHub user name is visible there.")
 QUESTION = "Do you want to publish this report for review? It is only for the development of ps5-mod-env and this skill."
@@ -109,6 +111,15 @@ def words(text):
     return {w for w in re.findall(r"[a-z0-9_./]{4,}", text.lower()) if w not in ("when", "with", "after", "does", "from", "that")}
 
 
+def setting(kind):
+    if kind == "off":
+        OFF_FILE.parent.mkdir(parents=True, exist_ok=True)
+        OFF_FILE.write_text("ps5-mod-env: do not offer reports. Delete this file or run report.py on to allow them.\n", encoding="utf-8")
+    elif kind == "on":
+        OFF_FILE.unlink(missing_ok=True)
+    return {"offers": "off" if OFF_FILE.exists() else "on"}
+
+
 def signed_in():
     """The GitHub account gh would publish from, '' when there is none. Shown to the user, never put in the report."""
     try:
@@ -138,6 +149,7 @@ def finish(r, issues, out_dir, account=""):
     r["tell_the_user"] = PRIVACY
     link = f"https://github.com/{REPO}/issues/new?" + urllib.parse.urlencode({"title": r["title"], "body": r["body"]})
     r["account"] = account
+    r["answers"] = ["Yes, publish it", "No", "No, and do not ask again"]
     if account:
         r["ask"] = f"This will be published publicly from the GitHub account @{account}. " + QUESTION
         r["after_yes"] = {"command": ["gh", "issue", "create", "--repo", REPO, "--title", r["title"], "--body-file", str(path)], "or_open": link}
@@ -157,7 +169,15 @@ def main(argv=None):
     b = sub.add_parser("bug")
     for name in ("firmware", "daemon", "title", "what", "steps", "expected"):
         b.add_argument("--" + name, required=True)
+    for name, text in (("off", "never offer a report"), ("on", "allow the offers"), ("setting", "show the setting")):
+        sub.add_parser(name, help=text)
     a = ap.parse_args(argv)
+    if a.kind in ("off", "on", "setting"):
+        print(json.dumps(setting(a.kind)))
+        return 0
+    if OFF_FILE.exists():
+        print(json.dumps({"status": "off", "reason": "the user turned the report offers off"}))
+        return 0
     if a.kind == "firmware":
         r = firmware_report(a.log.read_text(encoding="utf-8", errors="replace"), a.kstuff, a.model)
     else:
