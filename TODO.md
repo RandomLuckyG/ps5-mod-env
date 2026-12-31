@@ -10,14 +10,15 @@ Rules for console work: never write the console IP or PIN to a file; deploy exac
 - Say what was tested on a console and what was not. Text about a feature goes to GitHub together with its code, not before.
 
 ## START HERE (when the owner says "continue the todo")
-State on 2026-12-31, evening. Branch **`daemon-macros-watch`**. **Do not release yet: two open problems, both seen once.**
+State on 2026-12-31, night. Branch **`daemon-macros-watch`**: code, documentation and console tests are done. Next: the owner decides about the merge to `main` and a release.
 
-1. **The whole console went down** (loud beep, all ports closed) at about 13:58:31-13:58:56. Before it: published 1.3.1-beta running, 6 rounds of `compat_check` on Wukong (PPSA23226), game closed through the daemon, then the published **tester** ELF was downloaded and, as the script does, sent at once to replace the running daemon (check flow, item 0b). Cause unknown. Suspects: the tester build's kernel checks or the takeover, or kernel state left by the memory tests before it.
-2. **The daemon lost its capabilities** once during `compat_check` on Wukong, while the game was still loading (build from this branch): authid right, caps all zero. It saw no process but itself, could open no folder, and reported the running game as `exit`. The published release has the same code; it passed 6 of 6 rounds there, so the problem is rare and was not reproduced.
-   Fix written (`src/kmem_lock.hpp`): one lock around the SDK's module lookups too, both authid and caps are checked and put back, `/daemon/creds` counts repairs. 6 of 6 rounds passed with 0 repairs, which does **not** prove the cause.
+Two problems, each seen once, cause not proven:
+1. **The whole console went down** while the published 1.3.1-beta (after 6 rounds of `compat_check` on Wukong) was being replaced by the published tester ELF. The time fits the exit of the old daemon, before the tester's own checks start (15 s after its start).
+2. **The daemon lost its capabilities** during `compat_check` on a loading Wukong and reported the running game as `exit`.
 
-Next: the owner confirms that the console starts normally and agrees to go on. Review the kernel access of the takeover and of `firmware_check.cpp` on the PC first. No tester ELF and no repeated memory tests before that. Then one step at a time, after a fresh boot.
-Build: `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk-1442`, `MSYSTEM=UCRT64`, PATH with `/ucrt64/bin`, a clean `OBJ_DIR` (an old one mixes objects of both SDKs). Last build: `build/final/ps5_mod_env.elf`, SHA-256 `3cc9dfb9df2e9cd26b50f484b6fd261d39d23b91d9e190dcdb2bc96a2c9c4d2e`.
+One explanation fits both, unproven: two threads inside the SDK's kernel access at once (the module lookups of the watchdog took no lock). Published versions have that code. The fix: `src/kmem_lock.hpp` (one lock, authid and caps checked and put back, `/daemon/creds` counts repairs), and the daemon does not exit while a thread is inside a kernel access.
+With the fix, after a fresh boot: 1 round on CUSA14233, 5 on PPSA23226 (2 at its menu), 3 replacements normal -> normal and tester -> normal, no crash, 0 repairs. Not tried again: the published files, and normal -> tester (nobody does that).
+Build: `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk-1442`, `MSYSTEM=UCRT64`, PATH with `/ucrt64/bin`, a clean `OBJ_DIR` (an old one mixes objects of both SDKs). Tested files: `build/final/ps5_mod_env.elf` SHA-256 `19544b25530a327c8d67e857b8c3383c7a12db3d765b3610b60d98a9ebcb163f`, `build/ftest/ps5_mod_env_tester.elf` SHA-256 `416931136bacb2fe3546fb1b9a393065641843e6776bd7d7eded99d2146a205a`. Both still say 1.3.0: a release needs a new version number, a new build and a short retest.
 Do not press Cross without a screenshot first: it started a new game in Storm Boy.
 
 Waiting for a yes from the owner (ask together, at the end):
@@ -32,9 +33,10 @@ On a PC, no console needed:
 
 Passed on the console (13.60): `ps5_api`, `ps5_dlsym_batch`, `compat_check` on CUSA14233 and PPSA23226, `/console/status` (none, running, closed by the daemon, by hand, crash), `/fs` parts, `/watch` (match, exit, crash, timeout, busy, disconnect), `/pad/macro` (steps, cancel, busy, game closed or crashed in the middle), `require_game`, `install-daemon` (nothing running, game open, `--update`).
 
+The check flow for a firmware that is not in the table (0b) passed too, with the fixed files: tester first, `E_CHECK_PENDING`, game, `E_GAME_RUNNING`, passed, normal ELF, no second check. So did `ps5_wait_event` and `ps5_pad_macro`.
+
 Still open on the console:
-- [ ] 0b. Check flow for a firmware that is not in the table: stopped by the console crash above.
-- [ ] `wait_log` in a macro with a log that a game really writes (tested with a file written over FTP); MCP tools `ps5_wait_event` and `ps5_pad_macro` (unit-tested only).
+- [ ] `wait_log` in a macro with a log that a game really writes (tested with a file written over FTP).
 - [ ] 7. Ideas 2, 3 and 7 below: experiments.
 
 ## Parts 1-3: written, console-tested except for the open items above

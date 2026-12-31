@@ -1,4 +1,5 @@
 #include <sys/stat.h>
+#include "kmem_lock.hpp"
 #include "common.hpp"
 #include "safety.hpp"
 #include "log_hub.hpp"
@@ -231,5 +232,8 @@ int main(int argc, char* argv[]) {
     ps5mod::Injector::instance().stop();
     ps5mod::MemEngine::instance().stop();
     ps5mod::LogHub::instance().stop();
+    // Do not leave while a request thread is inside a kernel access: the process would end with switched credentials or a
+    // half-used kernel channel. The lock is kept until the end; after 3 s (a read that hangs) leave anyway.
+    for (int i = 0; i < 300 && pthread_mutex_trylock(ps5mod::KMemLock::mu()) != 0; ++i) usleep(10000);
     return 0;
 }
