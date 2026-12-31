@@ -438,7 +438,6 @@ def import_cheat_table(ct_xml: str, title_id: str) -> Dict[str, Any]:
 # =============================================================================
 
 def load_profile(title_id: str) -> Dict[str, Any]:
-    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
     p = PROFILES_DIR / f"{title_id}.json"
     if p.exists():
         return json.loads(p.read_text(encoding="utf-8"))
@@ -697,6 +696,73 @@ MCP_TOOLS = [
     {"name": "ps5_pad_control", "description": "Manage the OS Virtual DualSense: action = open | close | status. open creates the device; the console assigns it to the current user (the daemon answers its user picker by itself). bind/evict are advanced.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "device_id": {"type": "string"}, "user_id": {"type": "integer"}}, "required": ["action"]}},
     {"name": "ps5_selftest", "description": "Run internal /selftest/run suite on PS5 daemon.", "inputSchema": {"type": "object", "properties": {}}},
 ]
+
+
+# Hints for MCP clients: (title, kind). Taken from what each handler does, on the console and on this PC.
+#   READ     changes nothing (apart from the bridge's own call record). Clients may run these in parallel, so a tool that
+#            reads game memory, scans or uses the debugger is never READ: several at once have hung the console.
+#   ACT      changes state or must run alone, but overwrites nothing that matters
+#   DESTROY  can overwrite a file or memory, end or crash the game, install or send code, or lose data
+READ, ACT, DESTROY = "read", "act", "destroy"
+MCP_HINTS = {
+    "ps5_capabilities": ("Daemon capabilities", READ),
+    "ps5_snapshot": ("Console and game snapshot", READ),
+    "ps5_delta": ("Changes since the last snapshot", READ),
+    "ps5_wait_until": ("Wait for a game, log line or value", ACT),        # mem_equals polls game memory
+    "ps5_mem_read": ("Read memory", ACT),
+    "ps5_mem_write": ("Write memory", DESTROY),
+    "ps5_scan_aob": ("Scan for a byte pattern", ACT),
+    "ps5_watchpoint": ("Hardware watchpoint", ACT),
+    "ps5_patch_probe": ("Try a patch, then revert it", DESTROY),          # a wrong patch crashes the game
+    "ps5_verify_sprx": ("Check a plugin's imports", READ),
+    "ps5_inject_sprx": ("Upload and inject a plugin", DESTROY),
+    "ps5_dlsym_batch": ("Resolve many symbols", ACT),                     # reads the process's symbol tables
+    "ps5_fs_chmod": ("Change file permissions", DESTROY),
+    "ps5_disasm_local": ("Disassemble bytes on the PC", READ),
+    "ps5_scan_xrefs_local": ("Find references in a dump", READ),
+    "ps5_convert_patch": ("Convert a patch format", READ),
+    "ps5_resolve_pointer": ("Follow a pointer chain", ACT),
+    "ps5_profile_update": ("Save offsets to the title's profile", DESTROY),   # replaces values with the same name
+    "ps5_gen_header": ("Generate the offsets header", READ),
+    "ps5_scaffold_sprx": ("Create a plugin project", DESTROY),            # overwrites main.cpp in out_dir
+    "ps5_convert_screenshot": ("Convert a screenshot", DESTROY),          # overwrites out_path
+    "ps5_grab_screenshot": ("Take and save a screenshot", DESTROY),       # overwrites out_path
+    "ps5_dissect_struct": ("Dissect a struct in memory", ACT),
+    "ps5_proc_modules": ("List loaded modules", READ),
+    "ps5_dlsym": ("Resolve a symbol", ACT),
+    "ps5_import_symbols": ("Import a symbol map", DESTROY),               # replaces the stored map
+    "ps5_investigate": ("Investigate an address", ACT),
+    "ps5_hook_install": ("Install a hook", DESTROY),
+    "ps5_hook_remove": ("Remove a hook", ACT),
+    "ps5_scan_pointers": ("Scan for pointers", ACT),
+    "ps5_debug_control": ("Pause, resume or step the game", ACT),
+    "ps5_assemble_patch": ("Generate patch bytes", READ),
+    "ps5_export_ct": ("Export a Cheat Engine table", READ),
+    "ps5_import_ct": ("Import a Cheat Engine table", DESTROY),            # replaces values with the same name
+    "ps5_ftp_transfer": ("Copy a file over FTP", DESTROY),                # overwrites the target
+    "ps5_ftp_progress": ("FTP transfer progress", READ),
+    "ps5_apps_list": ("List installed titles", READ),
+    "ps5_console_control": ("Launch, close, restart or power off", DESTROY),
+    "ps5_pkg_install": ("Install a package", DESTROY),
+    "ps5_debug_threads": ("List game threads", ACT),
+    "ps5_debug_backtrace": ("Thread backtrace", ACT),
+    "ps5_debug_breakpoint": ("One-shot breakpoint", ACT),
+    "ps5_proc_files": ("List open files", READ),
+    "ps5_pad_send": ("Press controller buttons", DESTROY),                # a press can confirm "delete" or overwrite a save
+    "ps5_pad_and_see": ("Press buttons and take a screenshot", DESTROY),  # same, and overwrites out_path
+    "ps5_scan_pointer_chain": ("Scan for pointer chains", ACT),
+    "ps5_api": ("Call any daemon endpoint", DESTROY),
+    "ps5_install_daemon": ("Install or update the daemon", DESTROY),
+    "ps5_send_payload": ("Send a payload to the loader", DESTROY),
+    "ps5_gen_aob": ("Generate a byte pattern from a dump", READ),
+    "ps5_storage_info": ("Free storage", READ),
+    "ps5_xml_patches": ("List or apply XML patches", DESTROY),
+    "ps5_pad_control": ("Open or close the virtual controller", ACT),
+    "ps5_selftest": ("Daemon self-test", ACT),                            # adds a test redirect, log lines and a pad state
+}
+for _tool in MCP_TOOLS:
+    _title, _kind = MCP_HINTS[_tool["name"]]
+    _tool["annotations"] = {"title": _title, "readOnlyHint": _kind == READ, "destructiveHint": _kind == DESTROY}
 
 
 def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
