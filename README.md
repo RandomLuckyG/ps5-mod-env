@@ -1,5 +1,7 @@
 # PS5 Mod Env — AI-Native PS5 Modding, Debugging & RE Studio
 
+[![Downloads](https://img.shields.io/github/downloads/RandomLuckyG/ps5-mod-env/total?label=downloads)](https://github.com/RandomLuckyG/ps5-mod-env/releases)
+
 A lean PlayStation 5 homebrew modding & reverse-engineering environment built for **both human modders and autonomous AI coding agents** (via MCP / REST / CLI / WebUI).
 
 - **PS5 Daemon (`dist/ps5_mod_env.elf`):** All-in-one standalone stripped C++17 ELF built with `ps5-payload-sdk` (`-Os`, about 1.2 MB in the current build; the v1.1.0 release was 870 KB), loaded via `elfldr` (`:9021`) alongside `kstuff`. Protected by a per-console **6-digit PIN** on HTTP `:9500` (REST API + embedded WebUI), raw TCP binary stream `:9501`, and **built-in high-speed FTP server `:1337`** (auto-fallback `:2121`) — no external `ftpsrv` required.
@@ -35,12 +37,22 @@ New in 1.2.0: the Patches & Plugins page has cards for file redirects (VFS) and 
 - A PC on the same network with Python 3 for the host tools (no packages required). `.jxr` screenshot conversion uses Pillow when installed, otherwise Windows only.
 - The daemon lives in the console's memory: after a console restart, send the ELF again. Sending a newer ELF replaces the old daemon.
 
+## Why I make this
+
+I do this for fun and for the experience, and to help move PS5 development, ports and mods forward. If it helps you build a mod or bring a game over, it did its job.
+
 ## Quick Start (30 Seconds)
 
 > **PIN:** on first start the daemon generates a 6-digit PIN, shows it in a PS5 notification and stores it in `/data/ps5_mod_env/config.json`. Pass it to the bridge with `--api-key` or the `PS5_API_KEY` environment variable, enter it when the WebUI asks, and use it as the FTP password. Five wrong attempts from one address lock that address for 60 seconds. If you missed the notification, the PIN is also in `/data/ps5_mod_env/pin.log`.
 
 ### 1. Deploy to PS5
-Send `dist/ps5_mod_env.elf` (from Releases or built locally) to `elfldr` on port `9021`:
+Jailbreak the console with `elfldr` and kstuff loaded, then let the bridge do the rest (put your own firmware in the command):
+```bash
+python host/ps5_ai_bridge.py --host <PS5_IP> install-daemon --firmware 13.60
+```
+It downloads the newest release, checks its SHA-256, sends the right ELF (the normal build on 13.60, the tester build on every other firmware, which is untested) and waits until the daemon answers. `--update` replaces a daemon that already runs (close the game first), `--tag v1.3.0` takes a certain release. An AI agent does the same with `ps5_install_daemon`.
+
+Or send `dist/ps5_mod_env.elf` (from Releases or built locally) to `elfldr` on port `9021` yourself:
 ```bash
 PS5_HOST=<PS5_IP> PS5_PORT=9021 make deploy
 # or using Python:
@@ -81,8 +93,30 @@ Once connected, the user only has to give a high-level goal (e.g., *"Find the pl
 
 It asks for the console's address and the PIN (kept in Claude Code's credential store, not in a settings file) and needs Python 3 on the PC. You get the `ps5_*` tools without the config of step 2, and a skill with the short rules: work on without stopping, notice a crash while waiting, use the controller and screenshots. Once a day the skill looks whether this repository has new rules; it reports them and never updates by itself. The daemon on the console is still needed (step 1).
 
+With the plugin you can just ask, for example: *"My console is on firmware 13.60. Install ps5-mod-env on it and check that it runs."* On a new console the PIN shows up in a notification on the PS5 only after that; until then enter `000000` as the PIN, and change it in the plugin's settings afterwards.
+
 - **Only the rules, or another tool that reads `SKILL.md` folders:** copy `.claude/skills/ps5-mod-env` to its skills folder (Claude Code: `~/.claude/skills/`).
 - **Everything else:** put this line in the project's own agent file: `Read AI_AGENT_GUIDE.md of ps5-mod-env before using the ps5_* tools.`
+
+### 4. Codex and Gemini CLI
+
+Both read skills from `~/.agents/skills/`. In a clone of this repository:
+
+```bash
+mkdir -p ~/.agents/skills
+cp -r .claude/skills/ps5-mod-env ~/.agents/skills/
+```
+
+Then add the tools, with the full path of your clone:
+
+```bash
+codex mcp add ps5 --env PS5_HOST=<PS5_IP> --env PS5_API_KEY=<PIN> -- python /path/to/ps5-mod-env/host/ps5_ai_bridge.py --mcp
+gemini mcp add -s user -e PS5_HOST=<PS5_IP> -e PS5_API_KEY=<PIN> ps5 python /path/to/ps5-mod-env/host/ps5_ai_bridge.py -- --mcp
+```
+
+These two keep the PIN as plain text in their own settings file. ChatGPT and Gemini in a browser cannot reach your console; there you can only paste `AI_AGENT_GUIDE.md` and run the commands yourself.
+
+### Long unattended work
 
 An agent whose turn has ended cannot wake itself up. For long unattended work start a run that continues by itself, in Claude Code for example: `/loop work through TODO.md until everything is done or blocked`.
 
@@ -249,7 +283,7 @@ A live AOB scan refuses big images on purpose (it hung the console once). Do it 
 |---|---|
 | **AI Control Plane** | `ps5_capabilities`, `ps5_snapshot`, `ps5_delta`, `ps5_wait_until`, `ps5_selftest` |
 | **Debugging & Watchpoints** | `ps5_investigate`, `ps5_watchpoint`, `ps5_debug_control` (`pause`/`resume`/`regs`/`step`), `ps5_debug_threads`, `ps5_debug_backtrace`, `ps5_debug_breakpoint`, `ps5_proc_modules`, `ps5_proc_files`, `ps5_dlsym` |
-| **Console, Apps, PKG & Pad** | `ps5_apps_list`, `ps5_console_control` (`launch`/`kill`/`suspend`/`resume`/`restart`/`reboot`/`shutdown`/`toast`), `ps5_pkg_install`, `ps5_storage_info`, `ps5_send_payload` (auto-probes `9021`/`9020`/`9022`/`9023`), `ps5_pad_control` (`open`/`close`/`status`/`bind`/`evict`), `ps5_pad_send`, `ps5_pad_and_see` |
+| **Console, Apps, PKG & Pad** | `ps5_apps_list`, `ps5_console_control` (`launch`/`kill`/`suspend`/`resume`/`restart`/`reboot`/`shutdown`/`toast`), `ps5_pkg_install`, `ps5_storage_info`, `ps5_install_daemon` (newest release, right ELF for the firmware), `ps5_send_payload` (auto-probes `9021`/`9020`/`9022`/`9023`), `ps5_pad_control` (`open`/`close`/`status`/`bind`/`evict`), `ps5_pad_send`, `ps5_pad_and_see` |
 | **Memory & Structs** | `ps5_mem_read`, `ps5_mem_write`, `ps5_dissect_struct`, `ps5_scan_aob`, `ps5_gen_aob`, `ps5_scan_pointers`, `ps5_scan_pointer_chain`, `ps5_resolve_pointer` |
 | **Hooks & Patching** | `ps5_hook_install`, `ps5_hook_remove`, `ps5_patch_probe`, `ps5_assemble_patch`, `ps5_convert_patch` |
 | **SPRX & Profiles** | `ps5_verify_sprx`, `ps5_inject_sprx`, `ps5_scaffold_sprx`, `ps5_profile_update`, `ps5_gen_header`, `ps5_import_symbols`, `ps5_export_ct`, `ps5_import_ct` |

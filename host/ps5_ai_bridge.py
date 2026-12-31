@@ -38,6 +38,7 @@ except ImportError:
 # =============================================================================
 
 from ps5mod import PS5Client, convert_screenshot, verify_sprx  # noqa: E402,F401
+from ps5mod import release as daemon_release  # noqa: E402
 from ps5mod.screenshot import HAS_PILLOW  # noqa: E402,F401
 from ps5mod.sprx_audit import (  # noqa: E402,F401
     _FORBIDDEN_LIBC_SYMS, _LIBKERNEL_SYSCALLS, _NID_RE,
@@ -665,6 +666,7 @@ MCP_TOOLS = [
     {"name": "ps5_pad_send", "description": "Send Virtual DualSense button press / combo. buttons is a bit mask: Create 0x1, Options 0x8, Up 0x10, Right 0x20, Down 0x40, Left 0x80, L1 0x400, R1 0x800, Triangle 0x1000, Circle 0x2000, Cross 0x4000, Square 0x8000. Create held ~1200 ms takes a screenshot (works in games and on the home screen) (optionally with delay + read/screenshot).", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "capture": {"type": "boolean"}}}},
     {"name": "ps5_pad_and_see", "description": "AI Vision-Action loop in 1 call: press Virtual DualSense button(s), wait delay_ms, and immediately grab a live screenshot to PC so the AI can decide the next button.", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "out_path": {"type": "string"}, "max_dim": {"type": "integer"}}, "required": ["buttons"]}},
     {"name": "ps5_scan_pointer_chain", "description": "Recursive multi-level pointer scanner (depth 1-4) tracing a dynamic heap address back to static eboot.bin+RVA.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "max_depth": {"type": "integer"}, "max_offset": {"type": "integer"}}, "required": ["addr"]}},
+    {"name": "ps5_install_daemon", "description": "Download the newest ps5-mod-env release from GitHub, check its SHA-256 and send the right ELF to the console: normal build on firmware 13.60, tester build on any other. Use it when the daemon does not answer. Replaces a running daemon only with update=true (ask the user) and never while a game runs. Takes up to 2 minutes.", "inputSchema": {"type": "object", "properties": {"firmware": {"type": "string", "description": "Console firmware, for example 13.60; ask the user once"}, "update": {"type": "boolean"}, "tag": {"type": "string", "description": "A certain release instead of the newest, for example v1.3.0"}}, "required": ["firmware"]}},
     {"name": "ps5_send_payload", "description": "Send an .elf or .bin payload to the PS5 loader (auto-detects ports 9021/9020/9022/9023 or uses explicit port).", "inputSchema": {"type": "object", "properties": {"local_path": {"type": "string"}, "remote_path": {"type": "string"}, "port": {"type": "integer"}}}},
     {"name": "ps5_gen_aob", "description": "Auto-generate a unique wildcarded x86-64 AOB signature from a cached eboot.bin at target_rva.", "inputSchema": {"type": "object", "properties": {"eboot_path": {"type": "string"}, "target_rva": {"type": "string"}}, "required": ["eboot_path", "target_rva"]}},
     {"name": "ps5_storage_info", "description": "Get free and total storage (MiB) on /data, /user, and /mnt/usb0.", "inputSchema": {"type": "object", "properties": {}}},
@@ -845,6 +847,8 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
             if not frontier or len(chains) >= 16:
                 break
         return {"ok": True, "static_chains": chains, "count": len(chains)}
+    if name == "ps5_install_daemon":
+        return daemon_release.install(client, str(args.get("firmware", "")), CACHE_DIR, tag=str(args.get("tag") or ""), update=bool(args.get("update")))
     if name == "ps5_send_payload":
         if args.get("local_path"):
             return client.send_payload(Path(args["local_path"]), int(args.get("port", 0)))
@@ -1061,6 +1065,10 @@ def main() -> int:
     p_grab.add_argument("--max-dim", type=int, default=1280)
     p_grab.add_argument("--watch", type=float, default=0.0, help="Continuously grab every N seconds")
 
+    p_ins = sub.add_parser("install-daemon", help="Download the newest release, check it and send the right ELF to the console")
+    p_ins.add_argument("--firmware", required=True, help="console firmware, for example 13.60")
+    p_ins.add_argument("--update", action="store_true", help="replace a daemon that already runs")
+    p_ins.add_argument("--tag", default="", help="a certain release instead of the newest")
     p_pay = sub.add_parser("send-payload", help="Send .elf/.bin payload to PS5 (auto-probes 9021/9020/9022/9023)")
     p_pay.add_argument("path", type=Path)
     p_pay.add_argument("--port", type=int, default=0)
@@ -1137,6 +1145,10 @@ def main() -> int:
             res = client.grab_screenshot(args.out, trigger=not args.no_trigger, crop=crop, max_dim=args.max_dim)
             print(json.dumps(res, indent=2))
             return 0 if res.get("ok") else 1
+    elif args.cmd == "install-daemon":
+        res = daemon_release.install(client, args.firmware, CACHE_DIR, tag=args.tag, update=args.update)
+        print(json.dumps(res, indent=2))
+        return 0 if res["ok"] else 1
     elif args.cmd == "send-payload":
         res = client.send_payload(args.path, args.port)
         print(json.dumps(res, indent=2))

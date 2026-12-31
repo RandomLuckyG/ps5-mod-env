@@ -7,6 +7,8 @@ versions follow [SemVer](https://semver.org/).
 
 ### Added
 - Claude Code plugin (`.claude-plugin/`): the MCP tools and a skill with the agent rules, installed from this repository. The skill looks for new rules once a day.
+- `install-daemon` (CLI) and `ps5_install_daemon` (MCP): download the newest release, check its SHA-256 and send the right ELF for the firmware. Not run against a console yet.
+- README: setup for Codex and Gemini CLI, download count.
 - `PS5MOD_PROFILES` and `PS5MOD_CACHE` move the bridge's profile and download folders.
 
 ## [1.3.0] - 2026-12-28

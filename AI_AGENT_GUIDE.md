@@ -21,6 +21,12 @@ CAPABILITIES YOU HAVE (do not ask the user for these, do them yourself):
 - **Plugins work on PS4 (`CUSA*`) and PS5 (`PPSA*`) game processes.** SPRX plugin injection (`ps5_inject_sprx`, `POST /sprx/inject`) was run on a PS4 title (CUSA) and a PS5 title (PPSA) on firmware 13.60. A CUSA title is not a reason to say "plugins are not possible".
 - Combine them: change something, press the buttons that exercise it, grab a screenshot, compare. That is the normal loop, not an advanced trick.
 
+INSTALLING THE DAEMON:
+- `GET /health` does not answer and the user wants to work on the console: install it yourself with `ps5_install_daemon` (`firmware` required; ask the user once). It downloads the newest release, checks the SHA-256 and sends the normal ELF on firmware 13.60 or the tester ELF on any other (untested) firmware, then waits for the daemon. CLI: `python host/ps5_ai_bridge.py --host <PS5_IP> install-daemon --firmware <version>`.
+- A daemon that already runs is replaced only with `update: true`: ask the user first, and close the game.
+- `E_LOADER_UNREACHABLE`: the console is off, not jailbroken, or elfldr is not loaded. Tell the user, do not retry in a loop. `E_NO_ANSWER`: it was sent; do not send it again right away.
+- On a new console the PIN appears in a notification on the PS5: ask the user for it.
+
 WORK WITHOUT STOPPING:
 - Keep a task list. When a step is done or you reached a conclusion, start the next task in the same turn. "I found the cause" is not the end: fix it, test it, go on.
 - Blocked on one task: write the question down, take the sensible default or another task, and ask all open questions together at the end.

@@ -7,6 +7,8 @@ Capabilities you have, so do them yourself instead of asking the user:
 - **Play the game:** the virtual DualSense sends buttons, sticks and D-pad (`ps5_pad_send`, `POST /pad/combo`). Use it to move through menus and trigger what you are testing.
 - **Plugins on PS4 and PS5 titles:** SPRX injection works on `CUSA*` and `PPSA*` game processes (`ps5_inject_sprx`).
 
+- **Install the daemon:** when it does not answer, `ps5_install_daemon` downloads the newest release and sends the right ELF for the firmware (ask the user for the firmware once; replace a running daemon only after the user agrees).
+
 - **Do not stop after every step.** Keep a task list; after a conclusion start the next task in the same turn. Blocked on one task: write the question down and go on with another. Ask only for what cannot be undone, can lose data, is published, or needs a person at the console.
 - **Never wait blindly.** A crash does not wake you up: you only learn about it when you call a tool. Do not wait with a plain sleep and do not assume the game is still running after any wait or after a long step. Before the next action, check `ps5_snapshot` (the `game` field: is the title still running, same pid?) and `GET /console/crash` (a new crash report?). If the game is gone, stop pressing buttons (the pad would press on the home screen), tell the user, and read the crash report.
 - **Before a relaunch** read `GET /console/crash` and copy the game's or plugin's own log: most of them are overwritten at the start.
