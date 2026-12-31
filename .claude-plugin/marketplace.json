@@ -1,12 +1,12 @@
 {
   "name": "ps5-mod-env",
-  "description": "PS5 Mod Env for Claude Code",
+  "description": "Claude Code plugin of PS5 Mod Env, a homebrew toolkit for modding and debugging games on your own PS5",
   "owner": { "name": "RandomLuckyG" },
   "plugins": [
     {
       "name": "ps5-mod-env",
       "source": "./",
-      "description": "ps5_* tools and agent rules for a PS5 running the ps5-mod-env daemon"
+      "description": "Let Claude mod, debug and reverse engineer PS5 and PS4 games on your own jailbroken PS5: 54 tools for memory, scans, patches, hooks, SPRX plugins, crash reports, screenshots and a virtual controller, and a skill with the safety rules. Installs the console daemon for you. Unofficial, not affiliated with Sony."
     }
   ]
 }
