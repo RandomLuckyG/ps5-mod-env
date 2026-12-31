@@ -37,12 +37,21 @@ class Report(unittest.TestCase):
 
     def test_known_report_is_not_asked_again(self):
         with tempfile.TemporaryDirectory() as d:
-            first = report.finish(report.firmware_report(log(fail=True)), [], d)
+            first = report.finish(report.firmware_report(log(fail=True)), [], d, "octo")
             self.assertEqual(first["status"], "ask")
             self.assertEqual(Path(first["after_yes"]["command"][-1]).read_text(encoding="utf-8"), first["body"])
             old = [{"title": first["title"], "body": first["body"], "state": "closed", "html_url": "u"}]
             self.assertEqual(report.finish(report.firmware_report(log(fail=True)), old, d)["status"], "known")
             self.assertEqual(report.finish(report.firmware_report(log()), old, d)["status"], "ask")
+
+    def test_the_user_is_told_which_account_publishes(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = report.finish(report.firmware_report(log()), [], d, "octo")
+            self.assertIn("publicly from the GitHub account @octo", r["ask"])
+            self.assertNotIn("octo", r["title"] + r["body"] + r["after_yes"]["or_open"])
+            r = report.finish(report.firmware_report(log()), [], d)
+            self.assertIn("No GitHub account", r["ask"])
+            self.assertNotIn("command", r["after_yes"])
 
     def test_bug_text_with_private_parts_is_refused(self):
         good = dict(firmware="13.60", daemon="1.3.1", title="GET /perf returns zero", what="cpu_temp_c is 0", steps="call it", expected="a value")

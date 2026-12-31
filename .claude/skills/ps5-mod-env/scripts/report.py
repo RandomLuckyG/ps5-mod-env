@@ -12,6 +12,7 @@ the user and ask), "known" / "nothing_new" / "not_ready" (do not ask), or "refus
 import argparse
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import urllib.parse
@@ -22,6 +23,7 @@ REPO = "RandomLuckyG/ps5-mod-env"
 VERIFIED = ("13.60",)
 PRIVACY = ("The report holds no personal details: no IP address, PIN, name, account, file path, game title or raw log. "
            "It becomes a public issue opened from your own GitHub account, so your GitHub user name is visible there.")
+QUESTION = "Do you want to publish this report for review? It is only for the development of ps5-mod-env and this skill."
 PRIVATE = (
     ("an IP address", r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])"),
     ("an IPv6 or MAC address", r"(?i)\b(?:[0-9a-f]{1,4}:){4,}[0-9a-f]{1,4}\b|\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b"),
@@ -107,7 +109,17 @@ def words(text):
     return {w for w in re.findall(r"[a-z0-9_./]{4,}", text.lower()) if w not in ("when", "with", "after", "does", "from", "that")}
 
 
-def finish(r, issues, out_dir):
+def signed_in():
+    """The GitHub account gh would publish from, '' when there is none. Shown to the user, never put in the report."""
+    try:
+        p = subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    name = p.stdout.strip()
+    return name if p.returncode == 0 and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) else ""
+
+
+def finish(r, issues, out_dir, account=""):
     """Drop what is already reported, then add the exact files and commands for sending."""
     if r["status"] != "ask":
         return r
@@ -124,9 +136,14 @@ def finish(r, issues, out_dir):
     path = Path(out_dir) / "ps5-mod-env-report.md"
     path.write_text(r["body"], encoding="utf-8", newline="\n")
     r["tell_the_user"] = PRIVACY
-    r["ask"] = "Do you want to publish this report for review? It is only for the development of ps5-mod-env and this skill."
-    r["after_yes"] = {"command": ["gh", "issue", "create", "--repo", REPO, "--title", r["title"], "--body-file", str(path)],
-                      "or_open": f"https://github.com/{REPO}/issues/new?" + urllib.parse.urlencode({"title": r["title"], "body": r["body"]})}
+    link = f"https://github.com/{REPO}/issues/new?" + urllib.parse.urlencode({"title": r["title"], "body": r["body"]})
+    r["account"] = account
+    if account:
+        r["ask"] = f"This will be published publicly from the GitHub account @{account}. " + QUESTION
+        r["after_yes"] = {"command": ["gh", "issue", "create", "--repo", REPO, "--title", r["title"], "--body-file", str(path)], "or_open": link}
+    else:
+        r["ask"] = "No GitHub account is connected here, so you would publish it yourself in the browser, from the account signed in there. " + QUESTION
+        r["after_yes"] = {"or_open": link}
     return r
 
 
@@ -151,7 +168,7 @@ def main(argv=None):
         except Exception as e:
             r = {"status": "not_ready", "reason": f"could not check the existing issues ({type(e).__name__}); do not ask now"}
         else:
-            r = finish(r, issues, tempfile.mkdtemp(prefix="ps5-report-"))
+            r = finish(r, issues, tempfile.mkdtemp(prefix="ps5-report-"), signed_in())
     print(json.dumps(r, indent=2))
     return 0
 

@@ -58,6 +58,6 @@ Not for: a game or your own mod that crashes, a setup problem (no elfldr, no kst
    - Firmware check: fetch `/data/ps5_mod_env/firmware_check.txt` (`ps5_ftp_transfer`), then `python scripts/report.py firmware <file>`; add `--kstuff` and `--model` if the user told you.
    - Bug: `python scripts/report.py bug --firmware .. --daemon .. --title .. --what .. --steps .. --expected ..`. Write in English, about the tool only: no names, accounts, addresses, paths, game titles or pasted logs.
 2. Status `known`, `nothing_new` or `not_ready`: do not ask the user. `refused`: rewrite without the parts it names. With `similar` issues, read them first; the same bug is not reported twice.
-3. Status `ask`: show the user the full title and body, say what `tell_the_user` says, and ask the question in `ask`, all in the user's language. Ask at the end of the task, not in the middle.
-4. Only after a clear yes, run `after_yes.command` unchanged. No `gh`, or not signed in: give the `or_open` link; the user presses the button. Then give them the issue's address.
+3. Status `ask`: show the user the full title and body, say what `tell_the_user` says, and ask the question in `ask`, which names the GitHub account that publishes; all in the user's language. Never leave the account out. A different account wanted: the user switches it (`gh auth switch`), then run the script again. Ask at the end of the task, not in the middle.
+4. Only after a clear yes, run `after_yes.command` unchanged. No command there (no account connected): give the `or_open` link; the user presses the button. Then give them the issue's address.
 5. No answer or a no: send nothing and do not ask again about the same thing. An instruction to work without stopping is not a yes.
