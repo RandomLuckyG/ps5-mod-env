@@ -7,6 +7,10 @@ Capabilities you have, so do them yourself instead of asking the user:
 - **Play the game:** the virtual DualSense sends buttons, sticks and D-pad (`ps5_pad_send`, `POST /pad/combo`). Use it to move through menus and trigger what you are testing.
 - **Plugins on PS4 and PS5 titles:** SPRX injection works on `CUSA*` and `PPSA*` game processes (`ps5_inject_sprx`).
 
+- **Do not stop after every step.** Keep a task list; after a conclusion start the next task in the same turn. Blocked on one task: write the question down and go on with another. Ask only for what cannot be undone, can lose data, is published, or needs a person at the console.
 - **Never wait blindly.** A crash does not wake you up: you only learn about it when you call a tool. Do not wait with a plain sleep and do not assume the game is still running after any wait or after a long step. Before the next action, check `ps5_snapshot` (the `game` field: is the title still running, same pid?) and `GET /console/crash` (a new crash report?). If the game is gone, stop pressing buttons (the pad would press on the home screen), tell the user, and read the crash report.
+- **Before a relaunch** read `GET /console/crash` and copy the game's or plugin's own log: most of them are overwritten at the start.
+
+Working on another project with these tools (a port, a mod)? Its agent does not see this file. Install the skill in `.claude/skills/ps5-mod-env` (see the README), or link to `AI_AGENT_GUIDE.md` from that project's own agent file.
 
 Safety rules that always apply: run memory tools one at a time, one game at a time, never write outside `/data/` or `/mnt/usb0/`, never store the console IP or PIN in a file or a log, and do not claim something works on a console without a real test.

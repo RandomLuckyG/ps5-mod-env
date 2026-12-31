@@ -21,8 +21,19 @@ CAPABILITIES YOU HAVE (do not ask the user for these, do them yourself):
 - **Plugins work on PS4 (`CUSA*`) and PS5 (`PPSA*`) game processes.** SPRX plugin injection (`ps5_inject_sprx`, `POST /sprx/inject`) was run on a PS4 title (CUSA) and a PS5 title (PPSA) on firmware 13.60. A CUSA title is not a reason to say "plugins are not possible".
 - Combine them: change something, press the buttons that exercise it, grab a screenshot, compare. That is the normal loop, not an advanced trick.
 
+WORK WITHOUT STOPPING:
+- Keep a task list. When a step is done or you reached a conclusion, start the next task in the same turn. "I found the cause" is not the end: fix it, test it, go on.
+- Blocked on one task: write the question down, take the sensible default or another task, and ask all open questions together at the end.
+- Stop and ask only for: something that cannot be undone or can lose the user's data (saves, installed titles, reboot or shutdown with a game open), publishing, a step the console needs a person for, or when nothing else is left.
+- The console does not answer: do not retry in a loop. Continue with the work that needs no console, and say so.
+- The same step fails three times: change the approach instead of repeating it.
+
 WAITING:
 - **Never wait blindly.** A crash does not wake you up: you only learn about it when you call a tool. Do not wait with a plain sleep and do not assume the game is still running after any wait or after a long step. Before the next action, check `ps5_snapshot` (the `game` field: is the title still running, same pid?) and `GET /console/crash` (a new crash report?). If the game is gone, stop pressing buttons (the pad would press on the home screen), tell the user, and read the crash report.
+- `ps5_wait_until` waits on the console for at most 30 s per call. For a longer wait (a level load) call it again and check the game between two calls.
+- Before you launch a game again, read `GET /console/crash` and copy the game's or plugin's own log file: most of them are overwritten at the next start, and the reason of the crash is lost.
+- A launch that fails with `rc=0x80940010` or `rc=0x8094000c`: a title is already running or coming up (seen in both cases). Do not send the launch again; look at `ps5_snapshot` for a few seconds first.
+- A log line is a hint, not proof: a level can report that it is loaded and still show a black screen. "It works" needs a screenshot or the user's word.
 
 WORKFLOW:
 - Convenience high-level tools available:
@@ -33,7 +44,7 @@ WORKFLOW:
   - `ps5_debug_threads`, `ps5_debug_backtrace`, `ps5_debug_breakpoint`, `ps5_debug_control`: full live game debugger.
   - `ps5_apps_list`, `ps5_console_control`, `ps5_pkg_install`, `ps5_send_payload`: full console lifecycle & multi-port payload deployment (`9021`/`9020`/`9022`/`9023`). `ps5_pkg_install` takes a path under `/data/` or `/mnt/usb0/` and installs through the console's own installer; watch `[PlayGoCore]` / `BGFT Task` lines in the klog for the result.
   - `ps5_ftp_transfer` (put/get) and `ps5_ftp_progress`: move big files (PKGs, dumps) over FTP; `ps5_ftp_progress` reports bytes, percent, MB/s and ETA of a running transfer (large files take a while: poll every 10-20 s, do not retry).
-  - `ps5_grab_screenshot`: pulls and converts the latest PS5 screenshot (open the virtual pad and press Create to take a fresh one, or ask the user to).
+  - `ps5_grab_screenshot`: pulls and converts the latest PS5 screenshot (open the virtual pad and press Create to take a fresh one).
   - `ps5_assemble_patch`, `ps5_patch_probe`, `ps5_gen_aob`, `ps5_convert_patch`: automated patching (XML/JSON/.shn/.mc4/.CT) with `orig_hex` guard & auto-revert probe.
   - `ps5_xml_patches` (action `list` / `apply`) wraps the XML patch endpoints below. `mask` and `mask_jump32` lines search the live image, so they work only on images under 32 MB (verified on a PS4 title); `mask_jump32` puts its code page within 2 GB of the patch site.
   - XML patch files (PS Patch System / GoldHEN / VI-Patch format, `/data/user/patches/xml_prospero/<TitleID>.xml`): `GET /patch/xml_list?title_id=` lists the patches in the file, `POST /patch/xml_enable {title_id,name,enabled}` saves the selection, `POST /patch/load_xml {title_id,names:[...]}` applies the named patches (`["*"]` = all that match the game version). The file has no enable flag and some patches are alternatives (60 FPS / 40 FPS, 1080p / 720p): never apply everything blindly. `Address` is a link-time virtual address (ImageBase default 0x400000).
@@ -41,6 +52,7 @@ WORKFLOW:
 
 VIRTUAL CONTROLLER:
 - `ps5_pad_control open` creates the virtual DualSense and the console assigns it to the current user (it may briefly show a user picker, which the daemon answers itself). After that `ps5_pad_send` / `ps5_pad_and_see` work, and the Create button (`buttons: 1`, hold about 1200 ms) takes a screenshot for `ps5_grab_screenshot`. Call `close` when done. The WebUI has the same controls (Console tab) and a "Take screenshot" button.
+- Seen with one PS4 title (cause not known): the pad was opened after the game had started, the game ignored its presses, and the physical controller did not respond while it was open. If a press changes nothing on a screenshot: close the pad, close the game, open the pad, start the game again. Always `close` it when you are done, so the user gets the controller back.
 
 PLUGINS (SPRX):
 - A plugin cannot get executable pages from `mmap` (the console drops PROT_EXEC). Use a static array inside the plugin (the whole image is a private RWX mapping, verified on hardware) or the daemon's `/exec/alloc_cave`. Run `ps5_verify_sprx` first.
