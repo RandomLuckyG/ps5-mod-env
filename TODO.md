@@ -11,7 +11,7 @@ Rules for console work: never write the console IP or PIN to a file; deploy exac
 - **The newest ps5-payload-sdk, always.** Before every release build: `python tools/sdk_check.py --sdk <folder>`; `old` means build the newest source first (CONTRIBUTING.md).
 
 ## START HERE (when the owner says "continue the todo")
-State on 2027-01-01: **1.3.3 beta**, work on `main` (`git fetch`, then check that it equals `origin/main`).
+State on 2027-01-01: **1.3.3 beta is finished on the branch `fixes-1.3.3` and not released**; the owner decides when. `main` and the last release are 1.3.2 beta. Release: merge, tag `v1.3.3-beta`, both ELF files (`build/r133/`, built from this source) and their SHA-256, the date in the CHANGELOG, this line.
 Build: MSYS2, `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk-1442` (source ca939c8), `MSYSTEM=UCRT64`, PATH with `/ucrt64/bin`, a clean `OBJ_DIR`.
 Look at a screenshot before every Cross: it once started a new game in Storm Boy.
 

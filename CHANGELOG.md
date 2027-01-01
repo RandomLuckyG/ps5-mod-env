@@ -5,7 +5,7 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.3.3] - 2027-01-01 (beta)
+## [1.3.3] - not released yet (beta)
 
 Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title. Built with the newest ps5-payload-sdk source (ca939c8, 2026-12-27).
 
@@ -15,7 +15,7 @@ Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title. Built wi
 - `ps5_klog_record` (MCP) and `klog-record` (CLI): the console's log on the PC, so that the last lines survive when the whole console goes down. It starts by itself before risky tools, and a long wait ends early when the console is gone.
 - `E_CONSOLE_UNREACHABLE` after three requests without an answer: what is down, and the last log lines.
 - `POST /crash/logs`: files that are copied with a crash and before the next launch.
-- For ports: `ps5_port_check` (recognizes PS1, PS2, PS3, PS4, Xbox 360, N64, PC and other programs, disc images and source code; says what they need and how they are modded), `ps5_sync_folder` (copies only changed files, both directions), `ps5_perf_record` (memory and temperature over time), `docs/PORTING.md`, and two pages in the skill: mods (which kind, tools for each engine, what goes wrong) and ports (the tools for each console, libraries for the PS5, 60 fps and frame generation, how the agent looks up what is missing).
+- For ports: `ps5_port_check` (recognizes PS1, PS2, PS3, PS4, Xbox 360, N64, PC and other programs, disc images and source code; says what they need and how they are modded), `ps5_sync_folder` (copies only changed files, both directions), `ps5_perf_record` (memory and temperature over time), `docs/PORTING.md`, and four pages in the skill: each old console in depth, the PS5 as the target (memory, Vulkan, speed, 60 fps), mods (which kind, tools for each engine, what goes wrong) and ports (the tools for each console, libraries for the PS5, 60 fps and frame generation, how the agent looks up what is missing).
 - `POST /console/refresh_home`: restarts the home screen, for example for a new icon.
 - `ps5_send_payload` takes a file on the PC and returns what the payload prints (`output_seconds`).
 - Screenshots: `fresh`, `age_s`, and `changed_percent` compared with the one before.

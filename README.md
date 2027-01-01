@@ -184,7 +184,8 @@ Traffic is not encrypted: use it on a network you trust. Five wrong PINs from on
 | [docs/PLAYBOOKS.md](docs/PLAYBOOKS.md) | Step by step: find a value, a struct, a function, search a big game, after a crash, ship a mod |
 | [docs/API_REFERENCE.md](docs/API_REFERENCE.md) | All MCP tools, REST endpoints, ports, the binary stream, built-in guardrails |
 | [docs/PORTING.md](docs/PORTING.md) | Bringing a game from another console or the PC to the PS5: tools, ways, 60 fps, lessons |
-| [modding.md](.claude/skills/ps5-mod-env/references/modding.md), [porting.md](.claude/skills/ps5-mod-env/references/porting.md) | What the skill knows: kinds of mods, tools for each engine and console, 60 fps, frame generation |
+| [modding.md](.claude/skills/ps5-mod-env/references/modding.md), [porting.md](.claude/skills/ps5-mod-env/references/porting.md) | What the skill knows: kinds of mods, tools for each engine and console, frame generation |
+| [consoles.md](.claude/skills/ps5-mod-env/references/consoles.md), [ps5-target.md](.claude/skills/ps5-mod-env/references/ps5-target.md) | In depth: each old console and its traps; the PS5 as the target, memory, Vulkan, speed, 60 fps |
 | [docs/USAGE.md](docs/USAGE.md) | WebUI, XML patches, mod packages |
 | [docs/VERIFIED_ON_HARDWARE.md](docs/VERIFIED_ON_HARDWARE.md) | What was tested on a console and with which games |
 | [docs/FIRMWARE_COMPATIBILITY.md](docs/FIRMWARE_COMPATIBILITY.md) | Firmware table, the tester build, how to read its log |

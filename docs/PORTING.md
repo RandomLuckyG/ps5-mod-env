@@ -2,7 +2,7 @@
 
 ps5-mod-env does not port a game for you. It is the workbench: it says what a game needs, gets files onto the console quickly, starts and restarts the game, shows the picture, presses buttons, measures, and keeps the log and the crash report when something goes wrong. The same tools are there for the mods afterwards. Use games you own, and never publish their files.
 
-Made for working with an AI agent: the plugin's skill has the detailed knowledge in [porting.md](../.claude/skills/ps5-mod-env/references/porting.md): tools for each console, libraries for the PS5, 60 fps, frame generation, and how the agent looks up what is missing.
+Made for working with an AI agent: the plugin's skill has the detailed knowledge in [porting.md](../.claude/skills/ps5-mod-env/references/porting.md): tools for each console, libraries for the PS5, 60 fps, frame generation, and how the agent looks up what is missing. Two pages go deep: [the old consoles](../.claude/skills/ps5-mod-env/references/consoles.md) (PS1, PS2, PS3, PS4, Xbox 360, N64, PC, decompiling) and [the PS5 as the target](../.claude/skills/ps5-mod-env/references/ps5-target.md) (title folder, memory, Vulkan, finding the slow part, 60 fps, checklist).
 
 Everything here marked *(not tested here)* comes from the projects it names, not from a test of this project.
 

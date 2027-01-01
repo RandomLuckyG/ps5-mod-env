@@ -2,6 +2,8 @@
 
 You do the port; ps5-mod-env is the workbench. **From any console or the PC, always to the PS5.** Looked up 2027-01-01. Only what is marked **tested** was run by this project on a console (firmware 13.60); the rest is what the named projects say about themselves. Things move fast here: see "Learn what is missing".
 
+**More depth, read when you get there:** `consoles.md` (each old console: hardware, tools, traps) and `ps5-target.md` (the PS5: title folder, libc gaps, memory, Vulkan, finding the slow part, 60 fps, checklist).
+
 ## The path
 1. `ps5_port_check` on the game's folder, disc image, program or source code: what it is, what it needs, which ways exist.
 2. **Look first whether somebody already did it**: GitHub for `<game> recomp`, `<game> decomp`, `<game> ps5`. Continuing a good project beats starting one. Tell the user what you found and recommend one way.
