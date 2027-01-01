@@ -126,7 +126,12 @@ bool handle_console(const HttpRequest& req, const JsonVal& jbody, HttpResponse& 
     }
     if (req.method == "POST" && req.path == "/console/toast") {
         std::string msg = jbody.str("msg", "");
-        if (!msg.empty()) notify_toast(msg);
+        if (msg.empty() || msg.size() > 300) {
+            resp.status = 400;
+            resp.body = err_resp("E_INVALID_ARG", "msg: the text for the TV, 1 to 300 bytes");
+            return true;
+        }
+        notify_toast(msg);
         resp.body = ok_resp("{\"sent\":true}");
         return true;
     }

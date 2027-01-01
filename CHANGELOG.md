@@ -5,7 +5,7 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.3.3] - not released yet (beta)
+## [1.3.3] - 2027-01-01 (beta)
 
 Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title. Built with the newest ps5-payload-sdk source (ca939c8, 2026-12-27).
 
@@ -21,6 +21,18 @@ Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title. Built wi
 - `POST /console/refresh_home`: restarts the home screen, for example for a new icon.
 - `ps5_send_payload` takes a file on the PC and returns what the payload prints (`output_seconds`).
 - Screenshots: `fresh`, `age_s`, and `changed_percent` compared with the one before.
+- **WebUI:**
+  - A drawn controller: press its buttons, drag the sticks, or use the keyboard. It floats on every page, so you can play while you scan.
+  - Home: all games with icons and search, temperature and memory over time, firmware, running time, whether ASLR is on.
+  - Scanner: an unknown start value, six more number types, "Who writes it?" for a result, and saving a result.
+  - Memory: a list of saved values for each game, read live, with export and import.
+  - New page Code: function hooks, watching an address, modules and threads.
+  - New page Files: browse, view, upload, download, delete.
+  - Console: a message on the TV, controller macros, reconnecting the controller, reloading the home screen. Logs: earlier crash reports, problems only, save to a file.
+- Agents know when to show a message on the TV (`ps5_console_control`, action `toast`).
+- Start messages: one with the version, ports and author, then the address of the WebUI with the PIN, shown three times so that there is time to read it.
+- `GET /apps/list`: PS4 titles now have their name and version (before: only the title id).
+- **ASLR and kstuff:** the firmware check says whether ASLR is on for the game, and the knowledge pages explain which kstuff turns it off on firmware 14.xx, how to recognize the problem, and how to write code that does not depend on it. The daemon itself works with ASLR on by design (it reads the real address); not tested, no such console here.
 - `tools/sdk_check.py` compares the installed ps5-payload-sdk with the newest source. The build stops when the SDK has no offsets for firmware 14.42.
 - Skill and agent guide: rules for the controller, an unreachable console, the kernel log, and for working without overthinking or repeating tests.
 
@@ -41,6 +53,16 @@ Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title. Built wi
 - FTP: a data connection is accepted only from the address that logged in, a failed `REST` or `ALLO` no longer affects later commands, and a download of something that is not a file is refused (also in `GET /fs`).
 - `ps5_game_restart` reported the end of titles that start themselves again while loading.
 - `/pad/diag` left its virtual device connected, and a client that gave up during a slow open got a second controller.
+- **XML patches assumed the game at `0x400000` when its real address was not known.** With ASLR on that is the wrong place. Now nothing is written (`E_NO_IMAGE_BASE`); the same for every call with `is_rva`.
+- Hooks: a mode with a typing mistake, a target or detour that is not code, and a hook over another active hook are refused (`E_HOOK_EXISTS`). A refused hook no longer leaves a code page in the game.
+- Watchpoints: `exec` watches now work with any `size`; a wrong access, size or alignment is refused; `E_PTRACE_DBREGS` when no thread took it. Breakpoints only on code, and the answer says honestly whether the original byte is back (`E_BP_RESTORE`). Both wait 120 seconds at most.
+- Scans: an unknown type or mode, and `changed` without an earlier scan, are refused. A refinement that found nothing stays empty.
+- A rollback that failed keeps the patch in the list. Unknown patch names and a wrong `Original` in an XML file are reported. The list of chosen patches is written in one step.
+- File redirects (`vfs_apply`): a game thread that opened a file in the moment of the installation could jump to address 0. It now waits.
+- The WebUI said "no screenshot" when the newest picture was in HDR, which browsers cannot show. It now says so and offers the file. Its memory requests go one after the other.
+- `/console/toast` without a text said that it was sent; now `E_INVALID_ARG`.
+- A plugin file that lies directly in `/data/mods` was listed as a broken mod package.
+- Freezes and hooks of a game that ended are dropped; half-written plugin requests are answered and removed.
 
 ## [1.3.2] - 2026-12-31 (beta)
 

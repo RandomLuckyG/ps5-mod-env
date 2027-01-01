@@ -95,6 +95,7 @@ bool VfsApply::refresh_locked(std::string& err) {
         err = st_.last_error = "no cave: " + ec + " " + eh;
         return false;
     }
+    vfshook::arm_wait(image, cave);
     std::string werr;
     if (!MemEngine::instance().write_mem_raw(game.pid, cave, image.data(), image.size(), werr)) {
         err = st_.last_error = "cannot write the detour: " + werr;
@@ -109,8 +110,7 @@ bool VfsApply::refresh_locked(std::string& err) {
         MemEngine::instance().free_private_region(game.pid, cave, 16384, ferr);
         return false;
     }
-    // The slot is empty until now: the detour would jump to 0 if `open` ran in this instant (the hook is placed and the
-    // slot written back to back; installing at the start of the game keeps this window harmless).
+    // Until now a call of `open` waits in the cave (arm_wait)
     uint64_t tramp = he.trampoline_addr;
     if (!MemEngine::instance().write_mem_raw(game.pid, cave + vfshook::kSlotOff, &tramp, sizeof(tramp), werr)) {
         std::string rec, reh;

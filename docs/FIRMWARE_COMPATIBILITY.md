@@ -17,7 +17,7 @@ exist to turn "unknown" into "verified" quickly.
 
 **v1.3.2 beta:** the released files were run on the same 13.60 console on 2026-12-31: tester 24 of 24 with a PS4 game, normal ELF `compat_check` with 0 failures on a PS5 title.
 
-**v1.3.3 beta:** run on the same 13.60 console on 2027-01-01; not released yet; what was tested is in the CHANGELOG.
+**v1.3.3 beta:** the released files were run on the same 13.60 console on 2027-01-01: tester 24 of 24 with a PS4 game, normal ELF `compat_check` with 0 failures on a PS4 and a PS5 title.
 
 ## What depends on the firmware
 
@@ -32,6 +32,17 @@ exist to turn "unknown" into "verified" quickly.
 | FTP, HTTP, binary servers, config, WebUI, mods, VFS redirects | Only normal file and socket calls | Low |
 
 `install from an app folder` (sceAppInstUtilAppInstallTitleDir) is **not available on 13.60 either**; the daemon reports it as unavailable.
+
+## Which kstuff, and ASLR
+
+The daemon does **not** need a special kstuff for ASLR: it reads the game's real load address from the kernel, and offsets, XML patches, hooks and scans follow it. It needs a kstuff made for the firmware for remote calls, hooks, breakpoints, watchpoints and plugins.
+
+| Firmware | kstuff |
+|---|---|
+| 13.60 and below | Any that works on the console. 13.60 is what this project runs on |
+| 14.00 to 14.42 | Recommended: [kstuff-ng-p2k](https://github.com/Pharaoh2k/kstuff-ng-p2k/releases) 1.06.1 or newer, or a kstuff-ng release newer than v1.06. `kstuff-14xx.elf` of kstuff-ng v1.06 leaves ASLR on, and then cheats, trainers and launchers with fixed addresses fail |
+
+The 14.xx line comes from the release notes of those projects (read on 2027-01-01). This project has no 14.xx console: neither that kstuff nor the daemon with ASLR on has been run by the author. On 14.xx these kstuff builds work without debug registers in the kernel; whether hardware watchpoints on a game work there is not known. The check's line "ASLR of the game" says what a console does. Background: [ps5-target.md](../.claude/skills/ps5-mod-env/references/ps5-target.md), "ASLR and kstuff".
 
 ## The tester ELF
 

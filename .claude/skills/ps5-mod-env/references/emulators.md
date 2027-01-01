@@ -21,7 +21,7 @@ Facts come from the projects' own documentation, read on 2027-01-01. **These pro
 The user supplies games, BIOS and firmware files from their own hardware. Do not search for them, do not link to them.
 
 ## Before the first start
-- **kstuff** and **[ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus)** (loaded at each start of the console) put titles from `/data/homebrew/PPSA.../` on the home screen. Its web page: `http://<PS5>:10101`, settings in `/data/shadowmount/config.ini`. It waits until copied files are stable (about 10 seconds) and adds missing execute rights. Two copies of one title id are a conflict.
+- **kstuff** and **[ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus)** (loaded at each start of the console) put titles from `/data/homebrew/PPSA.../` on the home screen. Its web page: `http://<PS5>:10101`, settings in `/data/shadowmount/config.ini`. It waits until copied files are stable (about 10 seconds) and adds missing execute rights. Two copies of one title id are a conflict. On firmware 14.xx the kstuff version matters: `ps5-target.md`, "ASLR and kstuff".
 - **ELF loader on port 9021** for helper programs.
 - Copy a title folder with `ps5_sync_folder`, start it with `ps5_game_restart`. Look first at what is installed: `ps5_api` with `GET /fs?path=/data/homebrew`.
 - Several emulators open a web page **without a password** (RetroArch 6769, ShadowMountPlus 10101, PS5SX2). Home network only, never forward the port.

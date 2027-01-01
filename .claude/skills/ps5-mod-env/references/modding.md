@@ -42,11 +42,22 @@ Textures on PS4 and PS5 are stored in the console's own tiled layout. A PC textu
 7. Package: `/data/mods/<id>/` with a `mod.json` (`title_ids`, `game_versions`, `patches`, `files`, `vfs`, `plugin`). `POST /mods/validate`, `POST /mods/enable`, `POST /mods/disable` puts every original file back (**tested**). Format: `docs/MOD_PACKAGES.md` of the repository.
 8. Give away only your own changes: patch, plugin source, your textures. Never the game's files.
 
+## One complete example (tested)
+Done on the console by an agent alone: Storm Boy (`CUSA14233`, Unity with il2cpp, 2027-01-01). Goal: stop the game's time.
+1. **Dump once, search on the PC.** The names of Unity's own functions are in the image: `UnityEngine.Time::get_deltaTime`, `set_timeScale`. Code that loads such a name also loads the address of the function.
+2. **Read the two functions.** `get_deltaTime` is three instructions: load a pointer, `vmovss xmm0, [rax+0xA8]`, return. The setter writes the speed of time to `[rax+0xF4]` of the same object.
+3. **The value itself could not be written:** the object is in direct (DEVICE) memory, and the daemon refuses that. Let the game write it: patch the code.
+4. **An XML patch with a code cave.** A `mask_jump32` line: pattern `48 8B 05 ?? ?? ?? ?? C5 FA 10 80 A8 00 00 00 C3` (checked on the PC: one place), `Offset` 7, `Size` 8, `Value` = the original instruction + `C7 80 F4 00 00 00` + the speed as a float. A second patch with 1.0 sets it back: undoing the code does not undo what the code wrote.
+5. **Measure, do not guess.** Two screenshots six seconds apart: 8.9 average difference before, 0.9 with the patch, 8.0 after it was undone. The original bytes were compared after the rollback.
+
+What did not work, and why: scanning for the row of the menu (Unity keeps a pointer to the button, not a number), and returning 0 from `get_deltaTime` (the movement on screen is made in the engine, not in the scripts).
+
 ## What goes wrong
 | Seen | Usual cause |
 |---|---|
 | The value jumps back | It is a copy for the screen, or the game writes it each frame: `ps5_investigate` finds the writer, patch that |
-| Works once, not after a restart | Heap address: patch the code or use a pointer chain |
+| Works once, not after a restart | Heap address: patch the code or use a pointer chain. Or a code address saved as absolute while ASLR is on: save the offset (`ps5-target.md`, "ASLR and kstuff") |
+| Works for you, not for a user on another firmware | Ask for the kstuff file and version and for `image_base`, before you look at the game's version |
 | Right bytes, no effect | Other game version, the function is not used in this mode, or another patch is on the same place |
 | Enemies are immortal too | The function serves everybody: use a plugin that checks who it is |
 | The replaced file is ignored | The game opened it before the redirect was there, or reads a packed copy. Redirects are off by default (`vfs_apply`), at most 8 |

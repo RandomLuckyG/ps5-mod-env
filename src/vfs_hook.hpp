@@ -18,6 +18,7 @@ namespace vfshook {
 
 constexpr size_t kSlotOff = 0x400;
 constexpr size_t kCountOff = 0x408;
+constexpr size_t kWaitOff = 0x410;   // pause; jmp [slot]: see arm_wait()
 constexpr size_t kEntryBase = 0x800;
 constexpr size_t kEntryStride = 0x200;
 constexpr size_t kDstDelta = 0x100;
@@ -112,6 +113,17 @@ inline std::vector<uint8_t> build_cave(const std::vector<Entry>& entries) {
         memcpy(&img[off + kDstDelta], entries[i].to.data(), entries[i].to.size());
     }
     return img;
+}
+
+// Until the slot holds the trampoline, `open` may already run through the hook. The slot first points at two instructions
+// that jump through the slot again: the thread waits there for a moment instead of jumping to address 0.
+inline void arm_wait(std::vector<uint8_t>& img, uint64_t cave) {
+    const uint8_t code[4] = {0xF3, 0x90, 0xFF, 0x25};       // pause; jmp qword [rip+SLOT]
+    memcpy(&img[kWaitOff], code, 4);
+    const int32_t rel = static_cast<int32_t>(static_cast<int64_t>(kSlotOff) - static_cast<int64_t>(kWaitOff + 8));
+    memcpy(&img[kWaitOff + 4], &rel, 4);
+    const uint64_t self = cave + kWaitOff;
+    memcpy(&img[kSlotOff], &self, 8);
 }
 
 }  // namespace vfshook

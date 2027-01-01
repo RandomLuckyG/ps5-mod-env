@@ -192,8 +192,12 @@ int main(int argc, char* argv[]) {
                             std::to_string(ps5mod::NetServer::instance().active_http_port()) +
                             " FTP:" + std::to_string(ps5mod::FtpServer::instance().active_port());
     ps5mod::LogHub::instance().push("daemon", "INFO", ready_msg);
-    ps5mod::notify_toast(ready_msg);
-    ps5mod::notify_toast("ps5_mod_env PIN: " + ps5mod::SafetyGuard::instance().config().api_key);
+    ps5mod::notify_toast("ps5_mod_env v" PS5_MOD_ENV_VERSION "\nReady | HTTP:" +
+                         std::to_string(ps5mod::NetServer::instance().active_http_port()) +
+                         " | FTP:" + std::to_string(ps5mod::FtpServer::instance().active_port()) + "\nBy RandomLuckyG");
+    // The PS5 decides how long a notification stays, so the one with the address and the PIN is shown three times (main
+    // loop below). Only on the screen, never in the log.
+    int pin_toasts = 0;
 
     // Network watch: when the console changes network, loses it and gets it back, or the daemon stops answering on its
     // own port, the listening sockets are closed and opened again (same ports), so the daemon is reachable on the
@@ -204,6 +208,14 @@ int main(int argc, char* argv[]) {
     while (!g_shutdown.load()) {
         usleep(250000);
         tick_ms += 250;
+        if (pin_toasts < 3 && tick_ms >= 4500u * (pin_toasts + 1)) {
+            ++pin_toasts;
+            const auto ips = ps5mod::normalize_addresses(local_addresses());
+            ps5mod::notify_toast("ps5_mod_env WebUI\n" +
+                                 (ips.empty() ? std::string() : "http://" + ips.front() + ":" +
+                                  std::to_string(ps5mod::NetServer::instance().active_http_port()) + "\n") +
+                                 "PIN: " + ps5mod::SafetyGuard::instance().config().api_key);
+        }
         if (++ticks < 8) continue;   // every 2 s
         ticks = 0;
         const uint16_t http_port = ps5mod::NetServer::instance().active_http_port();

@@ -344,7 +344,7 @@ bool Injector::apply_patch(pid_t pid, const std::string& name, uint64_t addr, bo
     }
 
     uint64_t base = MemEngine::instance().get_image_base(pid);
-    uint64_t target_va = is_rva ? (base + addr) : addr;
+    uint64_t target_va = is_rva ? (base ? base + addr : 0) : addr;
 
     // Original-bytes guard + AOB fallback
     std::vector<uint8_t> cur(new_bytes.size());
@@ -424,12 +424,23 @@ bool Injector::rollback_patch(uint64_t id, std::string& err_code, std::string& e
     std::string werr;
     if (!MemEngine::instance().write_mem_raw(target.pid, target.addr,
                                              target.orig_bytes.data(), target.orig_bytes.size(), werr)) {
+        {   // still in place: it must stay possible to undo it
+            MutexGuard g(&mu_);
+            for (auto& p : patches_) if (p.id == id) p.active = true;
+        }
         err_code = "E_MEM_WRITE";
         err_hint = werr;
         return false;
     }
     LogHub::instance().push("daemon", "INFO", "Rolled back patch #" + std::to_string(id));
     return true;
+}
+
+void Injector::on_game_exited(pid_t pid) {
+    MutexGuard g(&mu_);
+    for (auto& p : patches_) {
+        if (p.pid == pid) { p.active = false; p.probe_revert_at_ms = 0; }
+    }
 }
 
 size_t Injector::rollback_all(pid_t pid) {
@@ -450,6 +461,9 @@ size_t Injector::rollback_all(pid_t pid) {
         if (MemEngine::instance().write_mem_raw(it->pid, it->addr,
                                                 it->orig_bytes.data(), it->orig_bytes.size(), werr)) {
             ++count;
+        } else {
+            MutexGuard g(&mu_);
+            for (auto& p : patches_) if (p.id == it->id) p.active = true;
         }
     }
     return count;
@@ -560,11 +574,13 @@ bool Injector::xml_set_enabled(const std::string& title_id, const std::string& n
     }
     if (enabled) keep += title_id + "\t" + name + "\n";
     mkdir("/data/ps5_mod_env", 0755);
-    int fd = open(kXmlSelPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    const std::string part = std::string(kXmlSelPath) + ".new";     // a full disk must not lose the whole selection
+    int fd = open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { err = "Cannot write selection file"; return false; }
     bool ok = write(fd, keep.data(), keep.size()) == static_cast<ssize_t>(keep.size());
-    close(fd);
-    if (!ok) err = "Short write to selection file";
+    ok = close(fd) == 0 && ok;
+    ok = ok && rename(part.c_str(), kXmlSelPath) == 0;
+    if (!ok) { err = "Could not write the selection file"; unlink(part.c_str()); }
     return ok;
 }
 
@@ -604,10 +620,14 @@ bool Injector::load_xml_prospero(pid_t pid, const std::string& title_id, const s
     }
     ProcInfo pi;
     std::string app_ver;
-    uint64_t live_base = 0x400000;
     if (MemEngine::instance().get_process_info(pid, pi)) app_ver = pi.app_ver;
-    uint64_t gb = MemEngine::instance().get_image_base(pid);
-    if (gb) live_base = gb;
+    // Never assume 0x400000 here: with ASLR on the game is somewhere else, and the lines would hit other bytes.
+    const uint64_t live_base = MemEngine::instance().get_image_base(pid);
+    if (live_base == 0) {
+        err_code = "E_NO_IMAGE_BASE";
+        err_hint = "The address at which the game is loaded is not known (still starting?). Nothing was written; try again.";
+        return false;
+    }
 
     auto sel = xml_selection(title_id);
     bool all = false;
@@ -620,9 +640,11 @@ bool Injector::load_xml_prospero(pid_t pid, const std::string& title_id, const s
     std::string blocks_json = "[", conflicts_json = "[", errors_json = "[";
     size_t failed = 0, n_conf = 0, n_err = 0, n_blocks = 0;
 
+    std::set<std::string> seen;
     for (const auto& blk : blocks) {
         bool chosen = names ? (all || want.count(blk.name) > 0) : (sel.count(blk.name) > 0 || blk.enabled_attr == "true");
         if (!chosen) continue;
+        seen.insert(blk.name);
         if (!app_ver_list_matches(blk.app_ver, app_ver) || !xml_elf_is_eboot(blk.app_elf)) {
             if (names && !all) {
                 if (n_err++) errors_json += ",";
@@ -684,7 +706,7 @@ bool Injector::load_xml_prospero(pid_t pid, const std::string& title_id, const s
                     site = live_base + addr;       // project exporter writes RVAs
                     if (!xml_hex_bytes(val_s, new_b)) { fail("bad hex Value"); continue; }
                     std::string o = xml_attr(tag, "Original");
-                    if (!o.empty()) xml_hex_bytes(o, orig_b);
+                    if (!o.empty() && !xml_hex_bytes(o, orig_b)) { fail("bad hex Original"); continue; }
                 } else {
                     site = live_base + (addr - blk.image_base);   // link-time VA -> live address
                     if (!xml_line_bytes(type, val_s, new_b)) { fail("unsupported Type/Value (" + type + ")"); continue; }
@@ -738,6 +760,11 @@ bool Injector::load_xml_prospero(pid_t pid, const std::string& title_id, const s
         if (n_blocks++) blocks_json += ",";
         blocks_json += "{\"name\":" + json_str(blk.name) + ",\"applied\":" + std::to_string(b_applied) +
                        ",\"failed\":" + std::to_string(b_failed) + "}";
+    }
+    for (const auto& n : want) {
+        if (seen.count(n)) continue;
+        if (n_err++) errors_json += ",";
+        errors_json += json_str(n + ": no patch with this name in the file");
     }
     blocks_json += "]"; conflicts_json += "]"; errors_json += "]";
     report_json = "{\"applied\":" + std::to_string(applied_count) + ",\"failed\":" + std::to_string(failed) +

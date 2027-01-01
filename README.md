@@ -58,10 +58,11 @@ The complete list and how to delete everything: [PRIVACY.md](PRIVACY.md).
 **The short version with an AI:** send `ps5_mod_env.elf` to the console (port 9021), connect your AI tool (Claude, Codex, Cursor, Gemini) to the MCP server `host/ps5_ai_bridge.py --mcp` with the 6-digit PIN, and ask it for what you want in plain words, for example "find the address of my health in this game" or "make a plugin that does X and test it". The agent starts and plays the game with the virtual controller, looks at screenshots, scans memory and tests patches by itself. Setup steps are in [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md).
 
 ![PS5 Mod Env WebUI](docs/webui.png)
+![Scanner with the floating controller](docs/webui-controller.png)
 
 ## Requirements
 
-- A jailbroken PS5 that can run payloads through `elfldr` (port 9021). Memory read/write, the scanner, FTP and the WebUI need nothing more. Remote calls, hooks, breakpoints, watchpoints, backtraces and plugin injection also need **kstuff** (ptrace) for your firmware.
+- A jailbroken PS5 that can run payloads through `elfldr` (port 9021). Memory read/write, the scanner, FTP and the WebUI need nothing more. Remote calls, hooks, breakpoints, watchpoints, backtraces and plugin injection also need **kstuff** (ptrace) for your firmware. On 14.xx pick one that turns ASLR off ([which one](docs/FIRMWARE_COMPATIBILITY.md#which-kstuff-and-aslr)).
 - Firmware support:
 
   | Firmware | Status |
@@ -79,7 +80,7 @@ I do this for fun and for the experience, and to help move PS5 development, port
 
 ## Quick Start (30 Seconds)
 
-> **PIN:** on first start the daemon generates a 6-digit PIN, shows it in a PS5 notification and stores it in `/data/ps5_mod_env/config.json`. Pass it to the bridge with `--api-key` or the `PS5_API_KEY` environment variable, enter it when the WebUI asks, and use it as the FTP password. Five wrong attempts from one address lock that address for 60 seconds. If you missed the notification, the PIN is also in `/data/ps5_mod_env/pin.log`.
+> **PIN:** on first start the daemon generates a 6-digit PIN and stores it in `/data/ps5_mod_env/config.json`. At every start a PS5 notification shows the address of the WebUI and the PIN, three times. Pass it to the bridge with `--api-key` or the `PS5_API_KEY` environment variable, enter it when the WebUI asks, and use it as the FTP password. Five wrong attempts from one address lock that address for 60 seconds. If you missed the notification, the PIN is also in `/data/ps5_mod_env/pin.log`.
 
 ### 1. Deploy to PS5
 Jailbreak the console with `elfldr` and kstuff loaded, then let the bridge do the rest (put your own firmware in the command):
@@ -95,7 +96,7 @@ PS5_HOST=<PS5_IP> PS5_PORT=9021 make deploy
 python -c "import socket; s=socket.create_connection(('<PS5_IP>',9021)); s.sendall(open('dist/ps5_mod_env.elf','rb').read())"
 ```
 - **Check that it runs:** `curl http://<PS5_IP>:9500/health` answers `{"ok":true,...,"status":"up","version":"1.3.3"}` about 50 seconds after sending the ELF.
-- **Embedded WebUI:** Open `http://<PS5_IP>:9500/` in any browser (live telemetry, value/AOB scanner, memory watch/freeze/dissect, drag-and-drop SPRX upload, live logs, 1-click auto-refreshing screenshot).
+- **Embedded WebUI:** Open `http://<PS5_IP>:9500/` in any browser (start games, find and save values, see the code behind them, hooks, patches, plugins, files, crash reports, live log, and a drawn controller that works on every page: [docs/USAGE.md](docs/USAGE.md)).
 - **Screenshot Bridge to PC:**
   ```bash
   python host/ps5_ai_bridge.py --host <PS5_IP> grab-screen --out screen.jpg

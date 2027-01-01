@@ -73,7 +73,7 @@ void PluginHooks::handle_file(const std::string& name) {
     plughook::Request rq;
     std::string perr;
     if (!plughook::parse_request(std::string(buf, static_cast<size_t>(n)), rq, perr)) {
-        if (perr == "incomplete") return;            // still being written: try again next tick
+        if (perr == "incomplete" && time(nullptr) - st.st_mtime < 60) return;   // still being written: try again next tick
         unlink(path.c_str());
         answer(pid, seq, plughook::answer_err("invalid"));
         ++refused_;

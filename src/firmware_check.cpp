@@ -16,6 +16,7 @@
 
 #include "console_io.hpp"
 #include "ftp_server.hpp"
+#include "hook_policy.hpp"
 #include "log_hub.hpp"
 #include "mem_engine.hpp"
 #include "net_server.hpp"
@@ -152,6 +153,7 @@ static void run_game(const ProcInfo& g, std::vector<Check>& out) {
     MemEngine& me = MemEngine::instance();
     const uint64_t base = me.get_image_base(pid);
     add("game image base", base != 0, "0x" + hex_u64(base).substr(2));
+    if (base) out.push_back({"ASLR of the game (information)", "INFO", hookpolicy::aslr_note(base)});
     auto vm = me.get_vm_map(pid);
     add("VM map of the game", vm.size() > 10, std::to_string(vm.size()) + " mappings");
     {

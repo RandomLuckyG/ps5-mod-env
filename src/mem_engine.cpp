@@ -127,6 +127,16 @@ static const char* proc_state_name(int st) {
     }
 }
 
+// A game under the debugger for longer than this is a mistake in the request.
+static constexpr uint32_t kMaxTraceMs = 120000;
+
+static bool executable_at(const std::vector<VmaEntry>& vmas, uint64_t addr) {
+    for (const auto& v : vmas) {
+        if (addr >= v.start && addr < v.end) return (v.prot & KVME_PROT_EXEC) != 0;
+    }
+    return false;
+}
+
 MemEngine& MemEngine::instance() {
     static MemEngine inst;
     return inst;
@@ -155,9 +165,12 @@ void MemEngine::freeze_loop() {
             MutexGuard g(&freeze_mu_);
             snap = freezes_;
         }
+        pid_t checked = -1;
+        bool alive = false;
         for (const auto& f : snap) {
             if (!f.active || f.bytes.empty()) continue;
-            if (!is_process_alive(f.pid)) continue;
+            if (f.pid != checked) { checked = f.pid; alive = is_process_alive(f.pid); }   // walks the process table: once a round
+            if (!alive) continue;
             std::string err;
             write_mem_raw(f.pid, f.addr, f.bytes.data(), f.bytes.size(), err);
         }
@@ -569,7 +582,8 @@ uint64_t MemEngine::get_image_base(pid_t pid, uint64_t* size_out) const {
 
 uint64_t MemEngine::resolve_addr(pid_t pid, uint64_t addr, bool is_rva) const {
     if (!is_rva) return addr;
-    return get_image_base(pid) + addr;
+    const uint64_t base = get_image_base(pid);
+    return base ? base + addr : 0;   // 0 is never mapped, so the caller's read or write is refused
 }
 
 // Direct-memory / device mappings (VM type 4 DEVICE, 5 PHYS, 7 SG, 8 MGTDEVICE): a kernel copy of
@@ -846,6 +860,12 @@ void MemEngine::clear_freezes(pid_t pid) {
                    freezes_.end());
 }
 
+void MemEngine::on_game_exited(pid_t pid) {
+    clear_freezes(pid);
+    MutexGuard g(&hook_mu_);
+    for (auto& h : hooks_) if (h.pid == pid) h.active = false;
+}
+
 std::vector<FreezeEntry> MemEngine::list_freezes() const {
     MutexGuard g(&freeze_mu_);
     return freezes_;
@@ -993,6 +1013,8 @@ bool MemEngine::scan_value_locked(pid_t pid, const std::string& mode, const std:
                                   const std::string& val_a, const std::string& val_b,
                                   size_t max_results, std::vector<ScanResult>& out, std::string& err,
                                   bool include_device, uint64_t snapshot_cap_bytes) {
+    const bool has_previous = scan_pid_ == pid && scan_vtype_ == vtype;
+    if (!scansnap::scan_args_ok(mode, vtype, val_a, val_b, has_previous, err)) return false;
     DeviceReadsScope dev_scope(true);  // regions are filtered by is_scannable_vma below
     size_t sz = vtype_size(vtype);
     const int vid = vt_id(vtype);
@@ -1111,6 +1133,11 @@ bool MemEngine::scan_value_locked(pid_t pid, const std::string& mode, const std:
         scan_cache_ = std::move(next_cache);
         scan_stats_.candidates = scan_cache_.size();   // `truncated` stays sticky from the first scan
         out.assign(scan_cache_.begin(), scan_cache_.begin() + static_cast<ptrdiff_t>(std::min(scan_cache_.size(), want_back)));
+        return true;
+    }
+
+    if (mode == "changed" || mode == "unchanged" || mode == "increased" || mode == "decreased" || mode == "diff") {
+        scan_stats_.candidates = 0;      // the scan before left nothing: still nothing
         return true;
     }
 
@@ -1289,15 +1316,17 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
         return false;
     }
 
-    // Encode x86-64 DR7 R/W and LEN bits for DR0
-    uint64_t rw_bits = 1; // 01b = write only
-    if (access_type == "exec") rw_bits = 0;
-    else if (access_type == "rw" || access_type == "readwrite") rw_bits = 3;
-
-    uint64_t len_bits = 3; // 4 bytes
-    if (size_bytes == 1) len_bits = 0;
-    else if (size_bytes == 2) len_bits = 1;
-    else if (size_bytes == 8) len_bits = 2;
+    uint64_t rw_bits = 0, len_bits = 0;
+    if (!hookpolicy::watch_bits(access_type, size_bytes, addr, rw_bits, len_bits, err_hint)) {
+        err_code = "E_INVALID_ARG";
+        return false;
+    }
+    if (!range_mapped(pid, addr, access_type == "exec" ? 1 : static_cast<size_t>(size_bytes))) {
+        err_code = "E_INVALID_ARG";
+        err_hint = "Nothing is mapped at " + hex_u64(addr);
+        return false;
+    }
+    timeout_ms = std::min<uint32_t>(timeout_ms, kMaxTraceMs);
 
     MutexGuard g(&wp_mu_);
     if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
@@ -1342,8 +1371,14 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
     dbr.dr[6] = 0;
     dbr.dr[7] = (1ULL << 0) | (rw_bits << 16) | (len_bits << 18); // L0=1, RW0, LEN0
 
+    size_t armed = 0;
     for (lwpid_t tid : lwps) {
-        ps5_ptrace(PT_SETDBREGS, tid, reinterpret_cast<caddr_t>(&dbr), 0);
+        if (ps5_ptrace(PT_SETDBREGS, tid, reinterpret_cast<caddr_t>(&dbr), 0) == 0) ++armed;
+    }
+    if (armed == 0) {      // "no hits" would be a wrong answer
+        err_code = "E_PTRACE_DBREGS";
+        err_hint = ptrace_fail_text("PT_SETDBREGS");
+        return false;
     }
 
     ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
@@ -1367,7 +1402,7 @@ bool MemEngine::set_watchpoint(pid_t pid, uint64_t addr, int size_bytes, const s
                         h.pid = pid;
                         h.lwpid = lwp.pl_lwpid;
                         h.rip = static_cast<uint64_t>(regs.r_rip);
-                        h.rva = (base && h.rip >= base && h.rip < 0x800000000ULL) ? (h.rip - base) : 0;  // system modules live above
+                        h.rva = hookpolicy::rva_in_image(h.rip, base);
                         h.watched_addr = addr;
                         h.slot = 0;
                         h.rax = static_cast<uint64_t>(regs.r_rax);
@@ -1491,14 +1526,7 @@ bool MemEngine::remote_call(pid_t pid, uint64_t fn_addr, const uint64_t args[6],
         return false;
     }
     // Jumping into a non-executable page takes the whole game down: refuse instead
-    bool executable = false;
-    for (const auto& v : get_vm_map(pid)) {
-        if (fn_addr >= v.start && fn_addr < v.end) {
-            executable = (v.prot & KVME_PROT_EXEC) != 0;
-            break;
-        }
-    }
-    if (!executable) {
+    if (!executable_at(get_vm_map(pid), fn_addr)) {
         err_code = "E_NOT_EXECUTABLE";
         err_hint = "Target address " + hex_u64(fn_addr) + " is not in an executable mapping";
         return false;
@@ -1788,7 +1816,15 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
     }
 
     uint64_t base = get_image_base(pid);
-    uint64_t va = is_rva ? (base + target_addr) : target_addr;
+    uint64_t va = is_rva ? (base ? base + target_addr : 0) : target_addr;
+    const bool detour = mode == "detour";
+    const auto vmas = get_vm_map(pid);
+    err_code = "E_INVALID_ARG";
+    if (!hookpolicy::mode_ok(mode)) { err_hint = "mode is detour, ret_int or ret_float"; return false; }
+    if (detour && detour_or_val == 0) { err_hint = "detour address required for mode=detour"; return false; }
+    if (!executable_at(vmas, va)) { err_hint = "No code at " + hex_u64(va) + ": a hook goes to the start of a function"; return false; }
+    if (detour && !executable_at(vmas, detour_or_val)) { err_hint = "The detour address " + hex_u64(detour_or_val) + " is not in executable memory"; return false; }
+    err_code.clear();
     std::vector<uint8_t> patch;
     bool patch_xo = false;
     uint64_t tramp = 0;
@@ -1810,16 +1846,8 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
         patch[5] = 0x66; patch[6] = 0x0F; patch[7] = 0x6E; patch[8] = 0xC0; patch[9] = 0xC3;
     } else {
         // Full 14-byte detour + private 16KB RX trampoline (stolen_bytes + abs_jmp back)
-        if (detour_or_val == 0) {
-            err_code = "E_INVALID_ARG";
-            err_hint = "detour address required for mode=detour";
-            return false;
-        }
-        if (!alloc_private_trampoline(pid, 16384, tramp, err_code, err_hint)) {
-            return false;
-        }
         // Execute-only target (VMA without the read bit): the jump must not read its operand from the code.
-        for (const auto& v : get_vm_map(pid)) {
+        for (const auto& v : vmas) {
             if (va >= v.start && va + 14 <= v.end) { patch_xo = (v.prot & 1) == 0 && (v.prot & 4) != 0; break; }
         }
         if (patch_xo) {
@@ -1833,6 +1861,15 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
         }
     }
 
+    {
+        MutexGuard g(&hook_mu_);
+        if (const uint64_t other = hookpolicy::overlapping(hooks_, pid, va, patch.size())) {
+            err_code = "E_HOOK_EXISTS";
+            err_hint = "Hook #" + std::to_string(other) + " is already at these bytes: remove it first";
+            return false;
+        }
+    }
+
     std::vector<uint8_t> orig(patch.size());
     std::string rerr;
     if (!read_mem(pid, va, orig.data(), orig.size(), rerr)) {
@@ -1841,7 +1878,7 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
         return false;
     }
 
-    if (tramp != 0) {
+    if (detour) {
         // The trampoline runs the displaced instructions and jumps back. The displaced length must end on an instruction
         // boundary (14 bytes often cut one in half: the jump back would then land inside it and crash the game), and
         // none of those instructions may depend on its own address. When the decoder does not know the code the hook
@@ -1874,6 +1911,8 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
             }
             break;
         }
+        // Only now: a refused hook must not cost the game a page each time
+        if (!alloc_private_trampoline(pid, 16384, tramp, err_code, err_hint)) return false;
         std::vector<uint8_t> tramp_code(stolen + 14);
         if (stolen <= orig.size()) {
             memcpy(tramp_code.data(), orig.data(), stolen);
@@ -1883,6 +1922,8 @@ bool MemEngine::install_hook(pid_t pid, const std::string& name, uint64_t target
         hookenc::abs_jmp14(tramp_code.data() + stolen, va + stolen);
         std::string werr;
         if (!write_mem_raw(pid, tramp, tramp_code.data(), tramp_code.size(), werr)) {
+            std::string ferr;
+            free_private_region(pid, tramp, 16384, ferr);
             err_code = "E_MEM_WRITE";
             err_hint = werr;
             return false;
@@ -1971,7 +2012,7 @@ bool MemEngine::debug_resume(pid_t pid, std::string& err_code, std::string& err_
 
 static std::string format_regs_json(const struct reg& r, const struct fpreg* fp, uint64_t base) {
     uint64_t rip = static_cast<uint64_t>(r.r_rip);
-    uint64_t rva = (base && rip >= base && rip < 0x800000000ULL) ? (rip - base) : 0;
+    uint64_t rva = hookpolicy::rva_in_image(rip, base);
     std::string j = "{\"rip\":" + json_str(hex_u64(rip)) +
                     ",\"rva\":" + json_str(hex_u64(rva)) +
                     ",\"rax\":" + json_str(hex_u64(static_cast<uint64_t>(r.r_rax))) +
@@ -2237,7 +2278,13 @@ bool MemEngine::debug_sw_breakpoint(pid_t pid, uint64_t addr, bool is_rva, uint3
     if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) return false;
 
     uint64_t base = get_image_base(pid);
-    uint64_t va = is_rva ? (base + addr) : addr;
+    uint64_t va = is_rva ? (base ? base + addr : 0) : addr;
+    if (!executable_at(get_vm_map(pid), va)) {      // INT3 in data would change a value and never be hit
+        err_code = "E_NOT_EXECUTABLE";
+        err_hint = "No code at " + hex_u64(va);
+        return false;
+    }
+    timeout_ms = std::min<uint32_t>(timeout_ms, kMaxTraceMs);
 
     MutexGuard g(&wp_mu_);
     if (ps5_ptrace(PT_ATTACH, pid, nullptr, 0) != 0) {
@@ -2266,7 +2313,12 @@ bool MemEngine::debug_sw_breakpoint(pid_t pid, uint64_t addr, bool is_rva, uint3
 
     while (monotonic_ms() < deadline) {
         pid_t r = waitpid(pid, &status, WNOHANG);
-        if (r == pid && WIFSTOPPED(status)) {
+        if (r == pid && !WIFSTOPPED(status)) {
+            err_code = "E_PROC_NOT_FOUND";
+            err_hint = "The game ended while the breakpoint was set";
+            return false;
+        }
+        if (r == pid) {
             int sig = WSTOPSIG(status);
             if (sig == SIGTRAP) {
                 struct ptrace_lwpinfo lwp{};
@@ -2293,7 +2345,11 @@ bool MemEngine::debug_sw_breakpoint(pid_t pid, uint64_t addr, bool is_rva, uint3
 
     // Always restore the original byte first, then consume the traps of other threads
     // that ran into the same INT3, rewinding each onto the restored instruction.
-    write_mem_raw(pid, va, &orig_byte, 1, werr);
+    bool restored = false;
+    for (int i = 0; i < 5 && !restored; ++i) {
+        if (i) usleep(2000);
+        restored = write_mem_raw(pid, va, &orig_byte, 1, werr);
+    }
     if (hit) ps5_ptrace(PT_CONTINUE, pid, reinterpret_cast<caddr_t>(1), 0);
     stop_and_drain(pid, [&] {
         struct ptrace_lwpinfo other{};
@@ -2309,7 +2365,12 @@ bool MemEngine::debug_sw_breakpoint(pid_t pid, uint64_t addr, bool is_rva, uint3
 
     out_json = "{\"hit\":" + std::string(hit ? "true" : "false") +
                ",\"addr\":" + json_str(hex_u64(va)) +
-               ",\"restored\":true,\"regs\":" + hit_regs + "}";
+               ",\"restored\":" + (restored ? "true" : "false") + ",\"regs\":" + hit_regs + "}";
+    if (!restored) {
+        err_code = "E_BP_RESTORE";
+        err_hint = "The breakpoint could not be taken out again: close the game";
+        return false;
+    }
     return true;
 }
 

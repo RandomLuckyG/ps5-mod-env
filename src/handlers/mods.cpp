@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <algorithm>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <atomic>
@@ -189,6 +190,11 @@ static bool handle_mods_locked(const HttpRequest& req, const JsonVal& jbody, Htt
     if (req.method == "GET" && req.path == "/mods/list") {
         std::vector<std::string> names;
         posix_fs().list("/data/mods", names);
+        // A package is a folder; a plugin file that somebody put next to them is not a broken package
+        names.erase(std::remove_if(names.begin(), names.end(), [](const std::string& n) {
+            struct stat st{};
+            return stat(("/data/mods/" + n).c_str(), &st) == 0 && !S_ISDIR(st.st_mode);
+        }), names.end());
         std::string arr = "[";
         bool first = true;
         for (const auto& n : names) {

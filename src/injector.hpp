@@ -52,6 +52,7 @@ public:
                      uint32_t probe_ms,
                      PatchEntry& out, std::string& err_code, std::string& err_hint);
     bool rollback_patch(uint64_t id, std::string& err_code, std::string& err_hint);
+    void on_game_exited(pid_t pid);   // its patches are gone with it
     size_t rollback_all(pid_t pid = -1);
     void clear_patch_cache();
     std::vector<PatchEntry> list_patches() const;

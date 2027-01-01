@@ -147,6 +147,7 @@ public:
                         std::string& err_code, std::string& err_hint);
     bool remove_freeze(uint64_t id);
     void clear_freezes(pid_t pid = -1);
+    void on_game_exited(pid_t pid);   // its freezes and hooks are gone with it
     std::vector<FreezeEntry> list_freezes() const;
 
     // Milestone 2: Turbo Scanner, DR0-DR7 Watchpoints, Private Trampoline Cave, Remote ABI Caller

@@ -9,6 +9,7 @@
 #include "net_server.hpp"
 #include "injector.hpp"
 #include "mem_engine.hpp"
+#include "param_sfo.hpp"
 #include "firmware_check.hpp"
 #include "log_hub.hpp"
 #include "safety.hpp"
@@ -363,6 +364,10 @@ void ConsoleIO::watchdog_loop() {
             if (++game_misses_ <= 3 && MemEngine::instance().is_process_alive(watched_pid_)) { usleep(200000); continue; }
             VfsApply::instance().on_game_exited();
             PluginHooks::instance().on_game_exited();
+            if (!MemEngine::instance().is_process_alive(watched_pid_)) {
+                MemEngine::instance().on_game_exited(watched_pid_);
+                Injector::instance().on_game_exited(watched_pid_);
+            }
             bool dump_pending;
             { MutexGuard g(&mu_); dump_pending = pending_dump_ms_ != 0; }
             if (dump_pending) { usleep(500000); continue; }   // the report is built when the dump is complete
@@ -636,11 +641,28 @@ std::string ConsoleIO::list_installed_apps_json() const {
             if (parse_json(content, root) && root.type == JsonVal::Object) {
                 ver = root.str("contentVersion", root.str("masterVersion", ""));
                 if (const JsonVal* lp = root.get("localizedParameters"); lp && lp->type == JsonVal::Object) {
-                    if (const JsonVal* en = lp->get("en-US"); en && en->type == JsonVal::Object) {
+                    const JsonVal* en = lp->get("en-US");
+                    if (!en) en = lp->get(lp->str("defaultLanguage", "en-US").c_str());
+                    if (en && en->type == JsonVal::Object) {
                         std::string tn = en->str("titleName", "");
                         if (!tn.empty()) title_name = tn;
                     }
                 }
+            }
+        }
+        // PS4 titles have their name and version in param.sfo
+        if (title_name == tid) {
+            for (const char* dir : {"/system_data/priv/appmeta/", "/user/appmeta/"}) {
+                std::string sfo;
+                int sfd = open((dir + tid + "/param.sfo").c_str(), O_RDONLY);
+                if (sfd < 0) continue;
+                char buf[2048];
+                ssize_t n;
+                while (sfo.size() < 65536 && (n = read(sfd, buf, sizeof(buf))) > 0) sfo.append(buf, static_cast<size_t>(n));
+                close(sfd);
+                const std::string tn = sfo_string(sfo, "TITLE");
+                if (ver.empty()) ver = sfo_string(sfo, "APP_VER");
+                if (!tn.empty()) { title_name = tn; break; }
             }
         }
         if (!first) arr += ",";

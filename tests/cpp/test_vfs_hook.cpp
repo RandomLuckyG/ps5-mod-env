@@ -32,6 +32,16 @@ int main() {
     CHECK(memcmp(&two[kEntryBase + kEntryStride], "/app0/b\0", 8) == 0);
     for (size_t i = 0; i < 16; ++i) CHECK(two[kSlotOff + i] == 0);   // slot and counter start at zero
 
+    arm_wait(two, 0x900000000ULL);                       // the slot points at: pause; jmp [slot]
+    uint64_t slot = 0;
+    memcpy(&slot, &two[kSlotOff], 8);
+    CHECK(slot == 0x900000000ULL + kWaitOff);
+    int32_t rel = 0;
+    memcpy(&rel, &two[kWaitOff + 4], 4);
+    CHECK(two[kWaitOff] == 0xF3 && two[kWaitOff + 1] == 0x90 && two[kWaitOff + 2] == 0xFF && two[kWaitOff + 3] == 0x25);
+    CHECK(static_cast<int64_t>(kWaitOff) + 8 + rel == static_cast<int64_t>(kSlotOff));
+    CHECK(hex(two, std::string(kTwo).size() / 2) == kTwo);
+
     // invalid input builds nothing
     CHECK(build_cave({}).empty());
     CHECK(build_cave({{"", "/b"}}).empty());

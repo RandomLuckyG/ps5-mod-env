@@ -37,6 +37,8 @@ Status words: **by design** (will not change), **not possible** (explained), **u
 | Long network outage (row 9), PS pressed during a macro (row 16) | Need a person at the console |
 | `ps5_guest_ram` with real PS1, PSP and N64 save states; a cheat switched on in an emulator | Need a game that the owner has in an emulator. Tested with made-up states of each format |
 | `ps5_port_check` with a real PS3 or Xbox 360 game | No such game on the PC. The file formats are tested |
+| A hook written while a game thread is inside exactly those bytes | The retry for that moment has no console test. Provoking it means writing into running code until it hits: a mistake crashes the game. The bookkeeping is unit-tested, and 30 cycles on private pages passed |
+| ASLR on (firmware 14.xx with a kstuff that leaves it on), and a kstuff without debug registers | No 14.xx console. The daemon reads the real address and no longer falls back to `0x400000`; the address code is unit-tested. Whether hardware watchpoints work there is not known |
 | Anything on a firmware other than 13.60, or a third game | One console. Outside testers are needed (row 13) |
 
 ## Rules that stay

@@ -30,6 +30,7 @@ A daemon on the console (REST :9500, FTP :1337) and an MCP server on the PC with
 | A PS1, PS2, PS3, PSP, N64 or other old game on the PS5: play, set up, too slow, mod or cheat | **`references/emulators.md`**: the PS5 itself runs only PS4 and PS5 titles. Which emulator, folders, settings, patch formats, links |
 | A port to the PS5 (from PS1, PS2, PS3, PS4, Xbox 360, N64, PC ...), 60 fps, frame generation | **`references/porting.md` first**: the way, the tools for each console, speed, mods. Then the section you need in `references/consoles.md` and `references/ps5-target.md` |
 | Something fails | `references/troubleshooting.md` |
+| A cheat, launcher or patch finds zeros or other bytes, or works only on some firmwares | Look at `image_base` first: not `0x400000` = ASLR is on. `references/ps5-target.md`, "ASLR and kstuff" |
 | You do not know how | Look it up (web, the project's README), check it, and write it to the docs of the user's project with its source: `references/porting.md`, "Learn what is missing" |
 
 Once per session run `python scripts/update_check.py`. It looks at GitHub at most once a day for a new release, new rules and new or changed knowledge pages (`references/`), and changes nothing.
@@ -43,7 +44,7 @@ The complete manual is `AI_AGENT_GUIDE.md` in the root of the repository or plug
 ## 3. Install the daemon on the console
 
 - The user wants to work on the console and the daemon does not answer: call `ps5_install_daemon` with the console's `firmware` (ask once). It downloads the newest release, checks its SHA-256, sends the right ELF and waits up to 2 minutes. Without the tool, in a clone: `python host/ps5_ai_bridge.py --host <PS5_IP> install-daemon --firmware <version>`.
-- The console must be jailbroken with elfldr and kstuff loaded. `E_LOADER_UNREACHABLE`: tell the user what is missing.
+- The console must be jailbroken with elfldr and kstuff loaded. `E_LOADER_UNREACHABLE`: tell the user what is missing. Firmware 14.xx: which kstuff matters (ASLR), `references/ps5-target.md`, "ASLR and kstuff".
 - On a new console the PIN appears in a notification on the PS5: ask the user for it.
 - **Which ELF is decided for you.** A firmware in the project's compatibility table, or one that passed the check here before, gets the normal ELF in every release and is never checked again. Any other firmware gets the tester ELF first:
   1. Start any installed game (`ps5_apps_list`, `ps5_console_control`; one is already open: leave it), wait 30 seconds, call `ps5_install_daemon` again with the same firmware.
@@ -71,6 +72,8 @@ The complete manual is `AI_AGENT_GUIDE.md` in the root of the repository or plug
 - **Restart a game with `ps5_game_restart`**: it keeps the crash report, closes, waits, launches, watches and takes a picture. Register the game's own log once (`POST /crash/logs {title_id, paths}`) and it is copied at every crash and before every start; otherwise copy it yourself, the next start overwrites most logs.
 - **The kernel log is recorded by itself** before risky tools (`ps5_klog_record status` names the file). After the whole console went down: read it first (`ps5_klog_record read`), say what the last lines show, and do not repeat the step that came before it unchanged. Daemon older than 1.3.3 or another bridge: start it yourself.
 - `closed_by_daemon` in `GET /console/status` is you closing the game, not a crash.
+- Keep code addresses as offsets (`is_rva: true`, `address - image_base`), never as absolute numbers: with ASLR on the game is not at `0x400000`.
+- **The user wants to do it by hand or watch:** the WebUI on `http://<PS5_IP>:9500/` has games, scanner, saved values, hooks, patches, files, logs and a controller. Same daemon: do not scan at the same time.
 - Plugins work on PS4 (`CUSA*`) and PS5 (`PPSA*`) titles.
 
 ## 5. Work without stopping
@@ -82,6 +85,7 @@ The complete manual is `AI_AGENT_GUIDE.md` in the root of the repository or plug
 - **Act, do not ponder.** You know enough for a test on the console: run it, it answers faster than thinking. Two ways look equal: take the one that is easier to undo and say which.
 - **Do not test again what already passed.** Keep a list of what was tested, with the build and the result, and read it before you plan a run.
 - Prefer one run that answers several questions over several runs. Before a run write down what you expect to see.
+- **Messages on the TV:** `ps5_console_control {action: "toast", msg}` shows a short text over the game. Use it when the person at the console has to know or do something (a long test is finished, press PS, start a game), in at most two short lines. Not for every step, and never with the address, the PIN or other private data.
 - The user is there: say in one line what you are about to do on the console, and what they will see. A step takes over a minute: say what it waits for. Asked "what is happening?": answer first, then go on.
 - The user plays or downloads something on the console: do not close the game, replace the daemon or take the controller.
 - Finished building is not finished: send it, run it, look at it. And tell the user exactly which build is on the console.

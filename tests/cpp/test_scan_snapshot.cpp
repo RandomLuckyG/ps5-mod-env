@@ -263,6 +263,16 @@ static void test_time_limit_cancel_progress() {
 }
 
 int main() {
+    {
+        std::string err;
+        CHECK(scan_args_ok("exact", "u32", "100", "0", false, err) && scan_args_ok("exact", "u64", "0x1F", "", false, err));
+        CHECK(scan_args_ok("range", "f32", "1.5", "2e3", false, err) && !scan_args_ok("range", "f32", "1.5", "", false, err));
+        CHECK(!scan_args_ok("exact", "u32", "abc", "0", false, err) && !scan_args_ok("exact", "u32", "1,5", "0", false, err));
+        CHECK(!scan_args_ok("exact", "u32", "", "0", false, err) && !scan_args_ok("exact", "f32", "nan", "0", false, err));
+        CHECK(!scan_args_ok("exact", "int", "1", "0", true, err) && !scan_args_ok("exakt", "u32", "1", "0", true, err));
+        CHECK(!scan_args_ok("changed", "u32", "0", "0", false, err) && scan_args_ok("changed", "u32", "", "", true, err));
+        CHECK(scan_args_ok("unknown", "u8", "", "", false, err));
+    }
     test_range_set();
     test_time_limit_cancel_progress();
     test_basic_flow();

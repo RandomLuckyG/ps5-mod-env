@@ -2,12 +2,30 @@
 
 ## WebUI
 
-The Console tab has a virtual controller panel (open, close, D-pad, face buttons, L1/R1, Options, Create) and the Home tab a "Take screenshot" button that presses Create on it. The Patches tab lists the XML patches of the running game with tick boxes (the selection is remembered).
+Open `http://<PS5_IP>:9500/` in a browser and enter the PIN. Everything runs from the console itself; nothing is loaded from the internet.
 
-New in 1.2.0: the Patches & Plugins page has cards for file redirects (VFS) and plugin hooks, and the Logs page shows the last crash report with its fault address.
+| Page | What you do there |
+|---|---|
+| Home | Start a game from its icon, temperatures and memory over time, screenshot, self-test |
+| Scanner | Find a value (known, or unknown with Increased / Decreased), find a byte pattern. **Who writes it?** shows the code behind a value, **Save** puts it on your list |
+| Memory | Your saved values for this game, read live; viewer, structure, write, freeze |
+| Code | Make a function return a fixed value, see which code touches an address, modules and threads |
+| Patches & Plugins | New patch with a 5-second test, XML patches with tick boxes, mod packages, plugins |
+| Files | Browse, view, upload, download, delete (writing only under `/data` and `/mnt/usb0`) |
+| Console | Controller, macros, saves, packages, message on the TV, storage, power |
+| Logs | Firmware check, crash reports, live log |
 
-![Patches and plugins page with the VFS and plugin hooks cards](webui-mods.png)
-![Logs page with the last crash report](webui-logs.png)
+**The controller** is drawn on the Console page. On every other page the button **Controller** at the top lets it float in the corner, so you can change a value in the game while you scan. Press its buttons, drag the sticks, or tick "Control it with the keyboard". Cross on "New Game" can overwrite a save: look at the TV first.
+
+![The scanner with the floating controller](webui-controller.png)
+![Saved values and the memory viewer](webui-memory.png)
+![The Files page](webui-files.png)
+![Patches and plugins](webui-mods.png)
+![Logs](webui-logs.png)
+
+- **Saved values** are kept in the browser. A value inside the game's image is stored as an offset and works after a restart; a value on the heap belongs to the running game only. Export writes the first kind to a file for somebody else.
+- **Who writes it?** waits 10 seconds. The CPU stops after the access, so the instruction you want ends right before the offset shown.
+- **Screenshots in HDR** are JPEG XR files, which browsers cannot show. The page offers the file; the MCP tools on the PC convert it.
 
 ## XML patches (PS Patch System / GoldHEN / VI-Patch format)
 

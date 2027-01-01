@@ -13,30 +13,19 @@ Rules for console work: never write the console IP or PIN to a file; deploy exac
 - The README stays short (what it is, install, main limits); the rest goes to `docs/`. Do not move anything to the GitHub wiki: it is a separate repository and AI agents that scan the project would not see it.
 
 ## START HERE (when the owner says "continue the todo")
-State on 2027-01-01: **1.3.3 beta is finished on the branch `fixes-1.3.3` and not released**; the owner decides when. `main` and the last release are 1.3.2 beta. Release: merge, tag `v1.3.3-beta`, both ELF files (`build/r133/`, built from this source) and their SHA-256, the date in the CHANGELOG, this line.
+State on 2027-01-01: **1.3.3 beta is released** (`v1.3.3-beta`) and `main` has all of it. New work starts on a new branch.
 Build: MSYS2, `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk-1442` (source ca939c8), `MSYSTEM=UCRT64`, PATH with `/ucrt64/bin`, a clean `OBJ_DIR`.
 Look at a screenshot before every Cross: it once started a new game in Storm Boy.
 
 Two problems of 1.3.1, each seen once, cause not proven: the whole console went down while a daemon was being replaced, and a daemon lost its capabilities. 1.3.2 puts all kernel access behind one lock and does not exit inside it; neither was seen again.
 
-**Ready for the release of 1.3.3?** (2027-01-01; delete this list after the release)
-- [x] ps5-payload-sdk is the newest source (`tools/sdk_check.py`)
-- [x] Both ELF files were built a second time from a clean folder: the same code, only the 16 bytes of the build id differ
-- [x] Normal ELF on the console: `compat_check` without a failure on a PS4 and a PS5 title
-- [x] All tests on the PC (`tests/run_all.py`), the sanitizer run, ruff
-- [x] Tester ELF on the console with a PS4 game: 24 of 24
-- [x] Release notes (`RELEASE_NOTES.md`) and `SHA256SUMS.txt` in `build/r133/`
-- [ ] Yes from the owner, then: date in the CHANGELOG, merge to `main`, CI green, tag and release
-
 Waiting for a yes from the owner (ask together, at the end):
 - [ ] `version` in `plugin.json`: without it every commit on `main` is an update; with it users get one only when the number goes up, so it must be raised in every release.
 
-Code review (2027-01-01): read completely: pad, macros, `/watch`, login, HTTP and binary server, FTP, path checks, settings, all request handlers, the bridge's tools and server loop. What it found is in the CHANGELOG under 1.3.3.
+Code review (2027-01-01): all of it was read: pad, macros, `/watch`, login, servers, FTP, path checks, settings, request handlers, memory, hooks, debugger, patches, plugins, file redirects, the WebUI and the bridge. What it found is in the CHANGELOG under 1.3.3.
 
 ## The agent can do these alone
-- [ ] Not read line by line yet: `mem_engine.cpp` (hooks, debugger), `injector.cpp`, `plugin_service.cpp`, `vfs_apply.cpp`, `webui.hpp`.
-- [ ] One recorded demo on an offline game, driven by the agent: find a value, patch it, XML patch that works.
-- [ ] A thread that really runs inside the bytes of a hook at the moment of the write (the retry path of the stopped-thread write) has no console test; the bookkeeping is unit-tested and 30 cycles on private pages passed.
+Nothing open.
 
 ## Needs the owner at the console
 Why not tested yet: each of these needs a hand on the real controller, on the network, or a game to play.
@@ -50,6 +39,7 @@ Why not yet: one console, one firmware, no second version of the same game and n
 - [ ] `ps5_port_check` against a real PS3 and Xbox 360 game. Real homebrew for PS1, PS2, PSP, N64 and a PS3 package are recognized (2027-01-01).
 - [ ] Stabilisation release: stop adding features for a while, run the tester ELF with 3-5 outside testers on other firmwares and games (the owner organizes the testers), fix what they find, then release.
 - [ ] 3-5 outside testers with other firmwares and games (all verification is firmware 13.60, one console).
+- [ ] Firmware 14.xx with a kstuff that leaves ASLR on, and with one that turns it off: the line "ASLR of the game" of the firmware check, and whether hardware watchpoints work there.
 - [ ] Patch porting on a real pair of dumps (two versions of one title; today only synthetic data).
 - [ ] Watch the issues for reports of a console crash with 1.3.2 and 1.3.3 beta, and for `"repairs"` above 0 in `GET /daemon/creds`.
 
@@ -67,6 +57,7 @@ Decision of the owner (2027-01-01): these wait until everything else is done. On
 - [ ] Plugin hooks: install 64 hooks on Stormboy and remove them (LIMITATIONS 3). *Why not yet:* 128 writes into the code of a running game, and nobody needs 64 hooks today.
 - [ ] Snapshot scan with a cap larger than 64 MB. *Why not yet:* hundreds of MB through the kernel path that stalled before.
 - [ ] A daemon killed in the middle of a large mod copy. *Why not yet:* the console went down once while a daemon was replaced; the recovery is unit-tested.
+- [ ] A thread that really runs inside the bytes of a hook at the moment of the write (the retry path of the stopped-thread write). *Why not yet:* it means writing into running code until it hits; a mistake crashes the game. The bookkeeping is unit-tested and 30 cycles on private pages passed.
 - [ ] Anything that reads DEVICE memory (`allow_device`), also faster bulk reads (LIMITATIONS 5) and reading an emulator's memory live. *Why not yet:* such reads have hung the console.
 
 ## Unexplained, watch for it

@@ -2,7 +2,7 @@
 
 What a port has to deal with on the console itself. **Tested** = run by this project on firmware 13.60. Everything else comes from the documentation of the named projects, read on 2027-01-01.
 
-**Contents:** Kinds of programs · The title folder · System facts · libc gaps · Memory · Graphics · Sound and input · Finding the slow part · 60 fps patch · Frame generation · Checklist
+**Contents:** Kinds of programs · The title folder · System facts · ASLR and kstuff · libc gaps · Memory · Graphics · Sound and input · Finding the slow part · 60 fps patch · Frame generation · Checklist
 
 ## Kinds of programs
 | Kind | Started by | Good for | Limits |
@@ -35,6 +35,33 @@ sce_module/libc.prx
 - **Files copied over FTP** may be readable but not writable for the game (`0x8002000d`, **tested**): let the title create what it writes to, or set the mode with `ps5_fs_chmod`.
 - **Deep folders:** creating a file nine folders below `/data` failed with `0x80020016` (**tested**).
 - Do not run code in a process that was only just created: the whole console went down in such a try (suspected, not proven).
+
+## ASLR and kstuff: where the game is loaded
+**ASLR** loads a program at another address at each start. Without it a game's `eboot.bin` is always at `0x400000`, and most cheats, trainers, launchers and patches are written for that address. On a jailbroken console it is **kstuff** that turns ASLR off for games. A kstuff that loads games fine can still leave ASLR on: these are two separate functions.
+
+**What went wrong on firmware 14.xx (December 2026).** A launcher that worked on 13.60 read `00 00 00 00` where the game's code should be, for users on 14.xx. The game ran, but somewhere else.
+- **Why:** up to 13.60 kstuff changes the load address with the CPU's debug registers and single steps in the kernel. On 14.xx the hypervisor does not hand that exception back to the kernel, so this way does not work, and a second one had to be written for 14.xx. The first 14.xx file, `kstuff-14xx.elf` of kstuff-ng v1.06 (2026-12-26), came without the ASLR part. The fix was merged one day later ([f4d9463](https://github.com/EchoStretch/kstuff-ng/commit/f4d9463a), "disable ASLR (0x400000) without DRs on 14.00-14.42").
+- **Why it looked like something else:** the kernel answers a read of an unmapped address with zeros and no error. "All zeros" means "nothing is there", not "the game changed".
+
+**Which kstuff** (read on 2027-01-01, not tested here on 14.xx):
+
+| Firmware | File |
+|---|---|
+| 13.60 and below | The `kstuff.elf` that works on this console. No reason to change it |
+| 14.00 to 14.42 | One that says ASLR is off for 14.xx: [kstuff-ng-p2k](https://github.com/Pharaoh2k/kstuff-ng-p2k/releases) 1.06.1 or newer (one file for 1.00 to 14.42), or a [kstuff-ng](https://github.com/EchoStretch/kstuff-ng/releases) release newer than v1.06. Not `kstuff-14xx.elf` of v1.06, and not kstuff-lite 1.11 (its list ends at 13.60) |
+
+Changing it: restart the console, jailbreak, load only the new kstuff, wait for its message "FPKG patch installed successfully", then the other payloads. Check autoloaders and mounters that carry a kstuff of their own: they load the old one again.
+
+**Recognize it in one call:** `image_base` in `GET /proc/active` (also in `ps5_snapshot`) while a game runs. `0x400000` = off. Anything else, and different after a restart of the game = ASLR is on. The firmware check writes the same as a line "ASLR of the game".
+
+**ps5-mod-env itself does not need ASLR off.** It asks the kernel for the real address each time; offsets (`is_rva`), XML patches, hooks and pattern scans follow it. It does need a kstuff for the firmware for remote calls, hooks, breakpoints, watchpoints and plugins. An absolute address that you saved is the thing that breaks: save `RVA = address - image_base`.
+
+**In your own launcher, plugin or port:**
+- Ask for the base: payload SDK `kernel_dynlib_handle(pid, "eboot.bin", &h)`, then `kernel_dynlib_mapbase_addr(pid, h)`. Live address = base + (address in the file - `0x400000`).
+- No base yet: wait. Never fall back to `0x400000`.
+- Compare the bytes at the target before you write, and log base, expected bytes and found bytes. That one line tells a wrong version (other bytes) from ASLR (zeros, or a base that is not `0x400000`).
+- A patch that contains absolute addresses (jump tables, `mov reg, imm64`, pointers) needs them moved too. Prefer code relative to `rip`.
+- Write in the README which kstuff you tested, with version and firmware. "kstuff" alone is not enough, and a firmware in its list does not mean that every function of it works there.
 
 ## libc gaps
 Functions that exist and then refuse or crash are worse than missing ones. Seen in titles: `access` refuses every path, `lstat` does not work, missing are `statvfs`, `posix_fallocate`, `utimensat`, `clock_nanosleep`, `getaddrinfo`, `memfd_create`, `open_memstream`, `regex`, `dladdr`. `mihawk-99/PS5_PayloadSDK` adds a platform library that fills them, with console tests for each statement. Without it: a file `shims.c` with your own versions, one function at a time, when the linker or a log asks for it.

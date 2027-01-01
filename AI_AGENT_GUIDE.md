@@ -59,6 +59,9 @@ WORKFLOW:
   - `ps5_investigate(addr, watch_ms=3000)`: reads memory (i32/f32/u64), arms a crash-safe DR0 watchpoint (returning GPRs + XMM0-XMM7 floats + 16 RIP bytes), disassembles locally, and annotates with symbol names.
   - `ps5_dissect_struct(addr, diff_prev=true)`: auto-classifies vtables/ptrs/f32/i32 or diffs changed offsets between two game states.
   - `ps5_scan_pointers` / `ps5_scan_pointer_chain`: finds static `eboot.bin+RVA` pointer chains.
+  - Keep code addresses as offsets (`is_rva: true`, `address - image_base`), never as absolute numbers: with ASLR on the game is not at `0x400000` (firmware 14.xx with an early kstuff). `image_base` is in `ps5_snapshot` and `GET /proc/active`; the daemon follows the real one everywhere. Background: `references/ps5-target.md` of the skill, "ASLR and kstuff".
+  - Refused before anything is written: a hook mode with a typing mistake, a hook or breakpoint outside of code, a hook over another one (`E_HOOK_EXISTS`), a watchpoint that is not aligned to its size, an unknown scan type or mode. One watchpoint or breakpoint call waits 120 seconds at most.
+  - The user can do most of this by hand in the WebUI (`http://<PS5_IP>:9500/`, pages in `docs/USAGE.md`): send them there when they want to look or play along. It uses the same daemon, so do not scan at the same time.
   - `ps5_debug_threads`, `ps5_debug_backtrace`, `ps5_debug_breakpoint`, `ps5_debug_control`: full live game debugger.
   - `ps5_apps_list`, `ps5_console_control`, `ps5_pkg_install`, `ps5_send_payload`: full console lifecycle & multi-port payload deployment (`9021`/`9020`/`9022`/`9023`). `ps5_pkg_install` takes a path under `/data/` or `/mnt/usb0/` and installs through the console's own installer; watch `[PlayGoCore]` / `BGFT Task` lines in the klog for the result.
   - `ps5_ftp_transfer` (put/get) and `ps5_ftp_progress`: move big files (PKGs, dumps) over FTP; `ps5_ftp_progress` reports bytes, percent, MB/s and ETA of a running transfer (large files take a while: poll every 10-20 s, do not retry).
@@ -73,6 +76,7 @@ WORKFLOW:
 
 VIRTUAL CONTROLLER:
 - One virtual pad, and it stays connected. The press and screenshot tools use it and connect one only when there is none. Never close and open it between steps. `ps5_pad_control status` shows what is connected; opening twice gives the same pad (`was_open: true`).
+- **Messages on the TV:** `ps5_console_control {action: "toast", msg}` shows a short text over the game. Use it when the person at the console has to know or do something (a long test is finished, press PS, start a game), in at most two short lines. Not for every step, and never with the address, the PIN or other private data.
 - `open` takes over: a message on the TV says so, and the user's pad is disconnected. Tell the user, do not ask them to switch it off. The user presses PS on it: they have it back, and your presses answer `E_USER_HAS_PAD`. Stop, say so, and use `again: true` only after they agree.
 - Presses change nothing: `ps5_pad_control reset` once (disconnects twice, opens again). Still nothing: the game must start with the pad connected: `ps5_game_restart`.
 - `owner` (any short name) keeps two clients apart: others get `E_BUSY`. Two scripts that press at the same time leave a game in a wrong menu.

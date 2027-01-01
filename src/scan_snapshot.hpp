@@ -8,12 +8,14 @@
 // (tests/cpp/test_scan_snapshot.cpp, also under ASan/UBSan).
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <initializer_list>
 #include <string>
 #include <utility>
 #include <vector>
@@ -85,6 +87,28 @@ inline uint64_t clamp_cap(uint64_t requested, uint64_t free_bytes, uint64_t rese
 
 inline bool is_snapshot_file_name(const std::string& n) {
     return n == "snapshot.bin" || (n.size() > 5 && n.compare(0, 9, "snapshot.") == 0 && n.compare(n.size() - 4, 4, ".tmp") == 0);
+}
+
+// Checked before a scan: a wrong word would be read as another scan, a wrong number as 0.
+inline bool scan_args_ok(const std::string& mode, const std::string& type, const std::string& a, const std::string& b, bool has_previous, std::string& err) {
+    auto any = [](const std::string& s, std::initializer_list<const char*> l) { for (const char* x : l) if (s == x) return true; return false; };
+    auto number = [](const std::string& s) { char* end = nullptr; const double v = strtod(s.c_str(), &end); return !s.empty() && *end == '\0' && v == v; };
+    if (!any(type, {"u8", "i8", "u16", "i16", "u32", "i32", "f32", "u64", "i64", "f64"})) {
+        err = "type is u8, i8, u16, i16, u32, i32, f32, u64, i64 or f64";
+        return false;
+    }
+    if (any(mode, {"changed", "unchanged", "increased", "decreased", "diff"})) {
+        if (!has_previous) err = "nothing to compare with: start with mode unknown or exact, same type and process";
+        return has_previous;
+    }
+    if (mode == "unknown") return true;
+    if (!any(mode, {"exact", "new_exact", "range"})) {
+        err = "mode is exact, new_exact, range, unknown, changed, unchanged, increased or decreased";
+        return false;
+    }
+    if (!number(a)) { err = "value is not a number: " + a.substr(0, 40); return false; }
+    if (mode == "range" && !number(b)) { err = "value_max is not a number: " + b.substr(0, 40); return false; }
+    return true;
 }
 
 struct Stats {

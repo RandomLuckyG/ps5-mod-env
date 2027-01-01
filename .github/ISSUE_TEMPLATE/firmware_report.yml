@@ -24,7 +24,7 @@ body:
   - type: input
     id: kstuff
     attributes:
-      label: kstuff version
+      label: kstuff file and version
       description: The file name and release you loaded (needed for remote calls, hooks and plugin injection)
     validations:
       required: true
