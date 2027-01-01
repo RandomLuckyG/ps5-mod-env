@@ -30,6 +30,7 @@ Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title. Built wi
 ### Fixed
 - Closing a game through the daemon wrote a crash report and switched the automatic loading of patches and plugins off.
 - A screenshot without a new picture returned an old one without saying so (`ps5_grab_screenshot`). It is now `E_NO_NEW_CAPTURE`.
+- The skill's daily look at GitHub compared only three files. It now covers every knowledge page and finds new ones.
 - `/pad/diag` left its virtual device connected, and a client that gave up during a slow open got a second controller.
 
 ## [1.3.2] - 2026-12-31 (beta)

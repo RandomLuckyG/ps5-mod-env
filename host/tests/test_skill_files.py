@@ -90,6 +90,18 @@ class UpdateCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(self.run_check(Path(d) / "last", get)["status"], "same")
 
+    def test_every_page_is_compared_and_a_new_page_is_found(self):
+        def get(url):
+            if url == upd.PAGES:
+                return json.dumps([{"name": "switch.md"}, {"name": "porting.md"}, {"name": "../evil.md"}])
+            if url.endswith("switch.md"):
+                return "# A new console\n\nText.\n"
+            return self.published("- New tool.\n" if url.endswith("porting.md") else "")(url)
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_check(Path(d) / "last", get)
+        self.assertEqual([f.rsplit("/", 1)[1] for f in r["changed_files"]], ["porting.md", "switch.md"])
+        self.assertIn("(new page, 3 lines) A new console", r["new_lines"])
+
     def test_offline_is_not_remembered(self):
         def down(url):
             raise OSError("no network")
