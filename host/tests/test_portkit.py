@@ -55,6 +55,12 @@ class Check(unittest.TestCase):
             self.assertEqual(got, route, what)
             self.assertIn(route, portkit.ROUTES)
         self.assertEqual(portkit.program_kind(elf(62, etype=1)), ("", ""))
+        packed = bytearray(elf(8).ljust(portkit.HEAD, b"\0"))             # packed homebrew: no flags, starts in the 32 MB
+        packed[24:28], packed[36:40] = (0x1D0001C).to_bytes(4, "little"), bytes(4)
+        self.assertEqual(portkit.program_kind(bytes(packed))[1], "ps2")
+        packed[36:40] = (0x50001007).to_bytes(4, "little")                 # a Linux program
+        self.assertEqual(portkit.program_kind(bytes(packed))[1], "")
+        self.assertEqual(portkit.program_kind(b"\x7fPKG\x80\0\0\x01".ljust(portkit.HEAD, b"\0"))[1], "ps3")
         self.assertEqual(portkit.program_kind(b"hello"), ("", ""))
 
     def test_discs(self):
@@ -64,7 +70,8 @@ class Check(unittest.TestCase):
             d[0x12000:0x12000 + len(text)] = text
             return bytes(d)
         for data, route in ((iso(0x8000, text=b"BOOT2 = cdrom0:\\SLUS_000.00;1"), "ps2"), (iso(0x9318, text=b"BOOT = cdrom:\\SLUS_000.00;1"), "ps1"),
-                            (iso(0x8000, b"PSP GAME   "), "psp"), (bytes(0x10000) + b"MICROSOFT*XBOX*MEDIA", "xbox360"), (iso(0x8000, b"WINDOWS"), "")):
+                            (iso(0x8000, b"PSP GAME   "), "psp"), (bytes(0x10000) + b"MICROSOFT*XBOX*MEDIA", "xbox360"), (iso(0x8000, b"WINDOWS"), ""),
+                            (iso(0x9318, b"HOMEBREW").replace(bytes(40), b"Licensed  by          Sony Computer Ente", 1), "ps1")):
             self.put("a.iso", data)
             self.assertEqual(portkit.disc_kind(self.dir / "a.iso")[1], route)
 

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
 #include <time.h>
 #include <unistd.h>
 #include <pthread.h>
@@ -177,10 +178,47 @@ inline bool base64_decode(const std::string& in, std::vector<uint8_t>& out) {
     return true;
 }
 
+// Length of the UTF-8 character at s[i], 0 when the bytes are not valid UTF-8.
+inline size_t utf8_len(const std::string& s, size_t i) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    const size_t n = c < 0x80 ? 1 : (c >= 0xC2 && c <= 0xDF) ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c >= 0xF0 && c <= 0xF4) ? 4 : 0;
+    if (n == 0 || i + n > s.size()) return 0;
+    for (size_t k = 1; k < n; ++k) {
+        if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return 0;
+    }
+    if (n > 2) {
+        const unsigned char d = static_cast<unsigned char>(s[i + 1]);
+        if ((c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F) || (c == 0xF0 && d < 0x90) || (c == 0xF4 && d > 0x8F)) return 0;
+    }
+    return n;
+}
+
+inline void utf8_append(std::string& out, uint32_t cp) {
+    if (cp < 0x80) { out.push_back(static_cast<char>(cp)); return; }
+    if (cp < 0x800) out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+    else {
+        if (cp < 0x10000) out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        else {
+            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        }
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+    }
+    out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+}
+
+// Text from game memory or a cut log line can hold any bytes: what is not UTF-8 becomes U+FFFD, the answer stays valid JSON.
 inline std::string json_escape(const std::string& s) {
     std::string out;
     out.reserve(s.size() + 8);
-    for (unsigned char c : s) {
+    for (size_t i = 0; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c >= 0x80) {
+            const size_t n = utf8_len(s, i);
+            if (n) { out.append(s, i, n); i += n - 1; }
+            else out += "\\ufffd";
+            continue;
+        }
         switch (c) {
             case '"':  out += "\\\""; break;
             case '\\': out += "\\\\"; break;
@@ -204,6 +242,14 @@ inline std::string json_escape(const std::string& s) {
 
 inline std::string json_str(const std::string& s) {
     return "\"" + json_escape(s) + "\"";
+}
+
+// NaN and infinity do not exist in JSON: they are written as null.
+inline std::string json_float(double v, int digits = 7) {
+    if (!isfinite(v)) return "null";
+    char buf[48];
+    snprintf(buf, sizeof(buf), "%.*g", digits, v);
+    return buf;
 }
 
 // "755" / "0644" -> permission bits; setuid, setgid and sticky are refused.
@@ -276,6 +322,15 @@ struct JsonVal {
         char buf[40];
         snprintf(buf, sizeof(buf), "%.17g", v->nval);
         return buf;
+    }
+    // The value itself as a number or as text ("0x1F00"), for lists. False when it is neither.
+    bool as_u64(uint64_t& out) const {
+        if (type == Number) { out = static_cast<uint64_t>(ival); return true; }
+        if (type == Bool) { out = bval ? 1 : 0; return true; }
+        if (type != String || sval.empty()) return false;
+        char* end = nullptr;
+        out = sval[0] == '-' ? static_cast<uint64_t>(strtoll(sval.c_str(), &end, 0)) : strtoull(sval.c_str(), &end, 0);
+        return end != sval.c_str() && *end == '\0';
     }
     int64_t i64(const std::string& k, int64_t def = 0) const {
         const JsonVal* v = get(k);
@@ -386,13 +441,17 @@ private:
                     case 'u': {
                         if (pos_ + 4 > s_.size()) return false;
                         uint32_t cp = 0;
-                        for (int i = 0; i < 4; ++i) {
-                            int n = hex_nibble(s_[pos_++]);
-                            if (n < 0) return false;
-                            cp = (cp << 4) | static_cast<uint32_t>(n);
+                        if (!parse_hex4(cp)) return false;
+                        // Characters above U+FFFF come as two halves
+                        if (cp >= 0xD800 && cp <= 0xDBFF && pos_ + 6 <= s_.size() && s_[pos_] == '\\' && s_[pos_ + 1] == 'u') {
+                            const size_t back = pos_;
+                            uint32_t low = 0;
+                            pos_ += 2;
+                            if (!parse_hex4(low)) return false;
+                            if (low >= 0xDC00 && low <= 0xDFFF) cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                            else pos_ = back;
                         }
-                        if (cp < 0x80) out.push_back(static_cast<char>(cp));
-                        else out.push_back('?');
+                        utf8_append(out, cp >= 0xD800 && cp <= 0xDFFF ? 0xFFFD : cp);
                         break;
                     }
                     default: out.push_back(e); break;
@@ -402,6 +461,16 @@ private:
             }
         }
         return false;
+    }
+
+    bool parse_hex4(uint32_t& cp) {
+        cp = 0;
+        for (int i = 0; i < 4; ++i) {
+            int n = hex_nibble(s_[pos_++]);
+            if (n < 0) return false;
+            cp = (cp << 4) | static_cast<uint32_t>(n);
+        }
+        return true;
     }
 
     bool parse_num(JsonVal& out) {

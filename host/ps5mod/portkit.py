@@ -134,15 +134,21 @@ def program_kind(head: bytes, name: str = "") -> Tuple[str, str]:
             flags = struct.unpack_from(big + "I", head, 36)[0]
             if etype == 0xFFA0 or flags & 0x00FF0000 == 0x00A20000:
                 return "PSP program", "psp"
-            return ("PS2 program", "ps2") if flags & 0x00FF0000 == 0x00920000 else ("ELF program (MIPS)", "")
+            if flags & 0x00FF0000 == 0x00920000:
+                return "PS2 program", "ps2"
+            entry = struct.unpack_from(big + "I", head, 24)[0]
+            # Packed PS2 programs have no flags; they start inside the 32 MB of the console. Linux programs always have flags.
+            return ("PS2 program (packed)", "ps2") if big == "<" and not flags and 0x80000 <= entry < 0x2000000 else ("ELF program (MIPS)", "")
         if number == 21 or number == 23:
             return f"PS3 program (ELF, {machine})", "ps3"
         return f"ELF program ({machine})", {"x64": "linux-x64", "x86": "pc-x86", "ARM": "arm", "ARM64": "arm"}.get(machine, "")
     if head[:4] == b"SCE\0":
         return ("PS3 program (encrypted)", "ps3") if head[4:8] == b"\0\0\0\x02" else ("PS Vita program", "arm")
+    if head[:4] == b"\x7fPKG" and head[6:8] == b"\0\x01":
+        return "PS3 package", "ps3"
     fixed = ((b"XEX2", "Xbox 360 program", "xbox360"), (b"XEX1", "Xbox 360 program", "xbox360"), (b"CON ", "Xbox 360 package", "xbox360"),
              (b"LIVE", "Xbox 360 package", "xbox360"), (b"PIRS", "Xbox 360 package", "xbox360"), (b"XBEH", "original Xbox program", "xbox"),
-             (b"PS-X EXE", "PS1 program", "ps1"), (b"\0PBP", "PSP package (can hold a PS1 game)", "psp"), (b"\x7fPKG", "PS3, PSP or Vita package", ""),
+             (b"PS-X EXE", "PS1 program", "ps1"), (b"\0PBP", "PSP package (can hold a PS1 game)", "psp"), (b"\x7fPKG", "PSP or Vita package", ""),
              (b"\x7fCNT", "PS4 package", "ps4"), (b"\x7fFIH", "PS5 package", "ps5"), (b"NSO0", "Switch program", "arm"), (b"\0asm", "WebAssembly", "wasm"),
              (b"\x80\x37\x12\x40", "N64 cartridge", "n64"), (b"\x37\x80\x40\x12", "N64 cartridge", "n64"), (b"\x40\x12\x37\x80", "N64 cartridge", "n64"))
     for magic, what, route in fixed:
@@ -175,10 +181,10 @@ def disc_kind(path: Path) -> Tuple[str, str]:
                 continue
             if volume[8:19] == b"PSP GAME   ":
                 return "PSP disc", "psp"
-            if volume[8:19] != b"PLAYSTATION":
-                return "", ""
             fh.seek(0)
             begin = fh.read(8 * 1024 * 1024)
+            if volume[8:19] != b"PLAYSTATION":                 # homebrew discs name another system, the licence sector stays
+                return ("PS1 disc", "ps1") if re.search(rb"Licensed\s+by\s+Sony Computer Ente", begin[:16 * 2352]) else ("", "")
             if b"BOOT2" in begin:
                 return "PS2 disc", "ps2"
             if re.search(rb"BOOT\s*=\s*cdrom", begin) or step == 2352:

@@ -2,6 +2,8 @@
 
 You do the port; ps5-mod-env is the workbench. **From any console or the PC, always to the PS5.** Looked up 2027-01-01. Only what is marked **tested** was run by this project on a console (firmware 13.60); the rest is what the named projects say about themselves. Things move fast here: see "Learn what is missing".
 
+**Only want to play or mod the old game on the PS5?** An emulator is the quick way: `emulators.md`.
+
 **More depth, read when you get there:** `consoles.md` (each old console: hardware, tools, traps) and `ps5-target.md` (the PS5: title folder, libc gaps, memory, Vulkan, finding the slow part, 60 fps, checklist).
 
 ## The path

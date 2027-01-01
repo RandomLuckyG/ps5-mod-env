@@ -470,9 +470,7 @@ std::string MemEngine::dissect_struct_json(pid_t pid, uint64_t addr, size_t size
                    ",\"old_i32\":" + std::to_string(old_i) +
                    ",\"new_i32\":" + std::to_string(new_i);
             if (isfinite(old_f) && isfinite(new_f) && fabs(new_f) < 1e7f) {
-                char fb[64];
-                snprintf(fb, sizeof(fb), ",\"old_f32\":%.4f,\"new_f32\":%.4f", old_f, new_f);
-                arr += fb;
+                arr += ",\"old_f32\":" + json_float(old_f) + ",\"new_f32\":" + json_float(new_f);
             }
             arr += "}";
         }
@@ -606,7 +604,28 @@ bool MemEngine::address_in_device_vma(pid_t pid, uint64_t addr, uint64_t len) co
     return false;
 }
 
+// False when the first or the last byte of the range is not mapped; true when the map itself cannot be read.
+bool MemEngine::range_mapped(pid_t pid, uint64_t addr, size_t len) const {
+    bool first = false, last = false;
+    const auto vmas = get_vm_map(pid);
+    for (const auto& v : vmas) {
+        first = first || (addr >= v.start && addr < v.end);
+        last = last || (addr + len - 1 >= v.start && addr + len - 1 < v.end);
+    }
+    return vmas.empty() || (first && last);
+}
+
+// The kernel answers a read of an address that is not mapped with success and zeros (seen on 13.60). Only such a result is
+// checked against the memory map, so normal reads cost nothing. Scans walk the map itself and need no check.
 bool MemEngine::read_mem(pid_t pid, uint64_t addr, void* out, size_t len, std::string& err) const {
+    if (!read_mem_raw(pid, addr, out, len, err)) return false;
+    const uint8_t* p = static_cast<const uint8_t*>(out);
+    if (len == 0 || g_scan_no_fallback || p[0] != 0 || memcmp(p, p + 1, len - 1) != 0 || range_mapped(pid, addr, len)) return true;
+    err = "Nothing is mapped at " + hex_u64(addr) + " (" + std::to_string(len) + " bytes)";
+    return false;
+}
+
+bool MemEngine::read_mem_raw(pid_t pid, uint64_t addr, void* out, size_t len, std::string& err) const {
     if (len == 0) return true;
     if (!g_device_reads_ok && address_in_device_vma(pid, addr, len)) {
         err = "Refused: " + hex_u64(addr) + " is in a direct-memory (device) mapping; reading it can hang the console. "
@@ -738,6 +757,11 @@ bool MemEngine::write_mem(pid_t pid, uint64_t addr, const void* data, size_t len
         return false;
     }
     if (!SafetyGuard::instance().check_process_write_allowed(pid, pi.comm, pi.title_id, err_code, err_hint)) {
+        return false;
+    }
+    if (len && !range_mapped(pid, addr, len)) {
+        err_code = "E_MEM_WRITE";
+        err_hint = "Nothing is mapped at " + hex_u64(addr) + " (" + std::to_string(len) + " bytes)";
         return false;
     }
     std::string bpath;
@@ -1967,9 +1991,7 @@ static std::string format_regs_json(const struct reg& r, const struct fpreg* fp,
             float fv = 0.0f;
             memcpy(&fv, fp->fpr_xacc[i], sizeof(float));
             if (i) j += ",";
-            char fb[24];
-            snprintf(fb, sizeof(fb), "%.4f", isfinite(fv) ? fv : 0.0f);
-            j += fb;
+            j += json_float(fv);
         }
         j += "]";
     }

@@ -136,6 +136,11 @@ bool handle_fs(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp)
                 return true;
             }
 
+            if (!S_ISREG(st.st_mode)) {   // opening a device can block
+                resp.status = 400;
+                resp.body = err_resp("E_INVALID_ARG", "Not a regular file: " + canon);
+                return true;
+            }
             int fd = open(canon.c_str(), O_RDONLY);
             if (fd < 0) {
                 resp.status = 500;

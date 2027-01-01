@@ -53,9 +53,7 @@ bool handle_watch(const HttpRequest& req, const JsonVal& jbody, HttpResponse& re
                    ",\"xmm_f32\":[";
             for (int xi = 0; xi < 8; ++xi) {
                 if (xi) arr += ",";
-                char fb[24];
-                snprintf(fb, sizeof(fb), "%.4f", hits[i].xmm_f32[xi]);
-                arr += fb;
+                arr += json_float(hits[i].xmm_f32[xi]);
             }
             arr += "]}";
         }

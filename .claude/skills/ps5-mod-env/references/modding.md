@@ -1,6 +1,6 @@
 # Making mods
 
-For PS4 and PS5 titles the steps are in `playbooks.md` (values, structs, hooks, plugins); older games and ports: `porting.md`, "Mods". This page is the choice of the kind of mod, the file tools, and what usually goes wrong. Tool list looked up 2027-01-01; only what is marked **tested** was run by this project on a console.
+For PS4 and PS5 titles the steps are in `playbooks.md` (values, structs, hooks, plugins); games in an emulator (`.pnach`, CwCheat, textures, your own cheat): `emulators.md`; ports: `porting.md`, "Mods". This page is the choice of the kind of mod, the file tools, and what usually goes wrong. Tool list looked up 2027-01-01; only what is marked **tested** was run by this project on a console.
 
 ## Choose the smallest kind that does it
 | Wanted | Kind | With |

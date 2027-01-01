@@ -1,7 +1,7 @@
 """Keeps the console's log on the PC, so that the last lines are still there when the whole console goes down (stdlib only).
 
-Once a second it asks GET /logs for the new lines and appends them to klog-<start>.txt, flushed at once. The very last lines
-before a sudden end can still be missing. A file can hold private details (game and account names): do not publish it unread.
+It asks GET /logs for the new lines and appends them to klog-<start>.txt, flushed at once. A daemon from 1.3.3 on answers as
+soon as there is a new line, an older one is asked once a second. The very last lines before a sudden end can still be missing. A file can hold private details (game and account names): do not publish it unread.
 The PIN and the console's address are replaced before a line is written.
 """
 
@@ -16,6 +16,8 @@ NOISE = "[SceShellCore] FMEM"
 OWN_FILE = re.compile(r"klog-\d{8}-\d{6}(-\d+)?\.txt")
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_FILES = 20
+WAIT_MS = 1000         # how long the daemon may wait for a new line
+PAUSE_S = 0.05         # between two such questions: a busy log comes in blocks, not line by line
 GIVE_UP_S = 30 * 60
 
 LOSS = {
@@ -52,6 +54,8 @@ class KlogRecorder:
         self.ended = ""
         self.last_status: Dict[str, Any] = {}
         self._status_at = self._lost_at = 0.0
+        self._newest = 0                                # latest id the daemon named
+        self.follows = False                            # the daemon waits for new lines itself
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -83,12 +87,17 @@ class KlogRecorder:
     def poll(self) -> bool:
         """True when the daemon answered."""
         since = max(0, self.last["id"] - 1) if self.last else 0     # the last known line comes again: is it still the same log?
-        r = self.client.request_json("GET", "/logs", params={"since_id": since, "source": "all", "tail": 2048}, timeout=4)
+        params: Dict[str, Any] = {"since_id": since, "source": "all", "tail": 2048}
+        if self._newest and not self.failures:
+            params.update(after=self._newest, wait_ms=WAIT_MS)
+        r = self.client.request_json("GET", "/logs", params=params, timeout=4)
         if self.file is None:
             self._new_part("recording started")
         if not r.get("ok"):
             self._failed(str(r.get("hint") or r.get("code")))
+            self._newest, self.follows = 0, False
             return False
+        self._newest, self.follows = int(r["data"].get("latest_id") or 0), bool(r["data"].get("waited"))
         entries: List[Dict[str, Any]] = r["data"].get("entries") or []
         if self.failures:
             self._write(f"--- the daemon answers again after {self.failures} failed requests ---")
@@ -146,6 +155,9 @@ class KlogRecorder:
             elif self.failures and self._lost_at and time.time() - self._lost_at > GIVE_UP_S:
                 self.ended = "stopped: no answer for 30 minutes"
                 return
+            if ok and self.follows:
+                self._stop.wait(min(PAUSE_S, self.interval))
+                continue
             self._stop.wait(self.interval if self.failures < 5 else max(self.interval, min(5.0, self.interval * 5)))
 
     def start(self) -> None:

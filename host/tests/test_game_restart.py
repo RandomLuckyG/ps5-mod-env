@@ -28,6 +28,11 @@ class Console:
         elif path == "/console/launch":
             self.title = body["title_id"]
         elif path == "/watch":
+            if self.event == "again":
+                self.event = "timeout"
+                return {"ok": True, "code": "E_OK", "data": {"event": "exit", "reason": "exit", "crash": None, "status": {}}}
+            if self.event == "exit":
+                self.title = ""
             d = {"event": self.event, "reason": "crash" if self.event == "crash" else "", "crash": None, "status": {}}
         return {"ok": True, "code": "E_OK", "data": d}
 
@@ -59,6 +64,11 @@ class Restart(unittest.TestCase):
         self.assertEqual(self.run_it(con)["code"], "E_GAME_RUNNING")
         self.assertEqual(con.sent, ["/console/status"])
         self.assertTrue(self.run_it(con, close_other=True)["ok"])
+
+    def test_title_that_starts_itself_again(self):
+        r = self.run_it(Console(event="again"))
+        self.assertEqual((r["code"], r["data"]["event"], r["data"]["started_itself_again"]), ("E_OK", "running", 1))
+        self.assertEqual(self.run_it(Console(event="exit"))["code"], "E_GAME_ENDED")
 
     def test_crash_is_not_ok(self):
         con = Console(event="crash")

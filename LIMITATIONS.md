@@ -14,7 +14,7 @@ Status words: **by design** (will not change), **not possible** (explained), **u
 | 4 | VFS redirects only affect files the game has not opened yet; the hook goes in within seconds of the start; at most 8 redirects; one game at a time | partial, opt-in | Starting the game suspended so the hook is in place before the first `open`. This setup (elfldr + kstuff) does not offer it. |
 | 5 | Direct (DEVICE) memory: about 5 KB/s, 1 MiB per call | partial | One larger request per page instead of 4 KB per file round trip. |
 | 6 | A DEVICE page whose read really stalls was never met | untested | Only the host timeout path ran on a console (no plugin answering). A stalled read would hang only the plugin thread until the game closes; the host never retries. |
-| 7 | Image cache: a writable+executable (RWX) block counts as code; a dump taken while the game is loading may be incomplete | partial | Compare a dump taken during loading with a later one. Live scans of images over 32 MB stay refused on purpose (the PC cache is the way). |
+| 7 | Image cache: a writable+executable (RWX) block counts as code; a dump taken while a large game is loading may be incomplete | partial | A dump taken in the first second of Stormboy (PS4, 23 MB) was complete: only data pages and one other page differed 20 s later. A large PS5 title was not compared. Live scans of images over 32 MB stay refused on purpose (the PC cache is the way). |
 | 8 | The default login sends the PIN in clear text over HTTP (and a recorded challenge still allows an offline guess of a 6-digit PIN) | by design (compatibility) | Turn on `auth_secret` + `require_challenge` (strong secret in `config.json`). Ordinary FTP clients cannot do the challenge login, so FTP stays exempt unless `ftp_require_challenge`. |
 | 9 | Network watch: a long outage (minutes) and the "daemon stops answering on its own port" case were never run. Switching to another network was tested twice (the daemon logged "reopening the servers" and HTTP and FTP answered at the new address) | partly tested | Switch the console's network off for about two minutes with the daemon running; the second case cannot be caused on purpose. |
 | 10 | A game process stuck after `/console/kill` and `E_LOADER_NOT_READY` seen once or twice | likely cause fixed, never reproduced | The alive check counted a zombie as alive; it now uses the process state, kill waits and escalates. If it happens again: note `GET /logs`, `GET /proc/active` and the process state in the error text. |
@@ -22,9 +22,22 @@ Status words: **by design** (will not change), **not possible** (explained), **u
 | 13 | Firmware and consoles: everything was tested on firmware 13.60, one console, two games. The 1.3.1, 1.3.2 and 1.3.3 betas (newer SDK) also passed on 13.60. Its offsets for firmware 14.23, 14.40 and 14.42 have not been run | untested elsewhere | Outside testers on other firmware versions and titles: send `ps5_mod_env_tester.elf`, follow the on-screen messages and report with the firmware report form. Firmware 14.xx also needs a kstuff build that supports it. |
 | 14 | Lua scripting | postponed | `docs/LUA_DESIGN.md` (design only, no runtime). |
 | 15 | The whole console went down once (2026-12-31) while a 1.3.1 beta daemon was being replaced after many memory tests | cause not proven | 1.3.2 puts all kernel access behind one lock and does not exit in the middle of it; 4 replacements after that passed. Save your game and close it before you replace the daemon. |
-| 16 | Virtual controller: taking over a wireless pad and giving it back with the PS button works (tested). Not tested: a pad on a USB cable, and PS pressed in the middle of a macro | partly tested | Press PS during a macro: it has to stop with `E_USER_HAS_PAD`. Repeat with a cable. |
+| 16 | Virtual controller: taking over a wireless pad and giving it back with the PS button works (tested). Not tested: a pad on a USB cable, and PS pressed in the middle of a macro | partly tested | Press PS during a macro: it has to stop with `E_USER_HAS_PAD`. A test with a cable is not planned. |
 | 17 | `POST /console/refresh_home` removes what other homebrew put into the home screen (seen: an added icon was gone) until it is loaded again | by design | Load that homebrew again. |
 | 18 | `ps5_port_check` only reads files. Its advice for PS1, PS2, PS3, Xbox 360 and N64 games comes from the named projects, this project has not ported one | partial | Reports from people who did it. |
+
+## Not tested yet, and why
+| What | Why not |
+|---|---|
+| Live reads of direct (DEVICE) memory in bulk, and an emulator's memory on the console | **Has hung the console.** Kept for the very end; `ps5_guest_ram` (save states on the PC) does the emulator part without the risk |
+| Live pattern scan of a large image (`include_image` over 32 MB) | **Has hung the daemon and the game once.** The PC cache does the same job |
+| 64 plugin hooks at once (row 3) | Writes into a running game's code 128 times. Never tried; a mistake crashes the game or the console. Not urgent: nobody needs 64 hooks today |
+| Snapshot scan over 64 MB | Hundreds of MB through the kernel path that stalled before. Never tried, not urgent |
+| Daemon killed in the middle of a large mod copy | The console went down once while a daemon was replaced (row 15). The recovery itself is unit-tested |
+| Long network outage (row 9), PS pressed during a macro (row 16) | Need a person at the console |
+| `ps5_guest_ram` with real PS1, PSP and N64 save states; a cheat switched on in an emulator | Need a game that the owner has in an emulator. Tested with made-up states of each format |
+| `ps5_port_check` with a real PS3 or Xbox 360 game | No such game on the PC. The file formats are tested |
+| Anything on a firmware other than 13.60, or a third game | One console. Outside testers are needed (row 13) |
 
 ## Rules that stay
 One game at a time with kstuff + shadowmount+ (close the game and wait for `E_NO_ACTIVE_GAME` before launching another). Memory tools one at a time on a game. Back up saves first. Single-player and offline use.

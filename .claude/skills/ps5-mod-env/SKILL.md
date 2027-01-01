@@ -27,6 +27,7 @@ A daemon on the console (REST :9500, FTP :1337) and an MCP server on the PC with
 | `E_UNAUTHORIZED` | Ask for the PIN (notification on the PS5, or `/data/ps5_mod_env/pin.log`). Do not guess |
 | `ps5_snapshot` works | Look at `game`, title and version. **Read `references/playbooks.md` before you plan or start**: it has the exact tools in order for a patch, a struct, a hook, a plugin and a port |
 | A mod | **`references/modding.md`**: which kind, tools for each engine, steps, what goes wrong; then `playbooks.md` |
+| A PS1, PS2, PS3, PSP, N64 or other old game on the PS5: play, set up, too slow, mod or cheat | **`references/emulators.md`**: the PS5 itself runs only PS4 and PS5 titles. Which emulator, folders, settings, patch formats, links |
 | A port to the PS5 (from PS1, PS2, PS3, PS4, Xbox 360, N64, PC ...), 60 fps, frame generation | **`references/porting.md` first**: the way, the tools for each console, speed, mods. Then the section you need in `references/consoles.md` and `references/ps5-target.md` |
 | Something fails | `references/troubleshooting.md` |
 | You do not know how | Look it up (web, the project's README), check it, and write it to the docs of the user's project with its source: `references/porting.md`, "Learn what is missing" |

@@ -18,6 +18,8 @@ import threading
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+import zipfile
+import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -40,7 +42,7 @@ except ImportError:
 
 from ps5mod import PS5Client, __version__, convert_screenshot, verify_sprx  # noqa: E402,F401
 from ps5mod import calls as call_record  # noqa: E402
-from ps5mod import klog_record, portkit  # noqa: E402
+from ps5mod import guestram, klog_record, portkit  # noqa: E402
 from ps5mod import release as daemon_release  # noqa: E402
 from ps5mod.screenshot import HAS_PILLOW  # noqa: E402,F401
 from ps5mod.sprx_audit import (  # noqa: E402,F401
@@ -693,6 +695,7 @@ MCP_TOOLS = [
     {"name": "ps5_scan_pointer_chain", "description": "Recursive multi-level pointer scanner (depth 1-4) tracing a dynamic heap address back to static eboot.bin+RVA.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "max_depth": {"type": "integer"}, "max_offset": {"type": "integer"}}, "required": ["addr"]}},
     {"name": "ps5_game_restart", "description": "Restart a game for the next test in one call: keeps the last crash report, closes the game, waits until it is gone, launches it, watches it for watch_s seconds (answers at once when it exits or crashes) and takes a screenshot. Unsaved progress is lost. Another game that runs is closed only with close_other: true (ask the user first).", "inputSchema": {"type": "object", "properties": {"title_id": {"type": "string"}, "watch_s": {"type": "integer", "description": "Seconds to watch the new run, default 20, at most 300"}, "screenshot": {"type": "boolean", "description": "default true"}, "out_path": {"type": "string"}, "close_other": {"type": "boolean"}}, "required": ["title_id"]}},
     {"name": "ps5_port_check", "description": "First step of a port to the PS5: looks at a folder on this PC (a game, a program or its source code, from a PC or any console), without running anything, and says what it is, which CPU, which graphics, sound and other libraries it needs, the engine, anti-cheat, file names that make trouble on the console, and which ways to the PS5 exist.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Folder or file on this PC"}}, "required": ["path"]}},
+    {"name": "ps5_guest_ram", "description": "Make a cheat or patch for a PS1, PS2, PSP, N64 or GameCube game in an emulator, on this PC and without touching the console. action find: compares save states or memory dumps (PCSX2 .p2s, RetroArch state, raw) and lists the addresses whose value fits all of them. action code: writes the code for the emulator (pnach, cwcheat, gameshark-ps1, gameshark-n64). Steps: references/emulators.md.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["find", "code"]}, "console": {"type": "string", "enum": ["ps1", "ps2", "psp", "n64", "gamecube", "raw", "raw-big"]}, "dumps": {"type": "array", "items": {"type": "string"}, "description": "Files on this PC, oldest first"}, "values": {"type": "array", "items": {"type": ["number", "null"]}, "description": "The number in each dump, null = not known"}, "changes": {"type": "array", "items": {"type": "string", "enum": ["less", "greater", "changed", "same", ""]}, "description": "From each dump to the next"}, "type": {"type": "string", "enum": ["u8", "s8", "u16", "s16", "u32", "s32", "f32"]}, "program": {"type": "string", "description": "The game's ELF or PS-X EXE from the disc: finds the memory in a state, names the .pnach file"}, "offset": {"type": "string", "description": "Where the memory starts in the file, when known"}, "address": {"type": "string"}, "value": {"type": "number"}, "format": {"type": "string", "enum": ["pnach", "cwcheat", "gameshark-ps1", "gameshark-n64"]}, "name": {"type": "string"}, "serial": {"type": "string", "description": "For the file name, for example SLES-12345"}}, "required": ["action"]}},
     {"name": "ps5_sync_folder", "description": "Copy a whole folder over FTP, only the files that are missing or changed: direction put = PC to console, get = console to PC; on the console only below /data/ or /mnt/usb0/. Deletes nothing. data.more true: call it again for the rest. One file: ps5_ftp_transfer.", "inputSchema": {"type": "object", "properties": {"direction": {"type": "string", "enum": ["put", "get"]}, "local": {"type": "string"}, "remote": {"type": "string"}, "dry_run": {"type": "boolean", "description": "Only say what would be copied"}}, "required": ["direction", "local", "remote"]}},
     {"name": "ps5_perf_record", "description": "Measure the running game for a while (up to 300 s): memory first, last, lowest, highest and growth per minute, highest temperatures. Ends at once when the game ends. out_path: also write a CSV file.", "inputSchema": {"type": "object", "properties": {"seconds": {"type": "integer", "description": "default 30"}, "interval": {"type": "number", "description": "default 1"}, "out_path": {"type": "string"}}}},
     {"name": "ps5_klog_record", "description": "Record the console's log to a file on this PC, so the last lines are still there when the whole console goes down (kernel panic). It starts by itself before the first risky tool (injection, memory write, hook, payload, launch, waiting); stop keeps it off. action = start | stop | status | read (the last lines, without memory statistics). status names the kind of loss: daemon_gone, connection_refused or console_lost (crash, rest mode, power cut or network look the same). Ends with this MCP server. The file can hold private details: do not publish it unread.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["start", "stop", "status", "read"]}, "lines": {"type": "integer", "description": "For read, default 200"}}, "required": ["action"]}},
@@ -764,6 +767,7 @@ MCP_HINTS = {
     "ps5_scan_pointer_chain": ("Scan for pointer chains", ACT),
     "ps5_game_restart": ("Close a game and start it again", DESTROY),
     "ps5_port_check": ("Check a folder before a port to the PS5", READ),
+    "ps5_guest_ram": ("Find values in save states of an emulator", READ),
     "ps5_sync_folder": ("Copy changed files of a folder", DESTROY),       # overwrites files with the same name
     "ps5_perf_record": ("Measure memory and temperature", ACT),           # may write a CSV file
     "ps5_klog_record": ("Record the console log on the PC", ACT),         # writes its own files only
@@ -855,10 +859,19 @@ def game_restart(client: PS5Client, args: Dict[str, Any]) -> Dict[str, Any]:
     if not started.get("ok") and (started.get("data") or {}).get("state") not in ("already_launching", "already_running"):
         return started
     watch_s = min(300, max(0, int(args.get("watch_s", 20))))
-    seen = patient(client, "/watch", {"title_id": title, "timeout": watch_s, "start_timeout": 30}, watch_s + 30)
-    if not seen.get("ok"):
-        return seen
-    d = seen["data"]
+    for starts in range(3):
+        seen = patient(client, "/watch", {"title_id": title, "timeout": watch_s, "start_timeout": 30}, watch_s + 30)
+        if not seen.get("ok"):
+            return seen
+        d = seen["data"]
+        if d["event"] != "exit":
+            break
+        # Some titles (launchers, RetroArch) start themselves again while loading: that is not the end
+        time.sleep(2)
+        st = client.request_json("GET", "/console/status")
+        if not (st.get("data") or {}).get("running") or st["data"].get("title_id") != title:
+            break
+        out["started_itself_again"] = starts + 1
     out.update(event="running" if d["event"] == "timeout" else d["event"], reason=d["reason"], crash=d["crash"], status=d["status"])
     if out["event"] != "running":
         return {"ok": False, "code": "E_GAME_ENDED", "data": out, "hint": "The game did not stay up: read data.crash and GET /console/crash before the next start"}
@@ -1031,8 +1044,11 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
     if name == "ps5_ftp_progress":
         return client.request_json("GET", "/ftp/progress")
     if name == "ps5_ftp_transfer":
-        return {"ok": True, "code": "E_OK", "data": ftp_transfer(client.host, client.api_key, args.get("direction", "put"),
-                args["local"], args["remote"], quiet=True), "hint": ""}
+        if args.get("direction", "put") not in ("put", "get"):
+            return {"ok": False, "code": "E_INVALID_ARG", "data": {}, "hint": "direction is put or get"}
+        moved = ftp_transfer(client.host, client.api_key, args.get("direction", "put"), args["local"], args["remote"], quiet=True)
+        return {"ok": moved["ok"], "code": "E_OK" if moved["ok"] else "E_SIZE_MISMATCH", "data": moved,
+                "hint": "" if moved["ok"] else "The copy is not complete: the sizes differ"}
     if name == "ps5_pkg_install":
         if args.get("title_id"):
             return client.request_json("POST", "/pkg/install_dir", body=args)
@@ -1101,6 +1117,11 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
         return {"ok": True, "static_chains": chains, "count": len(chains)}
     if name == "ps5_port_check":
         return {"ok": True, "code": "E_OK", "data": portkit.port_check(Path(args["path"])), "hint": ""}
+    if name == "ps5_guest_ram":
+        try:
+            return {"ok": True, "code": "E_OK", "data": guestram.run(args), "hint": ""}
+        except (guestram.GuestError, OSError, KeyError, ValueError, struct.error, zipfile.BadZipFile, zlib.error) as e:
+            return {"ok": False, "code": "E_INVALID_ARG", "data": {}, "hint": f"{type(e).__name__}: {e}" if not isinstance(e, guestram.GuestError) else str(e)}
     if name == "ps5_sync_folder":
         return portkit.sync_folder(lambda: ftp_connect(client.host, client.api_key), str(args["direction"]), Path(args["local"]), str(args["remote"]),
                                    CACHE_DIR / "sync", bool(args.get("dry_run")))
@@ -1187,6 +1208,8 @@ def _safe_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Dict[str, 
 
 def run_mcp_stdio(client: PS5Client) -> None:
     _klog["auto"] = True
+    if hasattr(sys.stdin, "reconfigure"):       # Windows reads a pipe in the local code page: other letters in a path would break
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:
@@ -1195,7 +1218,9 @@ def run_mcp_stdio(client: PS5Client) -> None:
             msg = json.loads(line)
         except json.JSONDecodeError:
             continue
-        req_id = msg.get("id")
+        if not isinstance(msg, dict) or "id" not in msg:       # a notification gets no answer
+            continue
+        req_id = msg["id"]
         method = msg.get("method", "")
         params = msg.get("params") or {}
 
@@ -1211,17 +1236,16 @@ def run_mcp_stdio(client: PS5Client) -> None:
             result = safe_mcp_call(client, params.get("name", ""), params.get("arguments") or {})
             call_record.record(daemon_release.STATE_DIR, params.get("name", ""), params.get("arguments") or {}, result)
             res = {"content": [{"type": "text", "text": json.dumps(result, indent=2)}]}
-        elif method == "notifications/initialized":
-            continue
+        elif method == "ping":
+            res = {}
         else:
             res = {"error": {"code": -32601, "message": f"Method not found: {method}"}}
             sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, **res}) + "\n")
             sys.stdout.flush()
             continue
 
-        if req_id is not None:
-            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": res}) + "\n")
-            sys.stdout.flush()
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": res}) + "\n")
+        sys.stdout.flush()
 
 
 # =============================================================================
@@ -1294,11 +1318,18 @@ def ftp_transfer(host: str, pin: str, direction: str, local: str, remote: str,
             return res
         total = f.size(remote) or 0
         pr = _Progress(remote, total, quiet=quiet)
-        with open(local, "wb") as fh:
-            def cb(b: bytes) -> None:
-                fh.write(b)
-                pr.update(len(b))
-            f.retrbinary("RETR " + remote, cb, blocksize=1 << 20)
+        part = local + ".part"       # a failed download must not destroy the file that is there
+        try:
+            with open(part, "wb") as fh:
+                def cb(b: bytes) -> None:
+                    fh.write(b)
+                    pr.update(len(b))
+                f.retrbinary("RETR " + remote, cb, blocksize=1 << 20)
+            if not total or pr.done == total:
+                os.replace(part, local)
+        finally:
+            if os.path.exists(part):
+                os.unlink(part)
         res = pr.summary()
         res.update({"ok": (not total) or res["bytes"] == total, "local": local})
         return res

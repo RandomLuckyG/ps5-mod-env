@@ -4,6 +4,7 @@
 #include "safety.hpp"
 #include "log_hub.hpp"
 #include "mem_engine.hpp"
+#include "patch_parse.hpp"
 #include "injector.hpp"
 #include "vfs_save.hpp"
 #include "console_io.hpp"
@@ -30,23 +31,14 @@ bool handle_scan(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
         pid_t pid = resolve_pid_arg(jbody, req);
         std::string aob = jbody.str("pattern", "");
         std::vector<uint8_t> pat, mask;
-        size_t i = 0;
-        while (i < aob.size()) {
-            while (i < aob.size() && isspace(static_cast<unsigned char>(aob[i]))) ++i;
-            if (i >= aob.size()) break;
-            size_t j = i;
-            while (j < aob.size() && !isspace(static_cast<unsigned char>(aob[j]))) ++j;
-            std::string tok = aob.substr(i, j - i);
-            if (tok == "?" || tok == "??") { pat.push_back(0); mask.push_back(0); }
-            else if (tok.size() == 2) {
-                pat.push_back(static_cast<uint8_t>((hex_nibble(tok[0]) << 4) | hex_nibble(tok[1])));
-                mask.push_back(1);
-            }
-            i = j;
+        if (!patchp::parse_aob_string(aob, pat, mask)) {
+            resp.status = 400;
+            resp.body = err_resp("E_INVALID_ARG", "pattern: bytes of two hex digits with a space between them, ?? for any byte (48 8B ?? 05)");
+            return true;
         }
         std::vector<ScanResult> res;
         std::string err;
-        size_t max_r = static_cast<size_t>(jbody.i64("max_results", 64));
+        size_t max_r = static_cast<size_t>(std::clamp<int64_t>(jbody.i64("max_results", 64), 1, 100000));
         MemEngine::set_scan_range(jbody.u64("start", 0), jbody.u64("end", 0));
         MemEngine::set_scan_include_image(jbody.boolean("include_image", false));
         bool scan_done = MemEngine::instance().scan_exact(pid, pat, mask, max_r, true, res, err, jbody.boolean("include_device", false));
@@ -73,7 +65,7 @@ bool handle_scan(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
         pid_t pid = resolve_pid_arg(jbody, req);
         std::vector<ScanResult> res;
         std::string err;
-        size_t max_r = static_cast<size_t>(jbody.i64("max_results", 100));
+        size_t max_r = static_cast<size_t>(std::clamp<int64_t>(jbody.i64("max_results", 100), 1, 100000000));
         if (!MemEngine::instance().scan_value(pid, jbody.str("mode", "exact"), jbody.str("type", "u32"),
                                               jbody.text("value", "0"), jbody.text("value_max", "0"),
                                               max_r, res, err, jbody.boolean("include_device", false),

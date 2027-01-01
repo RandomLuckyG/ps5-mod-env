@@ -23,6 +23,7 @@
 | **Hooks & Patching** | `ps5_hook_install`, `ps5_hook_remove`, `ps5_patch_probe`, `ps5_xml_patches`, `ps5_assemble_patch`, `ps5_convert_patch` |
 | **SPRX & Profiles** | `ps5_verify_sprx`, `ps5_inject_sprx`, `ps5_scaffold_sprx`, `ps5_profile_update`, `ps5_gen_header`, `ps5_import_symbols`, `ps5_export_ct`, `ps5_import_ct` |
 | **Ports** | `ps5_port_check`, `ps5_sync_folder`, `ps5_perf_record` ([PORTING.md](PORTING.md)) |
+| **Games in emulators** | `ps5_guest_ram`: find a value in save states on the PC, write the code for the emulator ([emulators.md](../.claude/skills/ps5-mod-env/references/emulators.md)) |
 | **Host RE & Vision** | `ps5_disasm_local`, `ps5_scan_xrefs_local`, `ps5_grab_screenshot`, `ps5_convert_screenshot` |
 
 Every tool carries MCP annotations (`title`, `readOnlyHint`, `destructiveHint`). Read-only means it changes nothing on the console or the PC, apart from the bridge's own call record. Tools that read game memory, scan or use the debugger are never marked read-only, although they change little: clients may run read-only tools in parallel, and several memory operations at once have hung the console. The list is `MCP_HINTS` in [`host/ps5_ai_bridge.py`](../host/ps5_ai_bridge.py).
@@ -31,7 +32,7 @@ Every tool carries MCP annotations (`title`, `readOnlyHint`, `destructiveHint`).
 - **UI & Health:** `GET /`, `GET /health`, `POST /selftest/run`, `POST /tester/run`, `GET /tester/report` (firmware check), `GET /auth/challenge`
 - **AI Control Plane:** `GET /ai/capabilities`, `GET /ai/snapshot`, `GET /ai/delta`, `POST /wait/until`, `GET /watch`, `GET /console/status`
 - **Filesystem (Write-Whitelisted):** `GET /fs?path=...` (`&offset=&length=` or `&tail=`), `PUT /fs?path=...`, `DELETE /fs?path=...`, `POST /fs?path=...&dest=...`
-- **Logs & Panic Watch:** `GET /logs?since_id=&source=&filter=&tail=`, `POST /logs/ingest`, `GET /console/crash`, `GET/POST /crash/logs`
+- **Logs & Panic Watch:** `GET /logs?since_id=&source=&filter=&tail=&after=&wait_ms=`, `POST /logs/ingest`, `GET /console/crash`, `GET/POST /crash/logs`
 - **Processes & Modules:** `GET /proc/list`, `GET /proc/active`, `GET /proc/vmmap`, `GET /proc/modules`, `POST /proc/dlsym`, `POST /proc/dlsym/batch`, `POST /fs/chmod`
 - **Memory & Scanning:** `POST /mem/read`, `POST /mem/write`, `POST /mem/batch`, `POST /mem/read_struct`, `POST /mem/window`, `POST /mem/dissect`, `GET/POST/DELETE /mem/freeze`, `POST /mem/freeze/clear`, `GET /mem/dump_eboot`, `POST /scan/aob`, `POST /scan/value`, `POST /scan/pointers`, `POST /scan/reset`
 - **Watchpoints, Hooks, Remote Exec & Debugger:** `POST /watchpoint/set`, `POST /watchpoint/clear`, `POST /exec/alloc_cave`, `POST /exec/call`, `GET /exec/log`, `POST /hook/install`, `POST /hook/remove`, `GET /hook/list`, `POST /debug/pause`, `POST /debug/resume`, `GET /debug/regs`, `POST /debug/step`
@@ -50,11 +51,13 @@ Every tool carries MCP annotations (`title`, `readOnlyHint`, `destructiveHint`).
 - `GET /capture` and `/capture/live`: headers `X-Capture-Fresh` (1 or 0) and `X-Capture-Age` (seconds). `&open_pad=1` connects a pad when there is none.
 - `POST /crash/logs` with `{"title_id": "CUSA00000", "paths": ["/data/my_mod/log.txt"]}`: the daemon copies these files when the game crashes or ends and before it is launched again, to `/data/ps5_mod_env/crashes/logs/` (8 files per title, the last 2 MB of each, the last 10 sets; a file that did not change is not copied twice). An empty list forgets them. `GET /crash/logs` lists files and copies.
 - Crash reports: `klog_before` has up to 150 log lines from before the crash without the memory statistics, `saved_logs` is the folder with the copied files. A game that the daemon closed gives no crash report.
+- `GET /logs?after=<latest_id>&wait_ms=<up to 10000>`: answers as soon as there is a line newer than `after`, or when the time is over (`"waited": true`). `ps5_klog_record` uses it, so lines reach the PC at once.
+- `/mem/read` and `/mem/write` refuse an address where nothing is mapped (older versions: success and zeros). `/mem/read_struct`: `null` for a field that cannot be read, and `unreadable`. `/exec/call`: `args` are numbers or text such as `"0x1F00"`.
 - `POST /console/launch`: when the console refuses because of a running title, `data.state` is `already_launching`, `already_running` or `another_title_running`.
 - `POST /console/refresh_home`: restarts the home screen (`SceShellUI`), for example after an icon changed. Refused while a game runs.
 - An unknown endpoint answers with similar names and the daemon's version.
 
-MCP only: `ps5_game_restart`, `ps5_klog_record`, `ps5_port_check`, `ps5_sync_folder`, `ps5_perf_record`, `output_seconds` of `ps5_send_payload`, `changed_percent` of the screenshot tools, and `E_CONSOLE_UNREACHABLE` after three requests without an answer.
+MCP only: `ps5_game_restart`, `ps5_klog_record`, `ps5_port_check`, `ps5_sync_folder`, `ps5_perf_record`, `ps5_guest_ram`, `output_seconds` of `ps5_send_payload`, `changed_percent` of the screenshot tools, and `E_CONSOLE_UNREACHABLE` after three requests without an answer.
 
 ```bash
 curl -H "X-API-Key: $PIN" -H "Content-Type: application/json" "http://$PS5/crash/logs" -d '{"title_id":"CUSA00000","paths":["/data/my_mod/log.txt"]}'

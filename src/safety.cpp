@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <time.h>
+#include <unistd.h>
 
 namespace ps5mod {
 
@@ -224,12 +225,16 @@ bool SafetyGuard::save_config() const {
         "  \"plugin_hooks\": " + std::string(cfg_.plugin_hooks ? "true" : "false") + ",\n"
         "  \"api_key\": \"" + cfg_.api_key + "\"\n"
         "}\n";
-    int fd = open(kConfigPath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    // A new file, then rename: this also runs while a game is crashing. A console that goes down in the middle of a write
+    // in place would leave half a file, and the next start would make a new PIN and forget every setting.
+    const std::string tmp = std::string(kConfigPath) + ".new";
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return false;
-    ssize_t w = write(fd, body.data(), body.size());
-    fsync(fd);
-    close(fd);
-    return w == static_cast<ssize_t>(body.size());
+    const bool written = write(fd, body.data(), body.size()) == static_cast<ssize_t>(body.size()) && fsync(fd) == 0;
+    const bool closed = close(fd) == 0;
+    if (written && closed && rename(tmp.c_str(), kConfigPath) == 0) return true;
+    unlink(tmp.c_str());
+    return false;
 }
 
 bool SafetyGuard::set_unsafe_mode(bool enabled) {
@@ -240,6 +245,7 @@ bool SafetyGuard::set_unsafe_mode(bool enabled) {
 
 bool SafetyGuard::disable_autoload_flags() {
     MutexGuard g(&mu_);
+    if (!cfg_.auto_load_patches && !cfg_.auto_load_plugins) return true;   // nothing to write
     cfg_.auto_load_patches = false;
     cfg_.auto_load_plugins = false;
     return save_config();

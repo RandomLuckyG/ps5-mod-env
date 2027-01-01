@@ -363,8 +363,7 @@ bool Injector::apply_patch(pid_t pid, const std::string& name, uint64_t addr, bo
                     MemEngine::instance().scan_exact(pid, pat, mask, 2, true, found, serr) &&
                     found.size() == 1) {
                     target_va = found[0].addr;
-                    MemEngine::instance().read_mem(pid, target_va, cur.data(), cur.size(), rerr);
-                    matches = true;
+                    matches = MemEngine::instance().read_mem(pid, target_va, cur.data(), cur.size(), rerr);   // needed to undo it
                 }
             }
             if (!matches) {

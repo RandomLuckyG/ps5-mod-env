@@ -13,6 +13,8 @@ import ps5_ai_bridge as bridge  # noqa: E402
 
 
 class Client:
+    host, api_key = "192.0.2.7", ""
+
     def __init__(self, status=200, raw=b"{}"):
         self.answer, self.calls = (status, raw), []
 
@@ -74,6 +76,48 @@ class Api(unittest.TestCase):
         codes = [json.loads(json.loads(x)["result"]["content"][0]["text"])["code"] for x in out.getvalue().splitlines()]
         self.assertEqual(codes, ["E_NET", "E_FILE_NOT_FOUND", "E_INVALID_ARG"])
         self.assertEqual(len((self.state / "calls.jsonl").read_text(encoding="utf-8").splitlines()), 3)
+
+    def test_ping_notifications_and_nonsense(self):
+        lines = ['{"id": 1, "method": "ping"}', '{"method": "notifications/cancelled", "params": {}}', "[1]", "{", '{"id": 2, "method": "x/y"}']
+        out = io.StringIO()
+        with unittest.mock.patch.object(sys, "stdin", io.StringIO("\n".join(lines))), contextlib.redirect_stdout(out):
+            bridge.run_mcp_stdio(Client())
+        ping, unknown = (json.loads(x) for x in out.getvalue().splitlines())
+        self.assertEqual((ping["id"], ping["result"]), (1, {}))
+        self.assertEqual((unknown["id"], unknown["error"]["code"]), (2, -32601))
+
+    def test_failed_download_keeps_the_old_file(self):
+        class Ftp:
+            data, size_ = b"new", 3
+
+            def size(self, remote):
+                return self.size_
+
+            def retrbinary(self, cmd, cb, blocksize):
+                cb(self.data[:2])
+                if self.data == b"new!":
+                    raise OSError("550")
+                cb(self.data[2:3])
+
+            def quit(self):
+                pass
+        ftp, old = Ftp(), self.state / "old.bin"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        with unittest.mock.patch.object(bridge, "ftp_connect", lambda *a: ftp):
+            def get(**kw):
+                return bridge.handle_mcp_call(Client(), "ps5_ftp_transfer", {"direction": "get", "local": str(old), "remote": "/data/x", **kw})
+            old.write_bytes(b"old")
+            ftp.data = b"new!"
+            self.assertRaises(OSError, get)
+            self.assertEqual(old.read_bytes(), b"old")
+            ftp.data, ftp.size_ = b"new", 9
+            self.assertEqual(get()["code"], "E_SIZE_MISMATCH")
+            self.assertEqual(old.read_bytes(), b"old")
+            ftp.size_ = 3
+            self.assertTrue(get()["ok"])
+            self.assertEqual(old.read_bytes(), b"new")
+            self.assertEqual(get(direction="up")["code"], "E_INVALID_ARG")
+        self.assertEqual([p.name for p in old.parent.glob("old*")], ["old.bin"])
 
     def test_bad_arguments_are_not_sent(self):
         c = Client()

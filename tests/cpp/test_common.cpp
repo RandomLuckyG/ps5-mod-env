@@ -65,6 +65,12 @@ static void test_json_escape() {
     CHECK(json_escape("a\"b\\c") == "a\\\"b\\\\c");
     CHECK(json_escape("l1\nl2\t") == "l1\\nl2\\t");
     CHECK(json_escape(std::string(1, '\x01')) == "\\u0001");
+    CHECK(json_escape("a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z") == "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z");
+    CHECK(json_escape("a\xFFz") == "a\\ufffdz");
+    CHECK(json_escape("cut \xE2\x82") == "cut \\ufffd\\ufffd");
+    CHECK(json_escape("\xC0\xAF\xED\xA0\x80") == "\\ufffd\\ufffd\\ufffd\\ufffd\\ufffd");   // overlong, half of a pair
+    CHECK(json_float(1.5) == "1.5" && json_float(0.001) == "0.001");
+    CHECK(json_float(strtod("nan", nullptr)) == "null" && json_float(-strtod("inf", nullptr)) == "null");
     CHECK(json_str("x") == "\"x\"");
     // Escaped output must parse back to the original.
     const std::string nasty = "q\"\\\n\r\t\x1f end";
@@ -101,7 +107,18 @@ static void test_json_parse() {
     CHECK(v.u64("p") == 0xfffffffffffffff0ULL);
 
     CHECK(parse_json("  [ ]  ", v) && v.type == JsonVal::Array && v.aval.empty());
-    CHECK(parse_json("\"\\u00e9\"", v) && v.type == JsonVal::String);
+    CHECK(parse_json("\"\\u00e9\"", v) && v.type == JsonVal::String && v.sval == "\xC3\xA9");
+    CHECK(parse_json("\"\\u20ac\\ud83d\\ude00\"", v) && v.sval == "\xE2\x82\xAC\xF0\x9F\x98\x80");
+    CHECK(parse_json("\"\\ud83dx\\ude00\"", v) && v.sval == "\xEF\xBF\xBDx\xEF\xBF\xBD");
+    CHECK(parse_json("\"\\ud83d\\u0041\"", v) && v.sval == "\xEF\xBF\xBD" "A");
+    CHECK(!parse_json("\"\\ud83d\\u00", v));
+    CHECK(parse_json("[31, \"0x1F\", \"-1\", true, \"0x1Fz\", \"\", null]", v) && v.aval.size() == 7);
+    uint64_t n = 0;
+    CHECK(v.aval[0].as_u64(n) && n == 31);
+    CHECK(v.aval[1].as_u64(n) && n == 31);
+    CHECK(v.aval[2].as_u64(n) && n == ~0ULL);
+    CHECK(v.aval[3].as_u64(n) && n == 1);
+    CHECK(!v.aval[4].as_u64(n) && !v.aval[5].as_u64(n) && !v.aval[6].as_u64(n));
 }
 
 static void test_json_reject_malformed() {

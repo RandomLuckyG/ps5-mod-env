@@ -45,7 +45,11 @@ bool handle_exec(const HttpRequest& req, const JsonVal& jbody, HttpResponse& res
         uint64_t args[6]{};
         if (const JsonVal* a = jbody.get("args"); a && a->type == JsonVal::Array) {
             for (size_t i = 0; i < std::min<size_t>(6, a->aval.size()); ++i) {
-                args[i] = static_cast<uint64_t>(a->aval[i].ival);
+                if (!a->aval[i].as_u64(args[i])) {       // never call the game's code with a guessed 0
+                    resp.status = 400;
+                    resp.body = err_resp("E_INVALID_ARG", "args: numbers, or text such as \"0x1F00\"");
+                    return true;
+                }
             }
         }
         uint64_t ret = 0;

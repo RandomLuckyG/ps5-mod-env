@@ -1,6 +1,6 @@
 # The old consoles in depth
 
-One section for each console a game can come from. Read `porting.md` first, then only the section you need. Facts about the tools come from their own documentation, read on 2027-01-01; this project has not run them. Before you start, look at the tool's current README: most of them change weekly.
+The PS5 runs only PS4 and PS5 titles itself: every other game needs an emulator (`emulators.md`, minutes) or a port (this page, months). One section for each console a game can come from. Read `porting.md` first, then only the section you need. Facts about the tools come from their own documentation, read on 2027-01-01; this project has not run them. Before you start, look at the tool's current README: most of them change weekly.
 
 **Contents:** How recompiling works · PS1 · PS2 · PS3 · PS4 · Xbox 360 · Nintendo 64 · PC · Decompiling
 

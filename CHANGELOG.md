@@ -16,6 +16,8 @@ Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title. Built wi
 - `E_CONSOLE_UNREACHABLE` after three requests without an answer: what is down, and the last log lines.
 - `POST /crash/logs`: files that are copied with a crash and before the next launch.
 - For ports: `ps5_port_check` (recognizes PS1, PS2, PS3, PS4, Xbox 360, N64, PC and other programs, disc images and source code; says what they need and how they are modded), `ps5_sync_folder` (copies only changed files, both directions), `ps5_perf_record` (memory and temperature over time), `docs/PORTING.md`, and four pages in the skill: each old console in depth, the PS5 as the target (memory, Vulkan, speed, 60 fps), mods (which kind, tools for each engine, what goes wrong) and ports (the tools for each console, libraries for the PS5, 60 fps and frame generation, how the agent looks up what is missing).
+- For old games: `emulators.md` in the skill (which emulator for which console, folders, settings, what to do when a game is slow, patch formats, links to look further), and `ps5_guest_ram` (MCP): finds a value by comparing save states on the PC and writes the code for PCSX2, PPSSPP or RetroArch. It does not touch the console.
+- `GET /logs` with `after` and `wait_ms` waits for the next line. `ps5_klog_record` uses it: lines are on the PC at once instead of up to a second later.
 - `POST /console/refresh_home`: restarts the home screen, for example for a new icon.
 - `ps5_send_payload` takes a file on the PC and returns what the payload prints (`output_seconds`).
 - Screenshots: `fresh`, `age_s`, and `changed_percent` compared with the one before.
@@ -31,6 +33,13 @@ Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title. Built wi
 - Closing a game through the daemon wrote a crash report and switched the automatic loading of patches and plugins off.
 - A screenshot without a new picture returned an old one without saying so (`ps5_grab_screenshot`). It is now `E_NO_NEW_CAPTURE`.
 - The skill's daily look at GitHub compared only three files. It now covers every knowledge page and finds new ones.
+- **Reading an address where nothing is mapped answered with success and zeros.** It is now an error, and so is a write there. `/mem/read_struct` answers `null` for such a field and counts them in `unreadable`.
+- **A typing mistake in `orig_hex` switched off the check of the original bytes** of a patch. It is now refused (400). The same for a wrong byte in an `/scan/aob` pattern (it was left out), for text in `args` of `/exec/call` (it was called with 0; `"0x1F00"` now works), and for an empty `/mem/freeze`.
+- Letters outside of ASCII in paths and text that came as JSON became `?`. Text from game memory that is not UTF-8, and NaN in `/watchpoint/set`, made the answer invalid JSON.
+- `ps5_ftp_transfer`: a failed download destroyed the file on the PC, and an incomplete copy was reported as done. The MCP server answers `ping`, stays silent for notifications, and reads UTF-8 on Windows.
+- The daemon's settings file could be lost when the console went down while it was written (then a new PIN). It is now written next to the old one and swapped.
+- FTP: a data connection is accepted only from the address that logged in, a failed `REST` or `ALLO` no longer affects later commands, and a download of something that is not a file is refused (also in `GET /fs`).
+- `ps5_game_restart` reported the end of titles that start themselves again while loading.
 - `/pad/diag` left its virtual device connected, and a client that gave up during a slow open got a second controller.
 
 ## [1.3.2] - 2026-12-31 (beta)

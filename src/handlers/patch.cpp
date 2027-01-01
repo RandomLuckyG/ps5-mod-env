@@ -29,8 +29,12 @@ bool handle_patch(const HttpRequest& req, const JsonVal& jbody, HttpResponse& re
     if (req.method == "POST" && (req.path == "/patch/apply" || req.path == "/patch/probe")) {
         pid_t pid = resolve_pid_arg(jbody, req);
         std::vector<uint8_t> orig_b, new_b;
-        hex_decode(jbody.str("orig_hex", ""), orig_b);
-        hex_decode(jbody.str("new_hex", ""), new_b);
+        // A typing mistake in orig_hex must not switch off the check of the original bytes
+        if (!hex_decode(jbody.str("orig_hex", ""), orig_b) || !hex_decode(jbody.str("new_hex", ""), new_b)) {
+            resp.status = 400;
+            resp.body = err_resp("E_INVALID_ARG", "orig_hex and new_hex: pairs of hex digits");
+            return true;
+        }
         uint32_t probe_ms = (req.path == "/patch/probe") ? static_cast<uint32_t>(jbody.i64("probe_ms", 3000))
                                                          : static_cast<uint32_t>(jbody.i64("probe_ms", 0));
         PatchEntry pe;

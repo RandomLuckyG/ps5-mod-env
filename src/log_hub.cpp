@@ -1,4 +1,5 @@
 #include "log_hub.hpp"
+#include "log_tail.hpp"
 
 #include <fcntl.h>
 #include <regex.h>
@@ -115,7 +116,7 @@ std::vector<LogEntry> LogHub::query(uint64_t since_id, const std::string& source
                                     const std::string& regex_filter, size_t tail_limit) const {
     regex_t rx;
     bool use_rx = false;
-    if (!regex_filter.empty()) {
+    if (pattern_ok(regex_filter)) {
         if (regcomp(&rx, regex_filter.c_str(), REG_EXTENDED | REG_ICASE | REG_NOSUB) == 0) {
             use_rx = true;
         }

@@ -109,19 +109,17 @@ static std::string xfer_json(const std::string& path, bool upload, uint64_t tota
     uint64_t now = active ? xfer_now_ms() : end_ms;
     uint64_t el = now > start_ms ? now - start_ms : 1;
     double rate = static_cast<double>(bytes) * 1000.0 / static_cast<double>(el);
-    char b[512];
-    std::string esc;
-    for (char ch : path) { if (ch == '"' || ch == '\\') esc += '\\'; esc += ch; }
+    char b[384];
     int pct = total ? static_cast<int>(bytes * 100 / total) : -1;
     long eta = (total && rate > 1 && total > bytes) ? static_cast<long>((total - bytes) / rate) : -1;
     snprintf(b, sizeof(b),
-             "{\"path\":\"%s\",\"dir\":\"%s\",\"bytes\":%llu,\"total\":%llu,\"percent\":%d,"
+             ",\"dir\":\"%s\",\"bytes\":%llu,\"total\":%llu,\"percent\":%d,"
              "\"elapsed_ms\":%llu,\"rate_mb_s\":%.2f,\"eta_s\":%ld,\"active\":%s,\"ok\":%s}",
-             esc.c_str(), upload ? "upload" : "download",
+             upload ? "upload" : "download",
              static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(total), pct,
              static_cast<unsigned long long>(el), rate / 1048576.0, eta,
              active ? "true" : "false", ok ? "true" : "false");
-    return b;
+    return "{\"path\":" + json_str(path) + b;
 }
 
 std::string FtpServer::progress_json() {
@@ -284,6 +282,7 @@ void FtpServer::handle_client(int ctrl_fd) {
 
     ftp_send(ctrl_fd, "220 ps5_mod_env FTP Server ready (password = PIN, write-whitelisted to /data & /mnt/usb0)\r\n");
 
+    const std::string peer = peer_address(ctrl_fd);
     std::string cwd = "/";
     std::string rnfr_path;
     off_t rest_offset = 0;
@@ -298,9 +297,14 @@ void FtpServer::handle_client(int ctrl_fd) {
         if (pasv_listen_fd < 0) return -1;
         struct timeval dtv{10, 0};
         setsockopt(pasv_listen_fd, SOL_SOCKET, SO_RCVTIMEO, &dtv, sizeof(dtv));
-        struct sockaddr_in cli{};
-        socklen_t clilen = sizeof(cli);
-        int dfd = accept(pasv_listen_fd, reinterpret_cast<struct sockaddr*>(&cli), &clilen);
+        int dfd = -1;
+        for (int tries = 0; tries < 8 && dfd < 0; ++tries) {
+            struct sockaddr_in cli{};
+            socklen_t clilen = sizeof(cli);
+            dfd = accept(pasv_listen_fd, reinterpret_cast<struct sockaddr*>(&cli), &clilen);
+            if (dfd < 0) break;
+            if (peer_address(dfd) != peer) { close(dfd); dfd = -1; }   // only the client that logged in gets the data
+        }
         close_pasv();
         if (dfd >= 0) {
             setsockopt(dfd, SOL_SOCKET, SO_RCVTIMEO, &dtv, sizeof(dtv));
@@ -456,6 +460,15 @@ void FtpServer::handle_client(int ctrl_fd) {
             ftp_send(ctrl_fd, "200 ALLO ok\r\n");
         } else if (cmd == "RETR") {
             std::string p = resolve_ftp_path(cwd, arg);
+            const off_t rest = rest_offset;
+            rest_offset = 0;   // counts for this command only, also when it fails
+            struct stat kind{};
+            if (stat(p.c_str(), &kind) == 0 && !S_ISREG(kind.st_mode)) {
+                // A client that copies "/" must not read devices: that can block for ever or take lines from the kernel log
+                close_pasv();
+                ftp_send(ctrl_fd, "550 Not a regular file\r\n");
+                continue;
+            }
             int dfd = accept_data();
             if (dfd < 0) { ftp_send(ctrl_fd, "425 Use PASV first\r\n"); continue; }
             int ffd = open(p.c_str(), O_RDONLY);
@@ -464,7 +477,7 @@ void FtpServer::handle_client(int ctrl_fd) {
                 ftp_send(ctrl_fd, "550 Cannot open file\r\n");
                 continue;
             }
-            if (rest_offset > 0) { lseek(ffd, rest_offset, SEEK_SET); rest_offset = 0; }
+            if (rest > 0) lseek(ffd, rest, SEEK_SET);
             ftp_send(ctrl_fd, "150 Opening binary data connection\r\n");
             struct stat rst{};
             fstat(ffd, &rst);
@@ -481,6 +494,10 @@ void FtpServer::handle_client(int ctrl_fd) {
         } else if (cmd == "STOR") {
             std::string raw_p = resolve_ftp_path(cwd, arg);
             std::string canon, reason;
+            const off_t rest = rest_offset;
+            const uint64_t announced = alloc_hint;
+            rest_offset = 0;   // both count for this command only, also when it fails
+            alloc_hint = 0;
             if (!SafetyGuard::instance().is_write_path_allowed(raw_p, canon, reason)) {
                 close_pasv();
                 ftp_send(ctrl_fd, "550 E_PATH_FORBIDDEN: " + reason + "\r\n");
@@ -496,15 +513,15 @@ void FtpServer::handle_client(int ctrl_fd) {
             }
             ftp_send(ctrl_fd, "150 Ok to send data\r\n");
             uint64_t got_total = 0;
-            int xs = xfer_begin(canon, true, alloc_hint);
+            int xs = xfer_begin(canon, true, announced);
             ftpx::Reply rep;
             auto rx = [&](void* b, size_t n) -> long { return static_cast<long>(recv(dfd, b, n, 0)); };
-            if (rest_offset > 0) {
+            if (rest > 0) {
                 int ffd = open(canon.c_str(), O_WRONLY | O_CREAT, 0644);
                 if (ffd < 0) {
                     rep = {550, "Cannot open file for write"};
                 } else {
-                    lseek(ffd, rest_offset, SEEK_SET);
+                    lseek(ffd, rest, SEEK_SET);
                     std::vector<char> bufv(32768);   // heap: see ftp_transfer.hpp
                     char* const buf = bufv.data();
                     long n;
@@ -524,11 +541,9 @@ void FtpServer::handle_client(int ctrl_fd) {
                     close(ffd);
                 }
             } else {
-                rep = ftpx::store_atomic(canon, unique_part_token(), alloc_hint, rx, posix_file_ops(),
+                rep = ftpx::store_atomic(canon, unique_part_token(), announced, rx, posix_file_ops(),
                                          [&](uint64_t b) { xfer_update(xs, b); }, &got_total);
             }
-            alloc_hint = 0;
-            rest_offset = 0;
             xfer_end(xs, rep.code == 226);
             close(dfd);
             if (rep.code != 226) {

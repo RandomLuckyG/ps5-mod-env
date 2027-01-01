@@ -1120,6 +1120,14 @@
         },
         "parameters": [
           {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "filter",
             "in": "query",
             "required": false,
@@ -1145,6 +1153,14 @@
           },
           {
             "name": "tail",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "wait_ms",
             "in": "query",
             "required": false,
             "schema": {

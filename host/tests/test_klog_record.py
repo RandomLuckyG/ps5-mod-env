@@ -54,6 +54,29 @@ class Recorder(unittest.TestCase):
         self.assertNotIn("192.0.2.7", t)
         self.assertEqual((self.rec.lines, self.rec.gaps, self.rec.last_status["title_id"]), (3, 0, "CUSA00001"))
 
+    def test_waits_in_the_daemon_when_it_can(self):
+        asked = []
+        plain = self.con.request_json
+
+        def waiting(method, path, **kw):
+            asked.append(kw.get("params") or {})
+            r = plain(method, path, **kw)
+            if r["ok"] and path == "/logs" and "after" in asked[-1]:
+                r["data"]["waited"] = True
+            return r
+        self.con.add("a")
+        self.rec.poll()
+        self.assertFalse(self.rec.follows)
+        with unittest.mock.patch.object(self.con, "request_json", waiting):
+            self.con.add("b")
+            self.rec.poll()
+            self.assertTrue(self.rec.follows)
+            self.assertEqual((asked[0]["after"], asked[0]["wait_ms"]), (1, kr.WAIT_MS))
+            self.con.alive = False
+            self.rec.poll()
+        self.assertFalse(self.rec.follows)
+        self.assertEqual(self.text().count("klog b"), 1)
+
     def test_gap(self):
         self.con.add("a")
         self.rec.poll()

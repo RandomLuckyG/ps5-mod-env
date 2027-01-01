@@ -87,9 +87,8 @@ bool handle_mem(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp
                        ",\"hex\":" + json_str(ok ? hex_encode(buf.data(), len) : "") + "}";
             } else {
                 std::vector<uint8_t> bytes;
-                hex_decode(op.str("hex", ""), bytes);
-                std::string ec, eh;
-                bool ok = MemEngine::instance().write_mem(pid, addr, bytes.data(), bytes.size(), ec, eh);
+                std::string ec = "E_INVALID_ARG", eh;
+                bool ok = kind == "write" && hex_decode(op.str("hex", ""), bytes) && !bytes.empty() && MemEngine::instance().write_mem(pid, addr, bytes.data(), bytes.size(), ec, eh);
                 arr += "{\"ok\":" + std::string(ok ? "true" : "false") + ",\"code\":" + json_str(ok ? "E_OK" : ec) + "}";
             }
         }
@@ -108,6 +107,7 @@ bool handle_mem(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp
             return true;
         }
         std::string obj = "{";
+        size_t failed = 0;
         for (size_t i = 0; i < fields->aval.size(); ++i) {
             if (i) obj += ",";
             const auto& f = fields->aval[i];
@@ -119,10 +119,11 @@ bool handle_mem(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp
                          (type == "u32" || type == "i32" || type == "f32") ? 4 :
                          (type == "cstr") ? static_cast<size_t>(std::min<uint64_t>(f.u64("len", 32), 63)) : 8;
             std::string err;
-            MemEngine::instance().read_mem(pid, base + off, buf, len, err);
+            const bool got = MemEngine::instance().read_mem(pid, base + off, buf, len, err);
             obj += json_str(name) + ":";
-            if (type == "f32") { float v; memcpy(&v, buf, 4); obj += std::to_string(v); }
-            else if (type == "f64") { double v; memcpy(&v, buf, 8); obj += std::to_string(v); }
+            if (!got) { obj += "null"; ++failed; }          // zeros would look like values
+            else if (type == "f32") { float v; memcpy(&v, buf, 4); obj += json_float(v); }
+            else if (type == "f64") { double v; memcpy(&v, buf, 8); obj += json_float(v, 15); }
             else if (type == "ptr" || type == "u64") { uint64_t v; memcpy(&v, buf, 8); obj += json_str(hex_u64(v)); }
             else if (type == "i32") { int32_t v; memcpy(&v, buf, 4); obj += std::to_string(v); }
             else if (type == "u32") { uint32_t v; memcpy(&v, buf, 4); obj += std::to_string(v); }
@@ -130,7 +131,7 @@ bool handle_mem(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp
             else { obj += json_str(hex_encode(buf, len)); }
         }
         obj += "}";
-        resp.body = ok_resp("{\"base\":" + json_str(hex_u64(base)) + ",\"fields\":" + obj + "}");
+        resp.body = ok_resp("{\"base\":" + json_str(hex_u64(base)) + ",\"fields\":" + obj + ",\"unreadable\":" + std::to_string(failed) + "}");
         return true;
     }
 
@@ -179,7 +180,11 @@ bool handle_mem(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp
             pid_t pid = resolve_pid_arg(jbody, req);
             uint64_t addr = MemEngine::instance().resolve_addr(pid, jbody.u64("addr", 0), jbody.boolean("is_rva", false));
             std::vector<uint8_t> bytes;
-            hex_decode(jbody.str("hex", ""), bytes);
+            if (!hex_decode(jbody.str("hex", ""), bytes) || bytes.empty()) {
+                resp.status = 400;
+                resp.body = err_resp("E_INVALID_ARG", "Valid non-empty hex string required");
+                return true;
+            }
             std::string ec, eh;
             uint64_t id = MemEngine::instance().add_freeze(pid, addr, bytes, ec, eh);
             if (!id) {
