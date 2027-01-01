@@ -49,9 +49,9 @@ bool handle_ai(const HttpRequest& req, const JsonVal& jbody, HttpResponse& resp)
             "\"POST /patch/apply\",\"POST /patch/probe\",\"POST /patch/rollback\",\"POST /patch/rollback_all\",\"POST /patch/clear_cache\",\"GET /patch/list\",\"POST /patch/load_xml\","
             "\"POST /vfs/add\",\"DELETE /vfs/remove\",\"GET /vfs/list\","
             "\"POST /save/backup\",\"POST /save/restore\",\"GET /save/list\","
-            "\"POST /console/kill\",\"POST /console/launch\",\"POST /console/restart\",\"POST /console/reboot\",\"GET /console/crash\",\"GET /console/status\",\"GET /watch\","
+            "\"POST /console/kill\",\"POST /console/launch\",\"POST /console/restart\",\"POST /console/reboot\",\"POST /console/refresh_home\",\"GET /console/crash\",\"GET /console/status\",\"GET /watch\","
             "\"POST /pad/inject\",\"POST /pad/combo\",\"POST /pad/record/start\",\"POST /pad/record/stop\",\"POST /pad/replay\","
-            "\"POST /pad/macro\",\"GET /pad/macro/status\",\"POST /pad/macro/cancel\","
+            "\"POST /pad/open\",\"POST /pad/close\",\"POST /pad/reset\",\"GET /pad/status\",\"GET /crash/logs\",\"POST /crash/logs\",\"POST /pad/macro\",\"GET /pad/macro/status\",\"POST /pad/macro/cancel\","
             "\"GET /capture\",\"GET /perf\",\"POST /overlay\",\"GET /overlay\",\"POST /selftest/run\""
             "]}";
         resp.body = ok_resp(data);

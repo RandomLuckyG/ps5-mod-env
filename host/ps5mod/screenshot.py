@@ -64,3 +64,22 @@ $stream.Close()
         return {"ok": False, "backend": "windows_wic", "error": proc.stderr.strip()}
 
     return {"ok": False, "backend": "none", "error": "Install Pillow or run on Windows WIC for .jxr decoding"}
+
+
+_last: Dict[str, Any] = {"small": None}
+
+
+def changed_percent(path: Path) -> Optional[float]:
+    """How many percent of the picture differ from the screenshot before this one (None: first one, or no Pillow).
+    About 0 after a press: the press probably did nothing. A moving game always differs."""
+    if not HAS_PILLOW:
+        return None
+    try:
+        with Image.open(path) as im:
+            small = im.convert("L").resize((64, 36)).tobytes()
+    except OSError:
+        return None
+    before, _last["small"] = _last["small"], small
+    if before is None:
+        return None
+    return round(100.0 * sum(abs(a - b) > 8 for a, b in zip(small, before)) / len(small), 1)

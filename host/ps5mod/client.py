@@ -8,13 +8,14 @@ import os
 import socket
 import struct
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from .screenshot import convert_screenshot
+from .screenshot import changed_percent, convert_screenshot
 from .sprx_audit import verify_sprx
 
 # Downloaded images land here; override with PS5MOD_CACHE (an installed package has no repo folder next to it).
@@ -43,6 +44,7 @@ class PS5Client:
         self.http_port = http_port
         self.bin_port = bin_port
         self.timeout = timeout
+        self._silent = False      # the last request got no answer: knock first, so that an unreachable console costs 3 s
 
     @property
     def base_url(self) -> str:
@@ -98,6 +100,11 @@ class PS5Client:
 
     def request_json(self, method: str, path: str, body: Optional[Dict[str, Any]] = None,
                      params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Dict[str, Any]:
+        try:
+            self._knock(timeout or self.timeout)
+        except OSError as e:
+            self._silent = True
+            return {"ok": False, "code": "E_NET", "data": {}, "hint": str(e)}
         url = self.base_url + path
         if params:
             q = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
@@ -112,6 +119,7 @@ class PS5Client:
         try:
             with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
+                self._silent = False
                 return json.loads(raw)
         except urllib.error.HTTPError as e:
             try:
@@ -123,10 +131,22 @@ class PS5Client:
             except Exception:
                 return {"ok": False, "code": f"E_HTTP_{e.code}", "data": {}, "hint": raw}
         except Exception as e:
+            self._silent = True
             return {"ok": False, "code": "E_NET", "data": {}, "hint": str(e)}
+
+    def _knock(self, timeout: float) -> None:
+        """Raises OSError after 3 s when nobody is there, before a request with a long timeout waits for it."""
+        if self._silent or timeout > 20:
+            socket.create_connection((self.host, self.http_port), timeout=3).close()
 
     def request_raw(self, method: str, path: str, raw_body: Optional[bytes] = None,
                     params: Optional[Dict[str, Any]] = None) -> Tuple[int, bytes]:
+        status, body, _ = self.request_full(method, path, raw_body, params)
+        return status, body
+
+    def request_full(self, method: str, path: str, raw_body: Optional[bytes] = None, params: Optional[Dict[str, Any]] = None,
+                     timeout: Optional[float] = None) -> Tuple[int, bytes, Dict[str, str]]:
+        self._knock(timeout or self.timeout)
         url = self.base_url + path
         if params:
             q = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
@@ -137,11 +157,11 @@ class PS5Client:
             headers["Content-Type"] = "application/octet-stream"
         req = urllib.request.Request(url, data=raw_body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return resp.status, resp.read()
+            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
+                return resp.status, resp.read(), dict(resp.headers.items())
         except urllib.error.HTTPError as e:
             try:
-                return e.code, e.read()
+                return e.code, e.read(), dict(e.headers.items())
             finally:
                 e.close()
 
@@ -158,22 +178,26 @@ class PS5Client:
 
     def grab_screenshot(self, out_path: Path, trigger: bool = True,
                         crop: Optional[Tuple[int, int, int, int]] = None,
-                        max_dim: int = 1280) -> Dict[str, Any]:
-        """Fast PS5 -> PC screenshot bridge (zero user interaction) over TCP :9501 with HTTP fallback."""
+                        max_dim: int = 1280, open_pad: bool = True) -> Dict[str, Any]:
+        """Screenshot of the console as a picture on the PC. trigger: take a new one. It uses the virtual pad that is
+        connected; open_pad: open one when there is none (and leave it connected). An old picture is never returned as a
+        new one: the answer is E_NO_NEW_CAPTURE and no file is written."""
         import time as _time
         t0 = _time.perf_counter()
-        cmd = "CAPTURE_LIVE" if trigger else "CAPTURE"
-        raw = b""
-        transport = "tcp_9501"
-        try:
-            raw = self.bin_stream_command(cmd)
-        except Exception:
-            raw = b""
-        if not raw:
-            transport = "http_9500"
-            code, raw = self.request_raw("GET", "/capture/live", params={"trigger": "1" if trigger else "0"})
-            if code != 200 or not raw:
+        status, raw, headers = self.request_full("GET", "/capture/live", params={
+            "trigger": "1" if trigger else "0", "open_pad": "1" if trigger and open_pad else "0"}, timeout=max(self.timeout, 45))
+        if status != 200 or not raw:
+            try:
+                return json.loads(raw.decode("utf-8"))
+            except ValueError:
                 return {"ok": False, "code": "E_NO_CAPTURE", "hint": "No screenshot captured from PS5"}
+        fresh = {"1": True, "0": False}.get(headers.get("X-Capture-Fresh", ""))      # None: daemon older than 1.3.3
+        age = headers.get("X-Capture-Age")
+        about = {"fresh": fresh, "age_s": int(age) if age and age.isdigit() else None}
+        if trigger and fresh is False:
+            return {"ok": False, "code": "E_NO_NEW_CAPTURE", "data": about,
+                    "hint": "The console made no new screenshot; the newest one is old and was not saved. Is the virtual pad open (GET /pad/status)? "
+                            "If it is, POST /pad/reset and try once more; some screens block screenshots"}
 
         # Detect source format by magic bytes
         if raw[:8] == b"\x89PNG\r\n\x1a\n":
@@ -189,7 +213,7 @@ class PS5Client:
             out_path.write_bytes(raw)
             ms = (_time.perf_counter() - t0) * 1000
             return {"ok": True, "path": str(out_path), "format": src_ext.lstrip("."), "bytes": len(raw),
-                    "transport": transport, "latency_ms": round(ms, 1)}
+                    "latency_ms": round(ms, 1), "changed_percent": changed_percent(out_path), **about}
 
         with tempfile.NamedTemporaryFile(suffix=src_ext, delete=False) as tf:
             tf.write(raw)
@@ -199,14 +223,15 @@ class PS5Client:
             ms = (_time.perf_counter() - t0) * 1000
             if conv.get("ok"):
                 return {"ok": True, "path": str(out_path), "src_format": src_ext.lstrip("."),
-                        "bytes": out_path.stat().st_size, "transport": transport,
-                        "backend": conv.get("backend"), "latency_ms": round(ms, 1)}
+                        "bytes": out_path.stat().st_size,
+                        "backend": conv.get("backend"), "latency_ms": round(ms, 1),
+                        "changed_percent": changed_percent(out_path), **about}
             # Fallback: save raw bytes with original extension if converter unavailable
             raw_out = out_path.with_suffix(src_ext)
             raw_out.write_bytes(raw)
             return {"ok": True, "path": str(raw_out), "src_format": src_ext.lstrip("."),
-                    "bytes": len(raw), "transport": transport, "note": conv.get("error", "saved raw"),
-                    "latency_ms": round(ms, 1)}
+                    "bytes": len(raw), "note": conv.get("error", "saved raw"),
+                    "latency_ms": round(ms, 1), **about}
         finally:
             try:
                 tmp.unlink()
@@ -223,8 +248,9 @@ class PS5Client:
             buf.extend(chunk)
         return bytes(buf)
 
-    def send_payload(self, local_path: Path, port: int = 0) -> Dict[str, Any]:
-        """Send an .elf or .bin payload to the PS5 loader (auto-detects 9021/9020/9022/9023 if port=0)."""
+    def send_payload(self, local_path: Path, port: int = 0, output_s: float = 0) -> Dict[str, Any]:
+        """Send an .elf or .bin payload to the PS5 loader (auto-detects 9021/9020/9022/9023 if port=0). output_s: stay
+        connected that long and return what the payload prints (elfldr sends it back on the same connection)."""
         data = local_path.read_bytes()
         ports = [port] if port > 0 else [9021, 9020, 9022, 9023]
         last_err = ""
@@ -232,10 +258,30 @@ class PS5Client:
             try:
                 with socket.create_connection((self.host, p), timeout=4.0) as s:
                     s.sendall(data)
-                return {"ok": True, "port": p, "bytes": len(data), "file": str(local_path)}
+                    answer: Dict[str, Any] = {"ok": True, "port": p, "bytes": len(data), "file": str(local_path)}
+                    if output_s > 0:
+                        answer.update(self._payload_output(s, min(output_s, 60.0)))
+                return answer
             except Exception as e:
                 last_err = str(e)
         return {"ok": False, "code": "E_LOADER_UNREACHABLE", "hint": f"Tried ports {ports}: {last_err}"}
+
+    @staticmethod
+    def _payload_output(s: socket.socket, seconds: float) -> Dict[str, Any]:
+        """Never raises: the payload was sent already, and another try would start it twice."""
+        out, ended, end = b"", False, time.monotonic() + seconds
+        try:
+            s.shutdown(socket.SHUT_WR)
+            while len(out) < 256 * 1024 and time.monotonic() < end:
+                s.settimeout(max(0.05, end - time.monotonic()))
+                chunk = s.recv(65536)
+                if not chunk:
+                    ended = True
+                    break
+                out += chunk
+        except OSError:
+            pass
+        return {"output": out.decode("utf-8", errors="replace"), "payload_ended": ended}
 
     def dump_eboot(self, pid: Optional[int] = None, out_path: Optional[Path] = None) -> Path:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)

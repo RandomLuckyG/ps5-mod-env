@@ -2,6 +2,7 @@
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,6 +15,16 @@ class McpCalls(unittest.TestCase):
         """It passed a timeout that the client did not accept, so every call failed."""
         r = bridge.safe_mcp_call(bridge.PS5Client("127.0.0.1", http_port=1, timeout=1), "ps5_dlsym_batch", {"symbols": ["open"]})
         self.assertEqual(r["code"], "E_NET")
+
+    def test_unreachable_after_three(self):
+        """The third failure in a row says what is down and to stop; an answer in between starts the count again."""
+        client, quiet = bridge.PS5Client("127.0.0.1", http_port=1, timeout=1), {"failures": 0}
+        with unittest.mock.patch.object(bridge, "_net", quiet), unittest.mock.patch.object(bridge.klog_record, "port_state", return_value="silent"):
+            codes = [bridge.safe_mcp_call(client, "ps5_apps_list", {})["code"] for _ in range(4)]
+            self.assertEqual(codes, ["E_NET", "E_NET", "E_CONSOLE_UNREACHABLE", "E_CONSOLE_UNREACHABLE"])
+            with unittest.mock.patch.object(client, "request_json", return_value={"ok": True, "code": "E_OK", "data": {}}):
+                self.assertTrue(bridge.safe_mcp_call(client, "ps5_apps_list", {})["ok"])
+            self.assertEqual(bridge.safe_mcp_call(client, "ps5_apps_list", {})["code"], "E_NET")
 
     def test_waiting_tools(self):
         """The HTTP timeout must be longer than the wait, and a refused press must not take a screenshot."""

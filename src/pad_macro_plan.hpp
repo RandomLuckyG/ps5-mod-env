@@ -12,7 +12,7 @@ namespace padmacro {
 constexpr size_t kMaxSteps = 1000;                       // after repeats are written out
 constexpr int kMaxNesting = 4;
 constexpr uint64_t kMaxTotalMs = 60ULL * 60 * 1000;      // worst case of all steps together
-constexpr uint64_t kMaxHoldMs = 3000;                    // the pad code never holds longer
+constexpr uint64_t kMaxHoldMs = 60 * 1000;
 constexpr uint64_t kMaxSleepMs = 10ULL * 60 * 1000;
 constexpr uint64_t kMaxWaitMs = 20ULL * 60 * 1000;
 constexpr size_t kMaxShots = 20;

@@ -37,6 +37,10 @@ bool handle_macro(const HttpRequest& req, const JsonVal& jbody, HttpResponse& re
         PadMacro::Options opt;
         opt.title_id = jbody.str("title_id", src->str("title_id"));
         opt.start_timeout_ms = static_cast<uint32_t>(std::min<uint64_t>(jbody.u64("start_timeout_ms", 10000), 120000));
+        opt.owner = jbody.str("owner", "").substr(0, 64);
+        opt.takeover = jbody.boolean("takeover", true);
+        opt.again = jbody.boolean("again", false);
+        opt.close_pad = jbody.boolean("close_pad", false);
         const size_t steps = plan.steps.size();
         const uint64_t worst = plan.worst_ms;
         std::string id;

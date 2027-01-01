@@ -2,6 +2,7 @@
 
 #include "common.hpp"
 #include "game_run.hpp"
+#include "pad_session.hpp"
 #include <sys/types.h>
 
 namespace ps5mod {
@@ -52,6 +53,7 @@ struct CrashReport {
     std::string signal_text;     // "signal 4 (SIGILL)" or "exception 0x... (SYSTEM_XO_VIOLATION)" from the kernel dump
     uint64_t fault_addr = 0;     // data/code address the CPU faulted on, when the kernel gives one
     std::string fault_module;    // module that holds the fault address (or rip)
+    std::string saved_logs;      // folder with copies of the log files a client registered (POST /crash/logs)
 };
 
 class ConsoleIO {
@@ -63,12 +65,15 @@ public:
 
     // Console & game lifecycle (full control)
     bool kill_game(pid_t pid, std::string& err);
-    bool launch_game(const std::string& title_id, std::string& err);
+    // state_out: when the console refuses because a title runs or comes up, a name for it ("already_running", ...)
+    bool launch_game(const std::string& title_id, std::string& err, std::string* state_out = nullptr);
     bool suspend_game(pid_t pid, std::string& err);
     bool resume_game(pid_t pid, std::string& err);
     bool restart_game(std::string& err);
     bool reboot_console(std::string& err);
     bool shutdown_console(std::string& err);
+    // Restarts SceShellUI (the home screen); the system starts it again by itself. Refused while a game runs.
+    bool refresh_home(pid_t& new_pid, std::string& err);
     std::string list_installed_apps_json() const;
     bool install_pkg(const std::string& pkg_path, std::string& err, const std::string& ex_uri = "", const std::string& content_id = "");
     static bool sony_function_present(int group, const char* sym);
@@ -84,7 +89,21 @@ public:
     void note_kernel_dump(const std::string& first_line);   // called by the log reader; builds nothing
 
     // Virtual DualSense controller (OS-level libScePad virtual device + IPC fallback)
-    bool init_virtual_pad(std::string& detail_out);
+    // One virtual pad at a time, kept connected between steps. open_pad uses the one that is there; opens and closes wait
+    // for each other, so two clients (or a client that tries again) never create two devices. Answer: "" or an error code.
+    struct PadOpen {
+        std::string owner;       // other clients get E_BUSY until it is closed
+        bool takeover = false;   // tell the person, disconnect their controller, give way when they connect it again
+        bool again = false;      // the person agreed after E_USER_HAS_PAD
+        bool lease = false;      // opened for a screenshot or a macro: closed after 10 minutes without use
+    };
+    std::string open_pad(const PadOpen& o, bool& was_open, std::string& detail);
+    std::string close_pad(const std::string& owner, bool force);
+    std::string reset_pad(const PadOpen& o, std::string& detail);
+    std::string check_pad_use(const std::string& owner);   // before a press
+    bool pad_open() const;
+    bool user_has_pad();
+    void note_pad_line(const std::string& klog_line);
     void close_virtual_pad();
     std::string pad_diag_json(int seconds, bool add_device, int32_t insert_handle, uint32_t buttons = 0, int hold_ms = 150);
     bool bind_virtual_pad(uint64_t device_id, int32_t user_id, std::string& detail_out);
@@ -114,6 +133,9 @@ private:
     ConsoleIO() = default;
     static void* watchdog_thread_fn(void* arg);
     void watchdog_loop();
+    bool init_virtual_pad(std::string& detail_out);   // pad_open_mu_ held
+    void drop_virtual_pad();                          // pad_open_mu_ held
+    void pad_tick();
     static bool find_latest_capture_file(std::string& path_out, time_t* mtime_out = nullptr);
 
     mutable pthread_mutex_t mu_ = PTHREAD_MUTEX_INITIALIZER;
@@ -135,6 +157,12 @@ private:
     uint64_t pending_dump_ms_ = 0;
     uint64_t pending_dump_last_id_ = 0;
     uint64_t pending_dump_quiet_since_ms_ = 0;
+
+    pthread_mutex_t pad_open_mu_ = PTHREAD_MUTEX_INITIALIZER;   // one open or close at a time; taken before pad_mu_
+    mutable pthread_mutex_t pad_mu_ = PTHREAD_MUTEX_INITIALIZER;
+    PadDevices pad_devices_;    // guarded by pad_mu_
+    PadSession pad_session_;    // guarded by pad_mu_
+    uint64_t pad_run_ = 0;      // watchdog only
 
     PadState pad_state_;
     bool recording_ = false;

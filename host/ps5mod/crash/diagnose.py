@@ -88,7 +88,7 @@ def diagnose(crash: Dict[str, Any], ctx: Optional[Dict[str, Any]] = None) -> Dic
     fault["symbol"] = nearest_symbol(syms, rva) if rva else None
 
     suspects: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    klog = " ".join(crash.get("klog_tail_50") or []) + " " + str(crash.get("trigger_line", ""))
+    klog = " ".join((crash.get("klog_before") or []) + (crash.get("klog_tail_50") or [])) + " " + str(crash.get("trigger_line", ""))
     for pl in ctx.get("plugins", []):
         path = pl.get("path", "")
         base = path.rsplit("/", 1)[-1]

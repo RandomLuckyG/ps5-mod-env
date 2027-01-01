@@ -73,7 +73,10 @@ void* PadMacro::thread_fn(void* arg) {
     return nullptr;
 }
 
-bool PadMacro::game_ok() { return live_->game.poll() == GameWatch::State::Running && !live_->game.gone(); }
+bool PadMacro::game_ok() {
+    if (opt_.takeover && ConsoleIO::instance().user_has_pad()) return false;
+    return live_->game.poll() == GameWatch::State::Running && !live_->game.gone();
+}
 
 bool PadMacro::wait_ms(uint64_t ms) {
     const uint64_t end = monotonic_ms() + ms;
@@ -111,15 +114,18 @@ bool PadMacro::run_step(size_t i, Result& r) {
             PadState ps;
             ps.buttons = s.buttons;
             ps.lx = s.lx; ps.ly = s.ly; ps.rx = s.rx; ps.ry = s.ry;
-            ps.hold_ms = s.ms;
+            ps.hold_ms = 0;                                  // held here, so that a cancel or a crash ends it at once
             std::string err;
-            ConsoleIO::instance().inject_pad(ps, -1, err);   // with a button: holds, then lets go
-            if (s.buttons == 0) {                            // stick only: inject_pad does not wait or let go
-                const bool ok = wait_ms(s.ms);
-                ConsoleIO::instance().inject_pad(PadState{}, -1, err);
-                if (!ok) return false;
+            if (!ConsoleIO::instance().pad_open()) {
+                if (!wait_ms(700)) return false;             // the person's controller may be the reason
+                r.outcome = "failed";
+                r.detail = "the console removed the virtual pad";
+                return false;
             }
-            return wait_ms(0);
+            ConsoleIO::instance().inject_pad(ps, -1, err);
+            const bool ok = wait_ms(s.ms);
+            ConsoleIO::instance().inject_pad(PadState{}, -1, err);
+            return ok && wait_ms(0);
         }
         case padmacro::Kind::WaitLog: {
             FileFollower f;
@@ -200,9 +206,15 @@ void PadMacro::run() {
     }
     if (state == "done") {
         std::string pd;
-        if (!ConsoleIO::instance().init_virtual_pad(pd)) {
+        bool was_open = false;
+        ConsoleIO::PadOpen po;
+        po.owner = opt_.owner;
+        po.takeover = opt_.takeover;
+        po.again = opt_.again;
+        po.lease = true;
+        code = ConsoleIO::instance().open_pad(po, was_open, pd);
+        if (!code.empty()) {
             state = "failed";
-            code = "E_VPAD";
             detail = "The virtual pad did not open: " + pd;
         }
     }
@@ -226,6 +238,11 @@ void PadMacro::run() {
             state = "failed";
             code = "E_STEP_FAILED";
             detail = r.detail;
+        } else if (opt_.takeover && ConsoleIO::instance().user_has_pad()) {
+            r.outcome = "aborted";
+            state = "aborted";
+            code = "E_USER_HAS_PAD";
+            detail = "The person took the controller back during step " + std::to_string(i) + " (" + plan_.steps[i].label + ")";
         } else {
             // The game ended. Wait for the crash report so the answer says which it was.
             r.outcome = "aborted";
@@ -238,7 +255,7 @@ void PadMacro::run() {
         MutexGuard g(&mu_);
         results_[i] = r;
     }
-    ConsoleIO::instance().close_virtual_pad();
+    if (opt_.close_pad || state == "cancelled") ConsoleIO::instance().close_pad(opt_.owner, false);
     finish(state, code, detail);
     LogHub::instance().push("macro", state == "done" ? "INFO" : "WARN", id_ + " " + state + (detail.empty() ? "" : ": " + detail));
     MutexGuard g(&mu_);

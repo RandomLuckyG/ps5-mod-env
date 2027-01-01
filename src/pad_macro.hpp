@@ -2,7 +2,9 @@
 
 // Runs pad macros on the console (POST /pad/macro). One at a time, in its own thread. Rules it keeps:
 //  - no button is pressed unless the game it started with is still alive (checked right before every press);
-//  - the virtual pad is always closed at the end: finished, failed, cancelled or the daemon stops.
+//  - it uses a virtual pad that is already connected and leaves it connected; one that it opened is closed when nobody
+//    uses it for 10 minutes, when the macro is cancelled and when the daemon stops;
+//  - it stops when the person connects their own controller.
 
 #include "pad_macro_plan.hpp"
 
@@ -15,6 +17,10 @@ public:
     struct Options {
         std::string title_id;             // empty: whatever game runs
         uint32_t start_timeout_ms = 10000;  // how long to wait for the game to appear
+        std::string owner;                // as in /pad/open
+        bool takeover = true;             // tell the person and disconnect their controller
+        bool again = false;               // the person agreed after E_USER_HAS_PAD
+        bool close_pad = false;           // close the pad at the end although the macro did not open it
     };
     // False with err when a macro already runs or the thread cannot start.
     bool start(padmacro::Plan plan, const Options& opt, std::string& id_out, std::string& err);

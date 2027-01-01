@@ -17,6 +17,8 @@ exist to turn "unknown" into "verified" quickly.
 
 **v1.3.2 beta:** the released files were run on the same 13.60 console on 2026-12-31: tester 24 of 24 with a PS4 game, normal ELF `compat_check` with 0 failures on a PS5 title.
 
+**v1.3.3 beta:** run on the same 13.60 console on 2027-01-01; what was tested is in the CHANGELOG and the release notes.
+
 ## What depends on the firmware
 
 | Area | Depends on | Risk on other firmwares |

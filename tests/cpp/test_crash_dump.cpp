@@ -76,6 +76,17 @@ int main() {
     CHECK(parse_last_dump(std::vector<std::string>{"nothing here", "# not a dump"}).found == false);
     CHECK(parse_last_dump(std::vector<std::string>{}).found == false);
 
+    // --- what the log says about the end of a game, and the lines before a crash
+    CHECK(speaks_of_fault("signal SIGSEGV") && speaks_of_fault("GPU_FAULT_PAGE_FAULT_ASYNC") && speaks_of_fault("page fault at 0x0"));
+    CHECK(!speaks_of_fault("using the default profile") && !speaks_of_fault("SIGSEGV:       normal") && !speaks_of_fault(""));
+    CHECK(speaks_of_fault("default handler: page fault"));
+    const std::vector<std::string> log = {"old", "<118>[SceShellCore] FMEM   1.8/   4.2 X", "one", "two", "#",
+                                          "# A user thread receives a fatal signal", "# signal: 4 (SIGILL)", "three", "GPU_FAULT", "after"};
+    CHECK((lines_before(log, "# signal: 4 (SIGILL)", true, 2) == std::vector<std::string>{"one", "two"}));
+    CHECK((lines_before(log, "GPU_FAULT", false, 2) == std::vector<std::string>{"# signal: 4 (SIGILL)", "three"}));   // an older dump does not count
+    CHECK(lines_before(log, "GPU_FAULT", false, 100).size() == 6);
+    CHECK(lines_before({}, "x", true, 5).empty());
+
     if (g_fail == 0) std::puts("ALL PASS");
     return g_fail ? 1 : 0;
 }

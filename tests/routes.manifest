@@ -11,6 +11,7 @@ GET /console/crash
 POST /console/kill
 POST /console/launch
 POST /console/reboot
+POST /console/refresh_home
 POST /console/restart
 POST /console/resume
 POST /console/shutdown
@@ -18,6 +19,8 @@ GET /console/status
 GET /console/storage
 POST /console/suspend
 POST /console/toast
+GET /crash/logs
+POST /crash/logs
 GET /daemon/creds
 POST /daemon/exit
 GET /debug/backtrace
@@ -70,6 +73,7 @@ POST /pad/open
 POST /pad/record/start
 POST /pad/record/stop
 POST /pad/replay
+POST /pad/reset
 GET /pad/status
 POST /patch/apply
 POST /patch/clear_cache

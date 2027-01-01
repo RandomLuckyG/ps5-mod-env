@@ -4,7 +4,16 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE AND DEFINED ENV{PS5_PAYLOAD_SDK})
     set(CMAKE_TOOLCHAIN_FILE "$ENV{PS5_PAYLOAD_SDK}/toolchain/prospero.cmake" CACHE PATH "")
 endif()
 
-project(ps5_mod_env VERSION 1.3.2 LANGUAGES CXX)
+project(ps5_mod_env VERSION 1.3.3 LANGUAGES CXX)
+
+# An SDK without the offsets of the newest firmwares builds fine and then fails on those consoles
+option(ALLOW_OLD_SDK "Build with an SDK that has no offsets for firmware 14.42" OFF)
+if(NOT ALLOW_OLD_SDK AND DEFINED ENV{PS5_PAYLOAD_SDK})
+    file(READ "$ENV{PS5_PAYLOAD_SDK}/target/lib/crt1.o" CRT1_HEX HEX)
+    if(NOT CRT1_HEX MATCHES "^(..)*00004214")
+        message(FATAL_ERROR "This ps5-payload-sdk has no offsets for firmware 14.42. Use a newer one, or -DALLOW_OLD_SDK=ON.")
+    endif()
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,6 +30,7 @@ set(SOURCES
     src/plugin_service.cpp
     src/firmware_check.cpp
     src/console_io.cpp
+    src/crash_logs.cpp
     src/pad_macro.cpp
     src/selftest.cpp
     src/ftp_server.cpp

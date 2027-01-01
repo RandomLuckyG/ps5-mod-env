@@ -1,6 +1,8 @@
 #include "kmem_lock.hpp"
 #include "console_io.hpp"
 #include "crash_dump.hpp"
+#include "crash_logs.hpp"
+#include "pad_macro.hpp"
 #include "vfs_apply.hpp"
 #include "plugin_service.hpp"
 #include "capture_policy.hpp"
@@ -74,6 +76,8 @@ static void klog_panic_trampoline(const std::string& line) {
     ConsoleIO::instance().on_fatal_klog_line(line);
 }
 
+static void klog_pad_trampoline(const std::string& line) { ConsoleIO::instance().note_pad_line(line); }
+
 void ConsoleIO::note_kernel_dump(const std::string& first_line) {
     MutexGuard g(&mu_);
     if (pending_dump_ms_ != 0) return;   // already waiting for this dump
@@ -88,12 +92,14 @@ void ConsoleIO::start() {
     mkdir("/data/ps5_mod_env", 0755);
     mkdir("/data/ps5_mod_env/crashes", 0755);
     LogHub::instance().set_klog_callback(klog_panic_trampoline);
+    LogHub::instance().set_klog_line_callback(klog_pad_trampoline);
     create_thread(&watchdog_tid_, watchdog_thread_fn, this, kBackgroundStackBytes);
 }
 
 void ConsoleIO::stop() {
     if (!running_.exchange(false)) return;
     LogHub::instance().set_klog_callback(nullptr);
+    LogHub::instance().set_klog_line_callback(nullptr);
     close_virtual_pad();
     pthread_join(watchdog_tid_, nullptr);
 }
@@ -122,8 +128,13 @@ void ConsoleIO::on_fatal_klog_line(const std::string& trigger_line) {
         last_panic_flush_ms_ = now_mono;
     }
 
-    // Grab last 50 klog lines immediately
-    auto recent = LogHub::instance().query(0, "klog", "", 50);
+    // The last 50 useful klog lines (without the memory statistics that fill the log)
+    std::vector<std::string> recent;
+    {
+        for (const auto& e : LogHub::instance().query(0, "klog", "", 600))
+            if (!crashdump::is_noise(e.message)) recent.push_back(e.message);
+        if (recent.size() > 50) recent.erase(recent.begin(), recent.end() - 50);
+    }
 
     // Gather faulting process / Title ID / fault RVA / register lines
     pid_t pid = -1;
@@ -149,19 +160,20 @@ void ConsoleIO::on_fatal_klog_line(const std::string& trigger_line) {
     std::string regs_summary;
     for (const auto& e : recent) {
         if (!fault_rip) {
-            fault_rip = extract_hex_field(e.message, "rip=");
-            if (!fault_rip) fault_rip = extract_hex_field(e.message, "RIP=");
+            fault_rip = extract_hex_field(e, "rip=");
+            if (!fault_rip) fault_rip = extract_hex_field(e, "RIP=");
         }
-        if (e.message.find("rax=") != std::string::npos || e.message.find("RAX=") != std::string::npos ||
-            e.message.find("rsp=") != std::string::npos || e.message.find("RSP=") != std::string::npos ||
-            e.message.find("cr2=") != std::string::npos || e.message.find("CR2=") != std::string::npos) {
+        if (e.find("rax=") != std::string::npos || e.find("RAX=") != std::string::npos ||
+            e.find("rsp=") != std::string::npos || e.find("RSP=") != std::string::npos ||
+            e.find("cr2=") != std::string::npos || e.find("CR2=") != std::string::npos) {
             if (!regs_summary.empty()) regs_summary += " | ";
-            regs_summary += e.message;
+            regs_summary += e;
         }
     }
     // The kernel writes a full crash dump ("# A user thread receives a fatal signal ..." with rip, registers, backtrace
     // and the module list). The "rip=" search above never matched that format, so reports had no address.
     std::string signal_text, fault_module, dump_json;
+    std::vector<std::string> before;
     uint64_t fault_addr = 0;
     {
         auto tail = LogHub::instance().query(0, "klog", "", 2500);
@@ -169,6 +181,7 @@ void ConsoleIO::on_fatal_klog_line(const std::string& trigger_line) {
         lines.reserve(tail.size());
         for (const auto& e : tail) lines.push_back(e.message);
         crashdump::Dump d = crashdump::parse_last_dump(lines, pid > 0 ? static_cast<long>(pid) : 0);
+        before = crashdump::lines_before(lines, trigger_line, d.found, 150);
         if (d.found) {
             if (d.rip()) fault_rip = d.rip();
             if (d.has_fault_addr) fault_addr = d.fault_addr;
@@ -220,9 +233,13 @@ void ConsoleIO::on_fatal_klog_line(const std::string& trigger_line) {
     std::string klog_arr = "[";
     for (size_t i = 0; i < recent.size(); ++i) {
         if (i) klog_arr += ",";
-        klog_arr += json_str(recent[i].message);
+        klog_arr += json_str(recent[i]);
     }
     klog_arr += "]";
+    std::string before_arr = "[";
+    for (size_t i = 0; i < before.size(); ++i) before_arr += (i ? "," : "") + json_str(before[i]);
+    before_arr += "]";
+    const std::string saved_logs = pid > 0 ? CrashLogs::instance().save(title_id, pid, "crash") : "";
 
     std::string report_json = "{\n"
         "  \"ts_ms\": " + std::to_string(ts) + ",\n"
@@ -233,6 +250,8 @@ void ConsoleIO::on_fatal_klog_line(const std::string& trigger_line) {
         "  \"fault_rva\": " + json_str(hex_u64(fault_rva)) + ",\n"
         "  \"registers\": " + json_str(regs_summary) + ",\n"
         "  \"trigger_line\": " + json_str(trigger_line) + ",\n"
+        "  \"saved_logs\": " + json_str(saved_logs) + ",\n"
+        "  \"klog_before\": " + before_arr + ",\n"
         "  \"klog_tail_50\": " + klog_arr + dump_json + "\n"
         "}\n";
 
@@ -263,6 +282,7 @@ void ConsoleIO::on_fatal_klog_line(const std::string& trigger_line) {
         last_crash_.fault_addr = fault_addr;
         last_crash_.fault_module = fault_module;
         last_crash_.report_path = fname;
+        last_crash_.saved_logs = saved_logs;
         if (!signal_text.empty() && pid > 0) run_.on_crash(pid);   // only a real kernel dump, not any line that says "fault"
     }
 
@@ -299,6 +319,7 @@ void ConsoleIO::watchdog_loop() {
             }
         }
         if (!dump_line.empty()) on_fatal_klog_line(dump_line);
+        pad_tick();
         PluginHooks::instance().poll();   // hook requests of injected plugins (off unless config plugin_hooks)
         if (KMemLock::check_now())
             LogHub::instance().push("daemon", "WARN", "The daemon had lost its capabilities; they were put back");
@@ -346,18 +367,22 @@ void ConsoleIO::watchdog_loop() {
             { MutexGuard g(&mu_); dump_pending = pending_dump_ms_ != 0; }
             if (dump_pending) { usleep(500000); continue; }   // the report is built when the dump is complete
             // Previously active game exited — scan klog for crash/fault RVA
-            auto logs = LogHub::instance().query(last_klog_id_, "klog", "(SIGSEGV|SIGBUS|SIGILL|fault|panic|rip=)", 20);
-            if (!logs.empty()) {
-                on_fatal_klog_line(logs.back().message);
-            } else {
-                // The dump is logged before the game disappears, so it can be older than last_klog_id_: look for it
-                auto tail = LogHub::instance().query(0, "klog", "", 2500);
-                std::vector<std::string> lines;
-                lines.reserve(tail.size());
-                for (const auto& e : tail) lines.push_back(e.message);
-                if (crashdump::parse_last_dump(lines, static_cast<long>(watched_pid_)).found)
-                    on_fatal_klog_line("kernel crash dump found for pid " + std::to_string(watched_pid_));
-            }
+            bool closed_by_us;
+            std::string title;
+            { MutexGuard g(&mu_); closed_by_us = run_.close_requested(watched_pid_); title = watched_title_; }
+            std::string fault_line;
+            for (const auto& e : LogHub::instance().query(last_klog_id_, "klog", "(SIGSEGV|SIGBUS|SIGILL|fault|panic|rip=)", 20))
+                if (crashdump::speaks_of_fault(e.message)) fault_line = e.message;
+            // The dump is logged before the game disappears, so it can be older than last_klog_id_: look for it
+            auto tail = LogHub::instance().query(0, "klog", "", 2500);
+            std::vector<std::string> lines;
+            lines.reserve(tail.size());
+            for (const auto& e : tail) lines.push_back(e.message);
+            if (crashdump::parse_last_dump(lines, static_cast<long>(watched_pid_)).found)
+                on_fatal_klog_line(fault_line.empty() ? "kernel crash dump found for pid " + std::to_string(watched_pid_) : fault_line);
+            else if (!fault_line.empty() && !closed_by_us)   // a game that the daemon closed did not crash
+                on_fatal_klog_line(fault_line);
+            CrashLogs::instance().save(title, watched_pid_, closed_by_us ? "closed" : "exit");   // after a crash: the same folder again
             game_misses_ = 0;
             MutexGuard g(&mu_);
             watched_pid_ = -1;
@@ -444,7 +469,7 @@ bool ConsoleIO::kill_game(pid_t pid, std::string& err) {
     return true;
 }
 
-bool ConsoleIO::launch_game(const std::string& title_id, std::string& err) {
+bool ConsoleIO::launch_game(const std::string& title_id, std::string& err, std::string* state_out) {
     if (title_id.empty()) {
         err = "title_id required";
         return false;
@@ -464,9 +489,17 @@ bool ConsoleIO::launch_game(const std::string& title_id, std::string& err) {
         sceUserServiceInitialize(nullptr);
         if (sceUserServiceGetForegroundUser(&uid) == 0) param.user_id = uid;
     }
+    CrashLogs::instance().save(title_id, -1, "before_launch");   // the new start overwrites most logs
     int rc = p_launch(title_id.c_str(), nullptr, &param);
     if (rc < 0) {
         err = "sceLncUtilLaunchApp failed rc=" + hex_u64(static_cast<uint32_t>(rc));
+        const uint32_t code = static_cast<uint32_t>(rc);
+        if (state_out && (code == 0x80940010u || code == 0x8094000cu)) {   // seen while a title runs or comes up
+            const GameRun r = game_run();
+            *state_out = !r.running ? "already_launching" : r.title_id == title_id ? "already_running" : "another_title_running";
+            err += " (" + *state_out + "): do not launch again, look at GET /console/status for a few seconds";
+            if (r.running && r.title_id != title_id) err += ". The console may still start " + title_id + " by itself once the other title is closed";
+        }
         return false;
     }
     LogHub::instance().push("daemon", "INFO", "Launched " + title_id + " (app_id=" + std::to_string(rc) + ")");
@@ -523,6 +556,45 @@ bool ConsoleIO::reboot_console(std::string& err) {
         return false;
     }
     return true;
+}
+
+static pid_t shell_ui_pid() {
+    for (const auto& p : MemEngine::instance().list_processes())
+        if (p.comm == "SceShellUI") return p.pid;
+    return -1;
+}
+
+bool ConsoleIO::refresh_home(pid_t& new_pid, std::string& err) {
+    new_pid = -1;
+    ProcInfo game;
+    if (game_run().running || MemEngine::instance().get_active_game(game)) {
+        err = "A game is running: close it first";
+        return false;
+    }
+    static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
+    if (pthread_mutex_trylock(&one) != 0) {
+        err = "The home screen is already being refreshed";
+        return false;
+    }
+    const pid_t old = shell_ui_pid();
+    if (old <= 0) {
+        err = "SceShellUI not found";
+    } else {
+        LogHub::instance().push("daemon", "WARN", "Restarting SceShellUI (pid " + std::to_string(old) + ") to refresh the home screen");
+        if (kill(old, SIGKILL) != 0 && errno != ESRCH) {
+            err = "Could not stop SceShellUI, errno " + std::to_string(errno);
+        } else {
+            const uint64_t until = monotonic_ms() + 30000;
+            while (monotonic_ms() < until) {
+                usleep(300000);
+                const pid_t now = shell_ui_pid();
+                if (now > 0 && now != old) { new_pid = now; break; }
+            }
+            if (new_pid <= 0) err = "SceShellUI did not come back within 30 s: restart the console";
+        }
+    }
+    pthread_mutex_unlock(&one);
+    return new_pid > 0;
 }
 
 bool ConsoleIO::shutdown_console(std::string& err) {
@@ -731,6 +803,8 @@ static uint64_t g_vpad_device_id = 0;
 static int32_t g_vpad_user_id = -1;
 static int32_t g_vpad_last_rc = 0;
 static std::string g_vpad_mode = "uninitialized";
+static int64_t g_vpad_late_since = -1;   // arrivals() before an open that found no device (pad_open_mu_)
+static uint64_t g_vpad_late_klog = 0;
 static Ps5PadData g_vpad_state{};
 static int32_t (*g_mbus_bind)(uint64_t, int32_t) = nullptr;
 static int32_t (*g_mbus_disconnect)(uint64_t) = nullptr;
@@ -805,12 +879,7 @@ static ssize_t read_klog_chunk(int fd, char* buf, size_t sz, int wait_ms) {
     return n <= 0 ? -1 : n;
 }
 
-bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
-    if (g_vpad_open && g_vpad_handle >= 0) {
-        detail_out = "already_open handle=" + std::to_string(g_vpad_handle);
-        return true;
-    }
-
+static bool load_pad_libs(std::string& detail_out) {
     if (!g_vpad_libs_loaded) {
         void* mbus = dlopen("/system/common/lib/libSceMbus.sprx", RTLD_NOW | RTLD_GLOBAL);
         if (!mbus) mbus = dlopen("libSceMbus.sprx", RTLD_NOW | RTLD_GLOBAL);
@@ -830,6 +899,15 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
         (void)priv_rc;
         g_vpad_libs_loaded = true;
     }
+    return true;
+}
+
+bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
+    if (g_vpad_open && g_vpad_handle >= 0) {
+        detail_out = "already_open handle=" + std::to_string(g_vpad_handle);
+        return true;
+    }
+    if (!load_pad_libs(detail_out)) return false;
 
     int uid = SafetyGuard::instance().config().default_user_id;
     if (uid <= 1) {
@@ -858,12 +936,31 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
     // error value even though the device is created), the device id comes from the klog DEVICE_ADDED event and
     // its low 32 bits are the insert handle. The console then opens its "who is using this controller" screen;
     // a Cross press inserted through the new device picks the highlighted user (DEVICE_OWNER_CHANGED). No MBus bind.
-    Ps5AddDeviceParam param{};
-    param.size = static_cast<int32_t>(sizeof(param));
-    param.user_id = 1;
-    for (auto& u : param.unknown) u = static_cast<int32_t>(0xDEADBEEF);
-    int32_t added = scePadVirtualDeviceAddDevice(&param, 3);
-    g_vpad_last_rc = added;
+    // A device that an earlier open created and the console reported too late is used now, instead of adding a second one.
+    Ps5PadData probe;
+    pad_set_neutral(&probe);
+    uint64_t dev_id = 0;
+    size_t arrivals_before = 0;
+    {
+        MutexGuard g(&pad_mu_);
+        arrivals_before = pad_devices_.arrivals();
+        if (g_vpad_late_since >= 0) {
+            dev_id = pad_devices_.arrived_since(static_cast<size_t>(g_vpad_late_since), 0);
+            if (dev_id && (!pad_devices_.all().count(dev_id) || pad_insert_stamped(static_cast<int32_t>(dev_id & 0xFFFFFFFFULL), &probe) != 0)) dev_id = 0;
+            klog_before = g_vpad_late_klog;
+            g_vpad_late_since = -1;
+        }
+    }
+    int32_t added = 0;
+    if (dev_id == 0) {
+        klog_before = LogHub::instance().latest_id();
+        Ps5AddDeviceParam param{};
+        param.size = static_cast<int32_t>(sizeof(param));
+        param.user_id = 1;
+        for (auto& u : param.unknown) u = static_cast<int32_t>(0xDEADBEEF);
+        added = scePadVirtualDeviceAddDevice(&param, 3);
+        g_vpad_last_rc = added;
+    }
 
     auto find_klog = [&](const char* needle, uint64_t dev, uint64_t* user_out) -> bool {
         auto es = LogHub::instance().query(klog_before, "klog", needle, 64);
@@ -885,13 +982,15 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
         return false;
     };
 
-    uint64_t dev_id = 0;
-    uint64_t deadline = monotonic_ms() + 4000;
+    uint64_t deadline = monotonic_ms() + 6000;
     while (dev_id == 0 && monotonic_ms() < deadline) {
         auto kentries = LogHub::instance().query(klog_before, "klog", "DEVICE_ADDED", 16);
         for (const auto& e : kentries) {
-            dev_id = parse_klog_device_added(e.message.c_str());
-            if (dev_id != 0) break;
+            const uint64_t id = parse_klog_device_added(e.message.c_str());
+            if (id == 0) continue;
+            dev_id = id;
+            // A real controller can connect in the same moment: the virtual one is the device that takes our data
+            if (pad_insert_stamped(static_cast<int32_t>(id & 0xFFFFFFFFULL), &probe) == 0) break;
         }
         if (dev_id != 0) break;
         if (kfd >= 0) {
@@ -905,6 +1004,8 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
 
     if (dev_id == 0) {
         g_vpad_mode = "ipc_fallback";
+        g_vpad_late_since = static_cast<int64_t>(arrivals_before);
+        g_vpad_late_klog = klog_before;
         detail_out = "AddDevice rc=" + hex_u64(static_cast<uint32_t>(added)) + ": no DEVICE_ADDED event in the klog";
         LogHub::instance().push("daemon", "WARN", "Virtual DualSense: " + detail_out);
         return false;
@@ -973,13 +1074,12 @@ bool ConsoleIO::init_virtual_pad(std::string& detail_out) {
 // Diagnostic: create the virtual device exactly like Ghostcontrol does (sentinel-filled params, no MBus bind)
 // and return every pad/mbus related klog line seen while the console assigns it to a user.
 std::string ConsoleIO::pad_diag_json(int seconds, bool add_device, int32_t insert_handle, uint32_t buttons, int hold_ms) {
-    if (!g_vpad_libs_loaded) {
-        sceUserServiceInitialize(nullptr);
-        int32_t init_rc = scePadInit();
-        scePadSetProcessPrivilege(1);
-        if (init_rc != 0) return "{\"error\":\"scePadInit rc=" + hex_u64(static_cast<uint32_t>(init_rc)) + "\"}";
-        g_vpad_libs_loaded = true;
-    }
+    MutexGuard og(&pad_open_mu_);
+    std::string lib_err;
+    if (!load_pad_libs(lib_err)) return "{\"error\":" + json_str(lib_err) + "}";
+    if (add_device && g_vpad_open) return "{\"error\":\"the virtual pad is open: close it first, or send add: false\"}";
+    size_t arrivals_before = 0;
+    { MutexGuard g(&pad_mu_); arrivals_before = pad_devices_.arrivals(); }
     if (seconds < 1) seconds = 1;
     if (seconds > 60) seconds = 60;
     uint64_t before = LogHub::instance().latest_id();
@@ -1044,6 +1144,8 @@ std::string ConsoleIO::pad_diag_json(int seconds, bool add_device, int32_t inser
         usleep(200000);
     }
     lines += "]";
+    if (add_device && !found_dev) { MutexGuard g(&pad_mu_); found_dev = pad_devices_.arrived_since(arrivals_before, 0); }
+    if (add_device && found_dev) scePadVirtualDeviceDeleteDevice(static_cast<int32_t>(found_dev & 0xFFFFFFFFULL));   // it used to stay connected
     char hb[96];
     snprintf(hb, sizeof(hb), "[%x,%x,%x,%x,%x,%x]", static_cast<uint32_t>(param.unknown[0]), static_cast<uint32_t>(param.unknown[1]),
              static_cast<uint32_t>(param.unknown[2]), static_cast<uint32_t>(param.unknown[3]),
@@ -1052,7 +1154,105 @@ std::string ConsoleIO::pad_diag_json(int seconds, bool add_device, int32_t inser
            ",\"insert\":" + ins + ",\"klog\":" + lines + "}";
 }
 
-void ConsoleIO::close_virtual_pad() {
+void ConsoleIO::note_pad_line(const std::string& line) {
+    if (line.find("processMbusEvent") == std::string::npos && line.find("[CIM] [") == std::string::npos && line.find("Open Pad [") == std::string::npos) return;
+    MutexGuard g(&pad_mu_);
+    pad_devices_.feed(line);
+}
+
+bool ConsoleIO::pad_open() const { return g_vpad_open && g_vpad_handle >= 0; }
+
+bool ConsoleIO::user_has_pad() {
+    MutexGuard g(&pad_mu_);
+    return pad_session_.user_has_it(monotonic_ms());
+}
+
+std::string ConsoleIO::check_pad_use(const std::string& owner) {
+    MutexGuard g(&pad_mu_);
+    return pad_session_.check_use(owner, monotonic_ms());
+}
+
+std::string ConsoleIO::open_pad(const PadOpen& o, bool& was_open, std::string& detail) {
+    MutexGuard og(&pad_open_mu_);
+    {
+        MutexGuard g(&pad_mu_);
+        const std::string code = pad_session_.check_open(o.owner, o.again, monotonic_ms());
+        if (!code.empty()) { detail = code == "E_BUSY" ? "the virtual pad belongs to \"" + pad_session_.owner() + "\"" : "the person took the controller back"; return code; }
+    }
+    bool gone;
+    { MutexGuard g(&pad_mu_); gone = pad_open() && pad_devices_.removed(g_vpad_device_id); }
+    if (gone) drop_virtual_pad();   // the console removed it: a new one is needed
+    was_open = pad_open();
+    if (!was_open && o.takeover) notify_toast("The AI is taking over the controller. Press PS on yours to take it back.");
+    if (!init_virtual_pad(detail)) return "E_VPAD";
+    if (o.takeover && g_mbus_disconnect) {
+        std::vector<uint64_t> others;
+        { MutexGuard g(&pad_mu_); others = pad_devices_.others(g_vpad_device_id, static_cast<uint32_t>(g_vpad_user_id)); }
+        for (uint64_t id : others) {
+            const int32_t rc = g_mbus_disconnect(id);
+            LogHub::instance().push("daemon", "INFO", "Disconnected controller " + hex_u64(id) + " for the takeover rc=" + hex_u64(static_cast<uint32_t>(rc)));
+        }
+        detail += " disconnected=" + std::to_string(others.size());
+    }
+    MutexGuard g(&pad_mu_);
+    pad_session_.opened(o.owner, o.takeover, o.lease, g_vpad_device_id, pad_devices_.arrivals(), monotonic_ms());
+    return "";
+}
+
+std::string ConsoleIO::close_pad(const std::string& owner, bool force) {
+    MutexGuard og(&pad_open_mu_);
+    bool told;
+    {
+        MutexGuard g(&pad_mu_);
+        if (!force && pad_session_.owned_by_other(owner)) return "E_BUSY";
+        told = pad_session_.takeover() && pad_open();
+        pad_session_.closed();
+    }
+    drop_virtual_pad();
+    if (told) notify_toast("The controller is yours again. Press PS to connect it.");
+    return "";
+}
+
+std::string ConsoleIO::reset_pad(const PadOpen& o, std::string& detail) {
+    const int32_t old = g_vpad_handle;
+    const std::string code = close_pad(o.owner, false);
+    if (!code.empty()) { detail = "the virtual pad belongs to another client"; return code; }
+    usleep(500000);
+    if (old >= 0) scePadVirtualDeviceDeleteDevice(old);   // one disconnect was not always enough; harmless when it is gone
+    usleep(700000);                                       // the console needs a moment to forget the old device
+    bool was_open = false;
+    return open_pad(o, was_open, detail);
+}
+
+// Twice a second: give way to the person, notice a device that the console removed, close a pad nobody uses.
+void ConsoleIO::pad_tick() {
+    if (pthread_mutex_trylock(&pad_open_mu_) != 0) return;   // an open or a close is under way
+    bool user, idle, gone;
+    {
+        const uint64_t now = monotonic_ms();
+        uint64_t starts;
+        { MutexGuard g(&mu_); starts = run_.starts; }
+        MutexGuard g(&pad_mu_);
+        if (starts != pad_run_) { pad_run_ = starts; pad_session_.forget_user(); }
+        if (PadMacro::instance().running()) pad_session_.touch(now);
+        user = pad_session_.user_returned(pad_devices_);
+        gone = pad_open() && pad_devices_.removed(g_vpad_device_id);
+        idle = pad_session_.idle(now);
+        if (user) pad_session_.give_to_user(now);
+        else if (gone || idle) pad_session_.closed();
+    }
+    if (user || gone || idle) {
+        drop_virtual_pad();
+        LogHub::instance().push("daemon", "INFO", user ? "The person connected a controller: the virtual pad was closed"
+                                                       : gone ? "The console removed the virtual pad" : "Virtual pad closed: not used for 10 minutes");
+    }
+    pthread_mutex_unlock(&pad_open_mu_);
+    if (user) notify_toast("You have the controller again. The AI stopped pressing.");
+}
+
+void ConsoleIO::close_virtual_pad() { close_pad("", true); }
+
+void ConsoleIO::drop_virtual_pad() {
     pthread_mutex_lock(&g_vpad_mu);
     bool was = g_vpad_open;
     int32_t h = g_vpad_handle;
@@ -1069,10 +1269,8 @@ void ConsoleIO::close_virtual_pad() {
 }
 
 bool ConsoleIO::bind_virtual_pad(uint64_t device_id, int32_t user_id, std::string& detail_out) {
-    if (!g_vpad_libs_loaded) {
-        std::string tmp;
-        init_virtual_pad(tmp);
-    }
+    MutexGuard og(&pad_open_mu_);
+    if (!load_pad_libs(detail_out)) return false;   // loads only: an open here would add a second pad
     if (user_id <= 1) {
         if (sceUserServiceGetForegroundUser(&user_id) != 0 || user_id <= 1) {
             sceUserServiceGetInitialUser(&user_id);
@@ -1082,6 +1280,7 @@ bool ConsoleIO::bind_virtual_pad(uint64_t device_id, int32_t user_id, std::strin
         detail_out = "mbus_bind unavailable or device_id=0";
         return false;
     }
+    if (pad_open() && device_id != g_vpad_device_id) drop_virtual_pad();
     int32_t rc = g_mbus_bind(device_id, user_id);
     g_vpad_device_id = device_id;
     g_vpad_user_id = user_id;
@@ -1196,7 +1395,17 @@ std::string ConsoleIO::get_storage_json() const {
 }
 
 std::string ConsoleIO::vpad_status_json() const {
-    return "{\"mode\":" + json_str(g_vpad_mode) +
+    std::string known = "[";
+    std::string session;
+    {
+        MutexGuard g(&pad_mu_);
+        for (const auto& d : pad_devices_.all())
+            known += std::string(known.size() > 1 ? "," : "") + "{\"device_id\":" + json_str(hex_u64(d.first)) + ",\"user_id\":" + json_str(hex_u64(d.second)) +
+                     ",\"virtual\":" + (pad_open() && d.first == g_vpad_device_id ? "true" : "false") + "}";
+        session = ",\"owner\":" + json_str(pad_session_.owner()) + ",\"takeover\":" + (pad_session_.takeover() ? "true" : "false") +
+                  ",\"user_has_pad\":" + (pad_session_.user_has_it(monotonic_ms()) ? "true" : "false");
+    }
+    return "{\"mode\":" + json_str(g_vpad_mode) + ",\"open\":" + (pad_open() ? "true" : "false") + session + ",\"controllers\":" + known + "]" +
            ",\"handle\":" + std::to_string(g_vpad_handle) +
            ",\"device_id\":" + json_str(hex_u64(g_vpad_device_id)) +
            ",\"user_id\":" + json_str(hex_u64(static_cast<uint32_t>(g_vpad_user_id))) +
@@ -1356,6 +1565,8 @@ static bool delete_gallery_capture_cleanly(const std::string& path) {
 
 bool ConsoleIO::capture_screen(bool hash_only, int crop_x, int crop_y, int crop_w, int crop_h,
                                CaptureResult& out, std::string& err, bool trigger_new) {
+    static pthread_mutex_t capture_mu = PTHREAD_MUTEX_INITIALIZER;
+    MutexGuard one(&capture_mu);   // two at once would press Create together and take each other's picture
     std::string prev_path;
     time_t prev_mtime = 0;
     find_latest_capture_file(prev_path, &prev_mtime);

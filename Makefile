@@ -21,6 +21,7 @@ SRCS := \
 	src/plugin_service.cpp \
 	src/firmware_check.cpp \
 	src/console_io.cpp \
+	src/crash_logs.cpp \
 	src/pad_macro.cpp \
 	src/selftest.cpp \
 	src/ftp_server.cpp \
@@ -49,10 +50,17 @@ OBJS := $(patsubst src/%.cpp,$(OBJ_DIR)/%.o,$(SRCS))
 
 CXXFLAGS := -std=c++17 -Os -ffunction-sections -fdata-sections \
             -fno-exceptions -fno-rtti -Wall -Wextra -Wno-unused-parameter \
-            -Isrc -DPS5_MOD_ENV_VERSION=\"1.3.2\" $(EXTRA_DEFS)
+            -Isrc -DPS5_MOD_ENV_VERSION=\"1.3.3\" $(EXTRA_DEFS)
 LDFLAGS  := -Wl,--gc-sections -lpthread -lScePad -lSceUserService -ldl
 
-.PHONY: all clean deploy info tester
+.PHONY: all clean deploy info tester check-sdk
+
+# An SDK without the offsets of the newest firmwares builds fine and then fails on those consoles. ALLOW_OLD_SDK=1 skips this.
+check-sdk:
+ifneq ($(ALLOW_OLD_SDK),1)
+	@LC_ALL=C grep -qaP '\x00\x00\x42\x14' "$(PS5_PAYLOAD_SDK)/target/lib/crt1.o" || \
+	  { echo "error: $(PS5_PAYLOAD_SDK) has no offsets for firmware 14.42. Use a newer ps5-payload-sdk, or ALLOW_OLD_SDK=1 for a build of your own."; exit 1; }
+endif
 
 # Tester build: opt-in features default to ON; separate object directory and output file (dist/ps5_mod_env_tester.elf).
 tester:
@@ -63,11 +71,11 @@ all: $(TARGET)
 $(TARGET_DIR) $(OBJ_DIR):
 	@mkdir -p $@
 
-$(OBJ_DIR)/%.o: src/%.cpp $(wildcard src/*.hpp) $(wildcard src/handlers/*.hpp) | $(OBJ_DIR)
+$(OBJ_DIR)/%.o: src/%.cpp $(wildcard src/*.hpp) $(wildcard src/handlers/*.hpp) $(wildcard src/*.inc) | $(OBJ_DIR) check-sdk
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
-$(TARGET_DBG): $(OBJS) | $(TARGET_DIR)
+$(TARGET_DBG): $(OBJS) | $(TARGET_DIR) check-sdk
 	$(CXX) $(CXXFLAGS) -o $@ $(OBJS) $(LDFLAGS)
 
 $(TARGET): $(TARGET_DBG)

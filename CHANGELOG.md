@@ -5,6 +5,33 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.3] - 2027-01-01 (beta)
+
+Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title. Built with the newest ps5-payload-sdk source (ca939c8, 2026-12-27).
+
+### Added
+- **One virtual controller that stays connected.** `/pad/open` gives back the pad that is open, also when several clients ask at once; screenshots, presses and macros use it and leave it connected. `takeover` announces itself on the TV and disconnects the user's pad; the user takes it back with PS. `POST /pad/reset` disconnects twice and opens again. An optional `owner` keeps two clients apart.
+- `ps5_game_restart` (MCP): keeps the crash report, closes the game, launches it again, watches it and takes a screenshot.
+- `ps5_klog_record` (MCP) and `klog-record` (CLI): the console's log on the PC, so that the last lines survive when the whole console goes down. It starts by itself before risky tools, and a long wait ends early when the console is gone.
+- `E_CONSOLE_UNREACHABLE` after three requests without an answer: what is down, and the last log lines.
+- `POST /crash/logs`: files that are copied with a crash and before the next launch.
+- For ports: `ps5_port_check` (recognizes PS1, PS2, PS3, PS4, Xbox 360, N64, PC and other programs, disc images and source code; says what they need and how they are modded), `ps5_sync_folder` (copies only changed files, both directions), `ps5_perf_record` (memory and temperature over time), `docs/PORTING.md`, and two pages in the skill: mods (which kind, tools for each engine, what goes wrong) and ports (the tools for each console, libraries for the PS5, 60 fps and frame generation, how the agent looks up what is missing).
+- `POST /console/refresh_home`: restarts the home screen, for example for a new icon.
+- `ps5_send_payload` takes a file on the PC and returns what the payload prints (`output_seconds`).
+- Screenshots: `fresh`, `age_s`, and `changed_percent` compared with the one before.
+- `tools/sdk_check.py` compares the installed ps5-payload-sdk with the newest source. The build stops when the SDK has no offsets for firmware 14.42.
+- Skill and agent guide: rules for the controller, an unreachable console, the kernel log, and for working without overthinking or repeating tests.
+
+### Changed
+- Crash reports: `klog_before` (lines before the crash, without memory statistics) and `saved_logs`.
+- `/console/launch` names the state when the console refuses. Unknown endpoints answer with similar names and the daemon's version.
+- A macro step can hold a button for 60 s (before: 3 s), and a macro no longer closes a pad that was open before it.
+
+### Fixed
+- Closing a game through the daemon wrote a crash report and switched the automatic loading of patches and plugins off.
+- A screenshot without a new picture returned an old one without saying so (`ps5_grab_screenshot`). It is now `E_NO_NEW_CAPTURE`.
+- `/pad/diag` left its virtual device connected, and a client that gave up during a slow open got a second controller.
+
 ## [1.3.2] - 2026-12-31 (beta)
 
 Built with the newer ps5-payload-sdk, like 1.3.1 beta. Tested on firmware 13.60 only, one console, with a PS4 and a PS5 title.

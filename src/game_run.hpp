@@ -40,6 +40,7 @@ struct GameRun {
     }
     // The daemon was asked to close this process, so its end is not a surprise.
     void on_close_requested(long p) { closing_pid = p; }
+    bool close_requested(long p) const { return p > 0 && closing_pid == p; }
     // A crash report for this process can arrive before or after the process is gone.
     void on_crash(long p) {
         crashed_pid = p;

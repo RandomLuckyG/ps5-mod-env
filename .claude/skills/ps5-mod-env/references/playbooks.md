@@ -30,11 +30,14 @@ A heap address changes at the next start. Keep a static pointer chain (`ps5_scan
 5. Give the plugin its own log under `/data/` and copy it before every relaunch.
 
 ## Port or debug a game: the loop
-1. Save the last crash and logs, close the game, wait until none runs.
-2. Upload (`ps5_ftp_transfer`), launch (`ps5_console_control`).
-3. Wait in steps of at most 30 s (`ps5_wait_until`), check the game after each.
-4. Screenshot. Crash: `GET /console/crash` has the module, the fault address and registers; match them with your symbols.
-5. Change one thing, go back to 1. Write down what each run showed.
+0. A new port: `ps5_port_check` on the game's folder, program, disc image or source code. It says what it is (PS1, PS2, PS3, PS4, Xbox 360, N64, PC ...), what it needs, which ways to the PS5 exist and how such a game is modded. Then read `porting.md` next to this file.
+1. Once: register the port's log with `POST /crash/logs {title_id, paths}`.
+2. Upload what changed: `ps5_sync_folder` (`ps5_ftp_transfer` for one file).
+3. `ps5_game_restart`: crash report kept, closed, launched, watched, picture.
+4. `ps5_pad_macro` to the place you test, `ps5_wait_event` for the log line or the crash.
+5. Crash: `GET /console/crash` has the module, the fault address, registers, the log lines before it and the folder with the saved log; match them with your symbols.
+6. Speed and memory: `ps5_perf_record` at the same place before and after the change.
+7. Change one thing, go back to 2. Write down what each run showed, and do not run the same test twice.
 
 ## Controller
 `ps5_pad_send` / `ps5_pad_and_see` take a bit mask: Create 0x1, Options 0x8, Up 0x10, Right 0x20, Down 0x40, Left 0x80, L1 0x400, R1 0x800, Triangle 0x1000, Circle 0x2000, Cross 0x4000, Square 0x8000. Create held 1200 ms takes a screenshot.

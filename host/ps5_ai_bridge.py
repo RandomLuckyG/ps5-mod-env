@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -39,6 +40,7 @@ except ImportError:
 
 from ps5mod import PS5Client, __version__, convert_screenshot, verify_sprx  # noqa: E402,F401
 from ps5mod import calls as call_record  # noqa: E402
+from ps5mod import klog_record, portkit  # noqa: E402
 from ps5mod import release as daemon_release  # noqa: E402
 from ps5mod.screenshot import HAS_PILLOW  # noqa: E402,F401
 from ps5mod.sprx_audit import (  # noqa: E402,F401
@@ -663,7 +665,7 @@ MCP_TOOLS = [
     {"name": "ps5_gen_header", "description": "Generate #include-ready game_offsets.hpp for a TitleID profile.", "inputSchema": {"type": "object", "properties": {"title_id": {"type": "string"}}, "required": ["title_id"]}},
     {"name": "ps5_scaffold_sprx", "description": "Generate freestanding PS5 SPRX mod template with private 16KB RX trampoline & RO mmap.", "inputSchema": {"type": "object", "properties": {"mod_name": {"type": "string"}, "title_id": {"type": "string"}, "out_dir": {"type": "string"}}, "required": ["mod_name", "out_dir"]}},
     {"name": "ps5_convert_screenshot", "description": "Convert PS5 .jxr HDR screenshot to cropped/downscaled JPEG/PNG.", "inputSchema": {"type": "object", "properties": {"in_path": {"type": "string"}, "out_path": {"type": "string"}, "max_dim": {"type": "integer"}}, "required": ["in_path", "out_path"]}},
-    {"name": "ps5_grab_screenshot", "description": "Zero-interaction fast PS5 -> PC screenshot bridge (triggers live capture over TCP :9501 and converts to JPEG/PNG).", "inputSchema": {"type": "object", "properties": {"out_path": {"type": "string"}, "trigger": {"type": "boolean"}, "max_dim": {"type": "integer"}}, "required": ["out_path"]}},
+    {"name": "ps5_grab_screenshot", "description": "Take a screenshot and save it on the PC as JPEG/PNG. Uses the virtual controller that is connected, or connects one (that disconnects the person's controller) and leaves it connected: do not open and close it around each screenshot. Never returns an old picture as a new one (E_NO_NEW_CAPTURE).", "inputSchema": {"type": "object", "properties": {"out_path": {"type": "string"}, "trigger": {"type": "boolean", "description": "false: only fetch the newest picture that exists"}, "open_pad": {"type": "boolean", "description": "Default true. false while the person is playing: no virtual controller is connected for it"}, "max_dim": {"type": "integer"}}, "required": ["out_path"]}},
     {"name": "ps5_dissect_struct", "description": "Low-token struct dissector: auto-classifies vtables/heap_ptrs/f32/i32, or returns ONLY changed offsets with diff_prev=true.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "is_rva": {"type": "boolean"}, "size": {"type": "integer"}, "diff_prev": {"type": "boolean"}}, "required": ["addr"]}},
     {"name": "ps5_proc_modules", "description": "Compact list of loaded .sprx/eboot modules with base & size (10x smaller than raw VM_MAP).", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}}}},
     {"name": "ps5_dlsym", "description": "Resolve a symbol or 11-char Sony NID inside a loaded module of the target process.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "module": {"type": "string"}, "symbol": {"type": "string"}, "is_nid": {"type": "boolean"}}, "required": ["module", "symbol"]}},
@@ -679,7 +681,7 @@ MCP_TOOLS = [
     {"name": "ps5_ftp_transfer", "description": "Upload/download a file over the console FTP; reports bytes, seconds and average MB/s (progress lines go to stderr). direction = put | get.", "inputSchema": {"type": "object", "properties": {"direction": {"type": "string"}, "local": {"type": "string"}, "remote": {"type": "string"}}, "required": ["direction", "local", "remote"]}},
     {"name": "ps5_ftp_progress", "description": "Live progress of FTP transfers on the console: bytes, percent, MB/s, ETA. Call repeatedly while a transfer runs.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "ps5_apps_list", "description": "List all installed PS5/PS4 games & apps (TitleID, name, version) on the console.", "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "ps5_console_control", "description": "Full console control: action = launch | kill | suspend | resume | restart | reboot | shutdown | toast.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "title_id": {"type": "string"}, "pid": {"type": "integer"}, "msg": {"type": "string"}}, "required": ["action"]}},
+    {"name": "ps5_console_control", "description": "Full console control: action = launch | kill | suspend | resume | restart | refresh_home (starts the home screen again, for new icons; no game may run) | reboot | shutdown | toast.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "title_id": {"type": "string"}, "pid": {"type": "integer"}, "msg": {"type": "string"}}, "required": ["action"]}},
     {"name": "ps5_pkg_install", "description": "Install a .pkg file from /data/ or /mnt/usb0/ (or an extracted TitleDir).", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "title_id": {"type": "string"}, "base_dir": {"type": "string"}}}},
     {"name": "ps5_debug_threads", "description": "List all threads (LWPID, RIP, RVA, RSP, RBP) in the active game.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}}}},
     {"name": "ps5_debug_backtrace", "description": "Unwind live call-stack backtrace (RVAs) of a game thread.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "lwpid": {"type": "integer"}}}},
@@ -689,13 +691,18 @@ MCP_TOOLS = [
     {"name": "ps5_pad_macro", "description": "Run a list of controller steps on the console in one call; it stops as soon as the game ends or crashes, so no press reaches the home screen, and closes the virtual pad at the end. Steps: {\"press\": \"cross\", \"hold_ms\": 100} (names joined with +, sticks lx/ly/rx/ry), {\"sleep\": ms}, {\"wait_log\": {\"path\", \"match\", \"timeout_ms\", \"from\": \"previous_step\"}}, {\"shot\": \"name\"}, {\"repeat\": {\"times\", \"steps\"}}. Look at a screenshot before a macro that confirms menu entries: it can start a new game over a save. Needs daemon 1.3.2 or newer.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "description": "run (default), status or cancel"}, "steps": {"type": "array", "items": {"type": "object"}}, "name": {"type": "string", "description": "instead of steps: a macro stored as /data/ps5_mod_env/macros/<name>.json"}, "title_id": {"type": "string", "description": "Only press in this title"}, "start_timeout_ms": {"type": "integer"}, "id": {"type": "string", "description": "For status and cancel; omit = the last macro"}, "wait": {"type": "integer", "description": "Seconds to wait for the end, default 60, at most 300; still running after that: call status again"}}}},
     {"name": "ps5_pad_and_see", "description": "AI Vision-Action loop in 1 call: press Virtual DualSense button(s), wait delay_ms, and immediately grab a live screenshot to PC so the AI can decide the next button.", "inputSchema": {"type": "object", "properties": {"buttons": {"type": "integer"}, "hold_ms": {"type": "integer"}, "delay_ms": {"type": "integer"}, "out_path": {"type": "string"}, "max_dim": {"type": "integer"}, "require_game": {"type": "boolean", "description": "Press nothing when no game runs (after a crash the press would reach the home screen)"}}, "required": ["buttons"]}},
     {"name": "ps5_scan_pointer_chain", "description": "Recursive multi-level pointer scanner (depth 1-4) tracing a dynamic heap address back to static eboot.bin+RVA.", "inputSchema": {"type": "object", "properties": {"pid": {"type": "integer"}, "addr": {"type": "string"}, "max_depth": {"type": "integer"}, "max_offset": {"type": "integer"}}, "required": ["addr"]}},
+    {"name": "ps5_game_restart", "description": "Restart a game for the next test in one call: keeps the last crash report, closes the game, waits until it is gone, launches it, watches it for watch_s seconds (answers at once when it exits or crashes) and takes a screenshot. Unsaved progress is lost. Another game that runs is closed only with close_other: true (ask the user first).", "inputSchema": {"type": "object", "properties": {"title_id": {"type": "string"}, "watch_s": {"type": "integer", "description": "Seconds to watch the new run, default 20, at most 300"}, "screenshot": {"type": "boolean", "description": "default true"}, "out_path": {"type": "string"}, "close_other": {"type": "boolean"}}, "required": ["title_id"]}},
+    {"name": "ps5_port_check", "description": "First step of a port to the PS5: looks at a folder on this PC (a game, a program or its source code, from a PC or any console), without running anything, and says what it is, which CPU, which graphics, sound and other libraries it needs, the engine, anti-cheat, file names that make trouble on the console, and which ways to the PS5 exist.", "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "Folder or file on this PC"}}, "required": ["path"]}},
+    {"name": "ps5_sync_folder", "description": "Copy a whole folder over FTP, only the files that are missing or changed: direction put = PC to console, get = console to PC; on the console only below /data/ or /mnt/usb0/. Deletes nothing. data.more true: call it again for the rest. One file: ps5_ftp_transfer.", "inputSchema": {"type": "object", "properties": {"direction": {"type": "string", "enum": ["put", "get"]}, "local": {"type": "string"}, "remote": {"type": "string"}, "dry_run": {"type": "boolean", "description": "Only say what would be copied"}}, "required": ["direction", "local", "remote"]}},
+    {"name": "ps5_perf_record", "description": "Measure the running game for a while (up to 300 s): memory first, last, lowest, highest and growth per minute, highest temperatures. Ends at once when the game ends. out_path: also write a CSV file.", "inputSchema": {"type": "object", "properties": {"seconds": {"type": "integer", "description": "default 30"}, "interval": {"type": "number", "description": "default 1"}, "out_path": {"type": "string"}}}},
+    {"name": "ps5_klog_record", "description": "Record the console's log to a file on this PC, so the last lines are still there when the whole console goes down (kernel panic). It starts by itself before the first risky tool (injection, memory write, hook, payload, launch, waiting); stop keeps it off. action = start | stop | status | read (the last lines, without memory statistics). status names the kind of loss: daemon_gone, connection_refused or console_lost (crash, rest mode, power cut or network look the same). Ends with this MCP server. The file can hold private details: do not publish it unread.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["start", "stop", "status", "read"]}, "lines": {"type": "integer", "description": "For read, default 200"}}, "required": ["action"]}},
     {"name": "ps5_api", "description": "Call any REST endpoint of the daemon that has no tool of its own, for example GET /console/crash (last crash), POST /scan/value, GET /tester/report, GET /perf. The PIN is added for you. ps5_capabilities lists the endpoints. The rules of the other tools apply: one memory operation at a time.", "inputSchema": {"type": "object", "properties": {"method": {"type": "string", "enum": ["GET", "POST"]}, "path": {"type": "string", "description": "Path with query, for example /patch/xml_list?title_id=PPSA00000"}, "body": {"type": "object", "description": "JSON body of a POST"}}, "required": ["method", "path"]}},
     {"name": "ps5_install_daemon", "description": "Download the newest ps5-mod-env release from GitHub, check its SHA-256 and send the right ELF to the console: the normal build when the firmware is in the compatibility table or passed the check before, else the tester build. After the tester build: start a game, wait 30 seconds, call this again; after a pass it sends the normal build. Use it when the daemon does not answer. Replaces a normal daemon only with update=true (ask the user) and never while a game runs. Takes up to 2 minutes.", "inputSchema": {"type": "object", "properties": {"firmware": {"type": "string", "description": "Console firmware, for example 13.60; ask the user once"}, "update": {"type": "boolean"}, "tag": {"type": "string", "description": "A certain release instead of the newest, for example v1.3.0"}}, "required": ["firmware"]}},
-    {"name": "ps5_send_payload", "description": "Send an .elf or .bin payload to the PS5 loader (auto-detects ports 9021/9020/9022/9023 or uses explicit port).", "inputSchema": {"type": "object", "properties": {"local_path": {"type": "string"}, "remote_path": {"type": "string"}, "port": {"type": "integer"}}}},
+    {"name": "ps5_send_payload", "description": "Send an .elf or .bin payload to the PS5 loader (auto-detects ports 9021/9020/9022/9023 or uses explicit port). With output_seconds it returns what the payload printed in that time.", "inputSchema": {"type": "object", "properties": {"output_seconds": {"type": "number", "description": "local_path only: 0 to 60"}, "local_path": {"type": "string"}, "remote_path": {"type": "string"}, "port": {"type": "integer"}}}},
     {"name": "ps5_gen_aob", "description": "Auto-generate a unique wildcarded x86-64 AOB signature from a cached eboot.bin at target_rva.", "inputSchema": {"type": "object", "properties": {"eboot_path": {"type": "string"}, "target_rva": {"type": "string"}}, "required": ["eboot_path", "target_rva"]}},
     {"name": "ps5_storage_info", "description": "Get free and total storage (MiB) on /data, /user, and /mnt/usb0.", "inputSchema": {"type": "object", "properties": {}}},
     {"name": "ps5_xml_patches", "description": "XML patch files (PS Patch System / GoldHEN / VI-Patch format) in /data/user/patches/xml_prospero|xml_orbis/<TitleID>.xml. action=list shows the patches and which match the running game version; action=apply saves the selection and applies the named patches (names=[\"*\"] = all that match the version; some are alternatives like 60 FPS / 40 FPS, so choose). Lines of type mask / mask_jump32 search the live image, so they only work on images under 32 MB.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["list", "apply"]}, "title_id": {"type": "string"}, "pid": {"type": "integer"}, "names": {"type": "array", "items": {"type": "string"}}}, "required": ["action", "title_id"]}},
-    {"name": "ps5_pad_control", "description": "Manage the OS Virtual DualSense: action = open | close | status. open creates the device; the console assigns it to the current user (the daemon answers its user picker by itself). bind/evict are advanced.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "device_id": {"type": "string"}, "user_id": {"type": "integer"}}, "required": ["action"]}},
+    {"name": "ps5_pad_control", "description": "The virtual controller: action = open | close | status | reset. open takes over: a message on the TV says so and the person's controller is disconnected. Open it once, leave it connected for the whole task, close it at the end. It closes by itself after 10 minutes without use. When the person connects their controller again the answer is E_USER_HAS_PAD: stop and ask. reset = close and open again when presses do nothing. bind/evict are advanced.", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}, "takeover": {"type": "boolean", "description": "Default true; false = no message, the person's controller is not disconnected by the daemon"}, "again": {"type": "boolean", "description": "Only after the person agreed (E_USER_HAS_PAD)"}, "owner": {"type": "string", "description": "Optional name: other clients then get E_BUSY; send the same name with every press"}, "device_id": {"type": "string"}, "user_id": {"type": "integer"}}, "required": ["action"]}},
     {"name": "ps5_selftest", "description": "Run internal /selftest/run suite on PS5 daemon.", "inputSchema": {"type": "object", "properties": {}}},
 ]
 
@@ -755,6 +762,11 @@ MCP_HINTS = {
     "ps5_pad_macro": ("Run controller steps", DESTROY),                   # presses can overwrite a save
     "ps5_pad_and_see": ("Press buttons and take a screenshot", DESTROY),  # same, and overwrites out_path
     "ps5_scan_pointer_chain": ("Scan for pointer chains", ACT),
+    "ps5_game_restart": ("Close a game and start it again", DESTROY),
+    "ps5_port_check": ("Check a folder before a port to the PS5", READ),
+    "ps5_sync_folder": ("Copy changed files of a folder", DESTROY),       # overwrites files with the same name
+    "ps5_perf_record": ("Measure memory and temperature", ACT),           # may write a CSV file
+    "ps5_klog_record": ("Record the console log on the PC", ACT),         # writes its own files only
     "ps5_api": ("Call any daemon endpoint", DESTROY),
     "ps5_install_daemon": ("Install or update the daemon", DESTROY),
     "ps5_send_payload": ("Send a payload to the loader", DESTROY),
@@ -767,6 +779,129 @@ MCP_HINTS = {
 for _tool in MCP_TOOLS:
     _title, _kind = MCP_HINTS[_tool["name"]]
     _tool["annotations"] = {"title": _title, "readOnlyHint": _kind == READ, "destructiveHint": _kind == DESTROY}
+
+
+_klog: Dict[str, Any] = {"recorder": None, "auto": False}     # auto: switched on by the MCP server
+
+# A crash of the whole console leaves nothing behind on the console: the log has to be on the PC before one of these runs
+RECORD_BEFORE = frozenset((
+    "ps5_mem_write", "ps5_patch_probe", "ps5_xml_patches", "ps5_inject_sprx", "ps5_hook_install", "ps5_hook_remove", "ps5_watchpoint",
+    "ps5_investigate", "ps5_debug_control", "ps5_debug_breakpoint", "ps5_scan_aob", "ps5_scan_pointers", "ps5_scan_pointer_chain",
+    "ps5_send_payload", "ps5_console_control", "ps5_game_restart", "ps5_pad_macro", "ps5_wait_event", "ps5_wait_until"))
+
+
+def record_before(client: PS5Client, name: str) -> None:
+    rec = _klog["recorder"]
+    if _klog["auto"] and name in RECORD_BEFORE and not (rec and rec.running()):
+        rec = _klog["recorder"] = klog_record.KlogRecorder(client, CACHE_DIR / "klog")
+        rec.start()
+
+
+def console_gone() -> str:
+    """What the recorder found out while a tool waits: the kind of loss, or nothing."""
+    rec = _klog["recorder"]
+    return rec.loss if rec and rec.running() else ""
+
+
+def patient(client: PS5Client, path: str, params: Dict[str, Any], wait_s: int) -> Dict[str, Any]:
+    """GET that waits on the console. It ends early when the recorder sees that the console is gone: a dead console never answers."""
+    box: List[Dict[str, Any]] = []
+    t = threading.Thread(target=lambda: box.append(client.request_json("GET", path, params=params, timeout=wait_s + 30)), daemon=True)
+    t.start()
+    while t.is_alive():
+        t.join(0.5)
+        gone = console_gone()
+        if t.is_alive() and gone:
+            return {"ok": False, "code": "E_NET", "data": {"kind": gone}, "hint": "The console stopped answering during the wait"}
+    return box[0] if box else {"ok": False, "code": "E_NET", "data": {}, "hint": "No answer from the console"}
+
+
+def last_log_lines() -> Dict[str, Any]:
+    rec = _klog["recorder"]
+    if not rec or not rec.file:
+        return {}
+    return {"klog_file": str(rec.file), "klog_last_lines": klog_record.read_tail(rec.file, 25)}
+
+
+def game_restart(client: PS5Client, args: Dict[str, Any]) -> Dict[str, Any]:
+    title, t0 = str(args["title_id"]), time.monotonic()
+    st = client.request_json("GET", "/console/status")
+    if not st.get("ok"):
+        return st
+    out: Dict[str, Any] = {"closed": ""}
+    now = st["data"]
+    if now.get("running"):
+        if now.get("title_id") != title and not args.get("close_other"):
+            return {"ok": False, "code": "E_GAME_RUNNING", "data": now,
+                    "hint": f"{now.get('title_id')} is running and would lose unsaved progress. Ask the user, then close_other: true"}
+        killed = client.request_json("POST", "/console/kill", body={})
+        if not killed.get("ok"):
+            return killed
+        out["closed"] = now.get("title_id")
+    crash = client.request_json("GET", "/console/crash")
+    if (crash.get("data") or {}).get("has_crash"):
+        out["crash_before"] = crash["data"]
+    while now.get("running") or now.get("ending"):
+        if time.monotonic() - t0 > 40:
+            return {"ok": False, "code": "E_TIMEOUT", "data": out, "hint": "The game did not end within 40 s, nothing was launched"}
+        time.sleep(0.5)
+        st = client.request_json("GET", "/console/status")
+        if not st.get("ok"):
+            return st
+        now = st["data"]
+    if out["closed"]:
+        time.sleep(2)      # the shell still cleans up right after the process is gone
+    started = client.request_json("POST", "/console/launch", body={"title_id": title})
+    if not started.get("ok") and (started.get("data") or {}).get("state") not in ("already_launching", "already_running"):
+        return started
+    watch_s = min(300, max(0, int(args.get("watch_s", 20))))
+    seen = patient(client, "/watch", {"title_id": title, "timeout": watch_s, "start_timeout": 30}, watch_s + 30)
+    if not seen.get("ok"):
+        return seen
+    d = seen["data"]
+    out.update(event="running" if d["event"] == "timeout" else d["event"], reason=d["reason"], crash=d["crash"], status=d["status"])
+    if out["event"] != "running":
+        return {"ok": False, "code": "E_GAME_ENDED", "data": out, "hint": "The game did not stay up: read data.crash and GET /console/crash before the next start"}
+    if args.get("screenshot", True):
+        out["screenshot"] = client.grab_screenshot(Path(args.get("out_path") or CACHE_DIR / "game_restart.jpg"))
+    return {"ok": True, "code": "E_OK", "data": out, "hint": ""}
+
+
+def klog_call(client: PS5Client, action: str, lines: int) -> Dict[str, Any]:
+    folder = CACHE_DIR / "klog"
+    rec = _klog["recorder"]
+    if action == "start" and not (rec and rec.running()):
+        rec = _klog["recorder"] = klog_record.KlogRecorder(client, folder)
+        rec.poll()      # the answer already says whether the console is there
+        rec.start()
+    elif action == "stop":
+        _klog["auto"] = False
+        if rec:
+            rec.stop()
+    elif action == "read":
+        path = rec.file if rec and rec.file else klog_record.newest(folder)
+        if not path:
+            return {"ok": False, "code": "E_FILE_NOT_FOUND", "data": {}, "hint": "nothing was recorded yet: action start"}
+        return {"ok": True, "code": "E_OK", "data": {"file": str(path), "lines": klog_record.read_tail(path, lines)}, "hint": ""}
+    elif action not in ("start", "stop", "status"):
+        return {"ok": False, "code": "E_INVALID_ARG", "data": {}, "hint": "action is start, stop, status or read"}
+    return {"ok": True, "code": "E_OK", "data": rec.status() if rec else {"running": False}, "hint": ""}
+
+
+PAD_OPEN_TIMEOUT = 45   # an open can take half a minute; a second try in between would only wait for the first
+
+
+def press(client: PS5Client, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    """Press on the virtual pad that is connected; connect one only when there is none, and leave it connected."""
+    r = client.request_json("POST", path, body=body)
+    if r.get("ok") and (r.get("data") or {}).get("pressed") is False:
+        o = client.request_json("POST", "/pad/open", body={"takeover": True, **{k: body[k] for k in ("owner",) if k in body}}, timeout=PAD_OPEN_TIMEOUT)
+        if not o.get("ok"):
+            return o
+        if not o["data"].get("opened"):
+            return {"ok": False, "code": "E_VPAD", "data": o["data"], "hint": "The virtual pad did not open, nothing was pressed: " + str(o["data"].get("detail", ""))}
+        r = client.request_json("POST", path, body=body)
+    return r
 
 
 def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
@@ -784,7 +919,7 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
         q["timeout"] = wait_s
         if args.get("need_game") is False:
             q["need_game"] = 0
-        return client.request_json("GET", "/watch", params=q, timeout=wait_s + 30)   # longer than the wait: 17 s for a crash report
+        return patient(client, "/watch", q, wait_s)      # its HTTP timeout is longer than the wait: 17 s for a crash report
     if name == "ps5_mem_read":
         return client.request_json("POST", "/mem/read", body=args)
     if name == "ps5_mem_write":
@@ -827,7 +962,8 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
     if name == "ps5_convert_screenshot":
         return convert_screenshot(Path(args["in_path"]), Path(args["out_path"]), None, int(args.get("max_dim", 1280)))
     if name == "ps5_grab_screenshot":
-        return client.grab_screenshot(Path(args["out_path"]), bool(args.get("trigger", True)), None, int(args.get("max_dim", 1280)))
+        return client.grab_screenshot(Path(args["out_path"]), bool(args.get("trigger", True)), None, int(args.get("max_dim", 1280)),
+                                      open_pad=args.get("open_pad") is not False)
     if name == "ps5_dissect_struct":
         return client.request_json("POST", "/mem/dissect", body=args)
     if name == "ps5_proc_modules":
@@ -891,7 +1027,7 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
         return client.request_json("GET", "/apps/list")
     if name == "ps5_console_control":
         act = args.get("action", "toast")
-        return client.request_json("POST", f"/console/{act}", body=args)
+        return client.request_json("POST", f"/console/{act}", body=args, timeout=45 if act == "refresh_home" else None)
     if name == "ps5_ftp_progress":
         return client.request_json("GET", "/ftp/progress")
     if name == "ps5_ftp_transfer":
@@ -911,7 +1047,7 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
         return client.request_json("GET", "/proc/files", params={"pid": args.get("pid")})
     if name == "ps5_pad_send":
         ep = "/pad/combo" if (args.get("delay_ms") or args.get("capture")) else "/pad/inject"
-        return client.request_json("POST", ep, body=args)
+        return press(client, ep, args)
     if name == "ps5_pad_macro":
         action = args.get("action", "run")
         if action not in ("run", "status", "cancel"):
@@ -920,18 +1056,18 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
         if action == "cancel":
             return client.request_json("POST", "/pad/macro/cancel", body={"id": mid} if mid else {})
         if action == "run":
-            started = client.request_json("POST", "/pad/macro", body={k: args[k] for k in ("steps", "name", "title_id", "start_timeout_ms") if k in args})
+            started = client.request_json("POST", "/pad/macro", body={k: args[k] for k in ("steps", "name", "title_id", "start_timeout_ms", "owner", "takeover", "again", "close_pad") if k in args})
             if not started.get("ok"):
                 return started
             mid = started["data"]["id"]
         wait_s = min(300, max(0, int(args.get("wait", 60))))
-        return client.request_json("GET", "/pad/macro/status", params={"id": mid, "wait": wait_s}, timeout=wait_s + 30)
+        return patient(client, "/pad/macro/status", {"id": mid, "wait": wait_s}, wait_s)
     if name == "ps5_pad_and_see":
         import time as _time
-        pressed = client.request_json("POST", "/pad/inject", body={
+        pressed = press(client, "/pad/inject", {
             "buttons": int(args["buttons"]), "hold_ms": int(args.get("hold_ms", 120)), "require_game": bool(args.get("require_game", False))
         })
-        if pressed.get("code") == "E_NO_ACTIVE_GAME":
+        if not pressed.get("ok"):
             return pressed
         delay = int(args.get("delay_ms", 350))
         if delay > 0:
@@ -963,13 +1099,24 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
             if not frontier or len(chains) >= 16:
                 break
         return {"ok": True, "static_chains": chains, "count": len(chains)}
+    if name == "ps5_port_check":
+        return {"ok": True, "code": "E_OK", "data": portkit.port_check(Path(args["path"])), "hint": ""}
+    if name == "ps5_sync_folder":
+        return portkit.sync_folder(lambda: ftp_connect(client.host, client.api_key), str(args["direction"]), Path(args["local"]), str(args["remote"]),
+                                   CACHE_DIR / "sync", bool(args.get("dry_run")))
+    if name == "ps5_perf_record":
+        return portkit.perf_record(client, float(args.get("seconds", 30)), float(args.get("interval", 1)), Path(args["out_path"]) if args.get("out_path") else None)
+    if name == "ps5_game_restart":
+        return game_restart(client, args)
+    if name == "ps5_klog_record":
+        return klog_call(client, str(args.get("action", "")), int(args.get("lines", 200)))
     if name == "ps5_api":
         return api_call(client, str(args.get("method", "GET")).upper(), str(args.get("path", "")), args.get("body"))
     if name == "ps5_install_daemon":
         return daemon_release.install(client, str(args.get("firmware", "")), CACHE_DIR, tag=str(args.get("tag") or ""), update=bool(args.get("update")))
     if name == "ps5_send_payload":
         if args.get("local_path"):
-            return client.send_payload(Path(args["local_path"]), int(args.get("port", 0)))
+            return client.send_payload(Path(args["local_path"]), int(args.get("port", 0)), float(args.get("output_seconds", 0)))
         return client.request_json("POST", "/payload/send", body={"path": args.get("remote_path", ""), "port": int(args.get("port", 0))})
     if name == "ps5_gen_aob":
         return generate_unique_aob(Path(args["eboot_path"]).read_bytes(), int(str(args["target_rva"]), 0))
@@ -993,13 +1140,38 @@ def handle_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Any:
         act = args.get("action", "status")
         if act == "status":
             return client.request_json("GET", "/pad/status")
+        if act in ("open", "reset"):
+            return client.request_json("POST", f"/pad/{act}", body={"takeover": True, **args}, timeout=PAD_OPEN_TIMEOUT)
         return client.request_json("POST", f"/pad/{act}", body=args)
     if name == "ps5_selftest":
         return client.request_json("POST", "/selftest/run", body={})
     return {"ok": False, "code": "E_UNKNOWN_TOOL", "hint": f"Unknown tool: {name}"}
 
 
+UNREACHABLE_AFTER = 3
+_net = {"failures": 0}
+
+
 def safe_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Counts requests without an answer in a row. From the third on the answer says what is down and to stop trying."""
+    record_before(client, name)
+    r = _safe_call(client, name, args)
+    if not isinstance(r, dict) or r.get("code") not in ("E_NET", "E_CONSOLE_UNREACHABLE"):
+        if isinstance(r, dict) and r.get("ok") and name not in ("ps5_klog_record",) and "data" in r:
+            _net["failures"] = 0
+        return r
+    _net["failures"] += 1
+    if _net["failures"] < UNREACHABLE_AFTER and not console_gone():     # the recorder has already tried three times
+        return r
+    kind = klog_record.loss_kind(klog_record.port_state(client.host, client.http_port), klog_record.port_state(client.host, 9021))
+    advice = {"daemon_gone": "The console is on, the daemon is not running: ps5_install_daemon.",
+              "connection_refused": "The console is on, but the daemon and the payload loader are not running: the user has to load the jailbreak and elfldr again.",
+              "console_lost": "The console is not reachable at this address: off, in rest mode, crashed, on another network or its address changed."}[kind]
+    return {"ok": False, "code": "E_CONSOLE_UNREACHABLE", "data": {"failures": _net["failures"], "kind": kind, **last_log_lines()},
+            "hint": f"{_net['failures']} requests in a row got no answer. {advice} Stop trying: tell the user now and go on with work that needs no console."}
+
+
+def _safe_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """One failing tool must not end the server: the agent would lose every tool when the console goes off."""
     try:
         return handle_mcp_call(client, name, args)
@@ -1014,6 +1186,7 @@ def safe_mcp_call(client: PS5Client, name: str, args: Dict[str, Any]) -> Dict[st
 
 
 def run_mcp_stdio(client: PS5Client) -> None:
+    _klog["auto"] = True
     for raw_line in sys.stdin:
         line = raw_line.strip()
         if not line:
@@ -1092,13 +1265,18 @@ class _Progress:
         return {"bytes": self.done, "seconds": round(el, 1), "avg_mb_s": round(self.done / el / 1048576, 2)}
 
 
+def ftp_connect(host: str, pin: str, port: int = 1337) -> Any:
+    import ftplib
+    f = ftplib.FTP(encoding="utf-8")
+    f.connect(host, port, timeout=20)
+    f.login("ps5", pin)
+    return f
+
+
 def ftp_transfer(host: str, pin: str, direction: str, local: str, remote: str,
                  ftp_port: int = 1337, quiet: bool = False) -> Dict[str, Any]:
     """Upload/download over the daemon FTP with a progress bar. direction = 'put' | 'get'."""
-    import ftplib
-    f = ftplib.FTP()
-    f.connect(host, ftp_port, timeout=20)
-    f.login("ps5", pin)
+    f = ftp_connect(host, pin, ftp_port)
     try:
         if direction == "put":
             total = os.path.getsize(local)
@@ -1205,6 +1383,9 @@ def main() -> int:
     p_pay = sub.add_parser("send-payload", help="Send .elf/.bin payload to PS5 (auto-probes 9021/9020/9022/9023)")
     p_pay.add_argument("path", type=Path)
     p_pay.add_argument("--port", type=int, default=0)
+    p_pay.add_argument("--output", type=float, default=0, help="wait this many seconds and show what the payload prints")
+    p_klog = sub.add_parser("klog-record", help="Record the console's log to a file on this PC until Ctrl+C")
+    p_klog.add_argument("--dir", type=Path, default=CACHE_DIR / "klog")
 
     for nm, hp in (("ftp-put", "Upload PC file -> PS5 over FTP with progress bar"),
                    ("ftp-get", "Download PS5 file -> PC over FTP with progress bar")):
@@ -1283,9 +1464,19 @@ def main() -> int:
         print(json.dumps(res, indent=2))
         return 0 if res["ok"] else 1
     elif args.cmd == "send-payload":
-        res = client.send_payload(args.path, args.port)
+        res = client.send_payload(args.path, args.port, args.output)
         print(json.dumps(res, indent=2))
         return 0 if res.get("ok") else 1
+    elif args.cmd == "klog-record":
+        rec = klog_record.KlogRecorder(client, args.dir)
+        print(f"Recording to {args.dir} (Ctrl+C to stop)", flush=True)
+        try:
+            rec.run()
+        except KeyboardInterrupt:
+            pass
+        print(json.dumps(rec.status(), indent=2))
+        if rec.loss and rec.file:
+            print("\n".join(klog_record.read_tail(rec.file)))
     elif args.cmd in ("ftp-put", "ftp-get"):
         res = ftp_transfer(args.host, client.api_key, args.cmd[4:], args.local, args.remote, args.ftp_port)
         print(json.dumps(res, indent=2))

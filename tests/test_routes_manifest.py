@@ -17,6 +17,9 @@ class RoutesManifest(unittest.TestCase):
                          "route table changed: if intended run `python tests/gen_routes.py --write` and review the diff "
                          "(removing or renaming an endpoint breaks API compatibility)")
 
+    def test_route_list_matches_sources(self):
+        self.assertEqual(gen_routes.ROUTE_LIST.read_text(encoding="utf-8"), gen_routes.render_list(), "run `python tests/gen_routes.py --write`")
+
     def test_documented_endpoints_exist(self):
         paths = {p for _, p in gen_routes.routes(gen_routes.sources())}
         doc = (ROOT / "docs/API_REFERENCE.md").read_text(encoding="utf-8")

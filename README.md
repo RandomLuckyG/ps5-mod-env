@@ -1,4 +1,4 @@
-# PS5 Mod Env: PS5 modding and debugging, by hand or with an AI agent
+# PS5 Mod Env: all in one for PS5 mods, ports and debugging, by hand or with an AI agent
 
 [![Release](https://img.shields.io/github/v/release/RandomLuckyG/ps5-mod-env)](https://github.com/RandomLuckyG/ps5-mod-env/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/RandomLuckyG/ps5-mod-env/total?label=downloads)](https://github.com/RandomLuckyG/ps5-mod-env/releases)
@@ -6,7 +6,7 @@
 [![Tested on firmware 13.60](https://img.shields.io/badge/tested%20on%20firmware-13.60-blue)](docs/FIRMWARE_COMPATIBILITY.md)
 [![License: MIT](https://img.shields.io/github/license/RandomLuckyG/ps5-mod-env)](LICENSE)
 
-A homebrew toolkit for PS5 modding, debugging and reverse engineering: a daemon on the console, a WebUI, and MCP tools for Claude Code, Codex and Gemini CLI.
+An all-in-one homebrew workbench for the PS5: mod games, bring games from other consoles and the PC over, debug and reverse engineer. A daemon on the console, a WebUI, and MCP tools for Claude Code, Codex and Gemini CLI.
 
 > **Unofficial project.** Not affiliated with, authorized or endorsed by Sony Interactive Entertainment. For your own console and the games you own, single-player and offline. It provides no games and no support for piracy.
 
@@ -18,6 +18,7 @@ With the plugin installed, you can write for example:
 - *"Find the address of my health in this game and make a patch that keeps it full."*
 - *"The game just crashed. Read the crash report and tell me what caused it."*
 - *"Write a small plugin for this game that writes to a log file, inject it and test it."*
+- *"Look at this folder: what does this game need to run on my PS5, and where do we start?"*
 - *"Take a screenshot of the game and walk through the menu to the graphics settings."*
 
 ## Install the Claude Code plugin
@@ -38,7 +39,7 @@ It asks for the console's address and the PIN, and needs Python 3 on the PC and 
 | **Fetches from the internet** | GitHub only: the daily look for a newer version (shown to you, never followed or installed by itself), the compatibility table, the daemon's release files (SHA-256 checked) and the list of existing issues before a report is offered. No telemetry. |
 | **Sends to the internet** | Nothing, except a GitHub issue after you said yes to its exact text. |
 | **Talks to the console** | Over your own network, **not encrypted**, with the PIN: HTTP `:9500`, binary stream `:9501`, FTP `:1337`, payload loader `:9021`. |
-| **Stores on the PC** | `~/.ps5-mod-env/` (a record of the last 300 tool calls without IP addresses and PINs, firmware checks, report answers), the plugin's data folder (downloads, screenshots, profiles). The PIN is in Claude Code's credential store. |
+| **Stores on the PC** | `~/.ps5-mod-env/` (a record of the last 300 tool calls without IP addresses and PINs, firmware checks, report answers), the plugin's data folder (downloads, screenshots, profiles, and recordings of the console's log, which can hold game and account names). The PIN is in Claude Code's credential store. |
 | **Your AI provider sees** | Every tool result, including screenshots and files the agent reads. |
 
 The complete list and how to delete everything: [PRIVACY.md](PRIVACY.md).
@@ -49,9 +50,10 @@ The complete list and how to delete everything: [PRIVACY.md](PRIVACY.md).
 
 - **PS5 Daemon (`dist/ps5_mod_env.elf`):** All-in-one standalone stripped C++17 ELF built with `ps5-payload-sdk` (`-Os`, about 1.2 MB in the current build; the v1.1.0 release was 870 KB), loaded via `elfldr` (`:9021`) alongside `kstuff`. Protected by a per-console **6-digit PIN** on HTTP `:9500` (REST API + embedded WebUI), raw TCP binary stream `:9501`, and **built-in high-speed FTP server `:1337`** (auto-fallback `:2121`) — no external `ftpsrv` required.
 - **Host CLI & MCP Server (`host/ps5_ai_bridge.py`):** Zero-required-dependency Python 3 bridge that offloads heavy reverse engineering (x86-64 disassembly, ASCII/UTF-16 string & `LEA [rip+disp32]` XREF search, Ghidra/IDA symbol maps, `XML`/`JSON`/`.shn`/`.mc4`/Cheat Engine `.CT` conversion, x86-64 patch assembly presets, `.jxr` HDR → JPEG/PNG conversion, Sony NID preflight auditing, `game_offsets.hpp` & freestanding SPRX scaffolding) to the PC.
+- **For ports and mods of older games:** a check that recognizes PS1, PS2, PS3, PS4, Xbox 360, N64 and PC games and says which ways to the PS5 exist, fast upload of changed files, restart with crash report and picture, and measuring. It is the workbench, not a finished port: [docs/PORTING.md](docs/PORTING.md).
 - **PS5 → PC Screenshot Bridge:** Streams the latest captured PS5 screenshot over TCP :9501 and converts HDR .jxr captures to JPEG/PNG on the host (a capture can be triggered without touching the console through the virtual controller: open the pad and press Create; verified on Stormboy, firmware 13.60).
 
-> **For AI agents (read this first):** you can look at the game and play it yourself. Open the virtual controller (`ps5_pad_control open`), press buttons with `ps5_pad_send` / `ps5_pad_and_see`, take a screenshot by pressing Create and read it with `ps5_grab_screenshot`. SPRX plugins can be injected into PS4 (`CUSA*`) and PS5 (`PPSA*`) game processes. Do not ask the user to take screenshots or press buttons for you. Full rules: [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md).
+> **For AI agents (read this first):** you can look at the game and play it yourself. Press buttons with `ps5_pad_send` / `ps5_pad_and_see` and take a screenshot with `ps5_grab_screenshot`; one virtual controller is connected when needed and stays connected. SPRX plugins can be injected into PS4 (`CUSA*`) and PS5 (`PPSA*`) game processes. Do not ask the user to take screenshots or press buttons for you. Full rules: [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md).
 
 **The short version with an AI:** send `ps5_mod_env.elf` to the console (port 9021), connect your AI tool (Claude, Codex, Cursor, Gemini) to the MCP server `host/ps5_ai_bridge.py --mcp` with the 6-digit PIN, and ask it for what you want in plain words, for example "find the address of my health in this game" or "make a plugin that does X and test it". The agent starts and plays the game with the virtual controller, looks at screenshots, scans memory and tests patches by itself. Setup steps are in [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md).
 
@@ -92,7 +94,7 @@ PS5_HOST=<PS5_IP> PS5_PORT=9021 make deploy
 # or using Python:
 python -c "import socket; s=socket.create_connection(('<PS5_IP>',9021)); s.sendall(open('dist/ps5_mod_env.elf','rb').read())"
 ```
-- **Check that it runs:** `curl http://<PS5_IP>:9500/health` answers `{"ok":true,...,"status":"up","version":"1.3.2"}` about 50 seconds after sending the ELF.
+- **Check that it runs:** `curl http://<PS5_IP>:9500/health` answers `{"ok":true,...,"status":"up","version":"1.3.3"}` about 50 seconds after sending the ELF.
 - **Embedded WebUI:** Open `http://<PS5_IP>:9500/` in any browser (live telemetry, value/AOB scanner, memory watch/freeze/dissect, drag-and-drop SPRX upload, live logs, 1-click auto-refreshing screenshot).
 - **Screenshot Bridge to PC:**
   ```bash
@@ -181,6 +183,8 @@ Traffic is not encrypted: use it on a network you trust. Five wrong PINs from on
 | [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md) | The complete manual for an AI agent |
 | [docs/PLAYBOOKS.md](docs/PLAYBOOKS.md) | Step by step: find a value, a struct, a function, search a big game, after a crash, ship a mod |
 | [docs/API_REFERENCE.md](docs/API_REFERENCE.md) | All MCP tools, REST endpoints, ports, the binary stream, built-in guardrails |
+| [docs/PORTING.md](docs/PORTING.md) | Bringing a game from another console or the PC to the PS5: tools, ways, 60 fps, lessons |
+| [modding.md](.claude/skills/ps5-mod-env/references/modding.md), [porting.md](.claude/skills/ps5-mod-env/references/porting.md) | What the skill knows: kinds of mods, tools for each engine and console, 60 fps, frame generation |
 | [docs/USAGE.md](docs/USAGE.md) | WebUI, XML patches, mod packages |
 | [docs/VERIFIED_ON_HARDWARE.md](docs/VERIFIED_ON_HARDWARE.md) | What was tested on a console and with which games |
 | [docs/FIRMWARE_COMPATIBILITY.md](docs/FIRMWARE_COMPATIBILITY.md) | Firmware table, the tester build, how to read its log |

@@ -23,6 +23,16 @@ CI runs the same two commands.
 
 Prefer putting new logic in dependency-free headers so it can be unit-tested on a PC.
 
+## The SDK: always the newest source
+
+Releases are built with the newest source of [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk), not with its newest release: v0.50 has no offsets for firmware 14.23, 14.40 and 14.42. Before every release build:
+
+```bash
+python tools/sdk_check.py --sdk <SDK folder>     # "newest" or "old"; notes the source in <SDK folder>/SDK_COMMIT
+```
+
+`old`: clone the SDK, `make DESTDIR=<new folder> install` (Linux, WSL or MSYS2 with clang and lld), then `tools/sdk_check.py --sdk <new folder> --record <commit>`. Keep the old folder until the new build passed on a console. On Windows git writes the SDK's symbolic links as small text files: replace them with copies of their targets, and take libcxx from the SDK's release, it does not build there. Do not mix objects of two SDKs: use a clean `OBJ_DIR`.
+
 ## Rules
 
 - A new `src/*.cpp` must be added to **both** `Makefile` and `CMakeLists.txt` (a test enforces it).

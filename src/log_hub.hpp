@@ -36,6 +36,7 @@ public:
     // Real-time klog line hook for Panic & Fault Watchdog
     using KlogCallback = void (*)(const std::string& line);
     void set_klog_callback(KlogCallback cb);
+    void set_klog_line_callback(KlogCallback cb) { klog_line_cb_.store(cb); }   // every klog line; must be quick
     static bool is_fatal_klog_signature(const std::string& line);
 
 private:
@@ -54,6 +55,7 @@ private:
     std::atomic<bool> klog_active_{false};
     std::atomic<bool> shrsv_active_{false};
     std::atomic<KlogCallback> klog_cb_{nullptr};
+    std::atomic<KlogCallback> klog_line_cb_{nullptr};
     pthread_t klog_tid_{};
     pthread_t shrsv_tid_{};
 };

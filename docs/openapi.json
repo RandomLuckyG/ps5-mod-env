@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "ps5_mod_env daemon API",
-    "version": "1.3.2",
+    "version": "1.3.3",
     "description": "Generated from the daemon sources by tests/gen_openapi.py. Every response is the envelope {ok, code, data, hint}; a 200 may also carry backup_warning. Raw endpoints (/fs, /capture) return bytes. Prefix routes: /capture, /localpkg/, /pad/."
   },
   "servers": [
@@ -350,6 +350,22 @@
         }
       }
     },
+    "/console/refresh_home": {
+      "post": {
+        "operationId": "post_console_refresh_home",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        }
+      }
+    },
     "/console/restart": {
       "post": {
         "operationId": "post_console_restart",
@@ -498,6 +514,51 @@
                 "type": "object",
                 "properties": {
                   "msg": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/crash/logs": {
+      "get": {
+        "operationId": "get_crash_logs",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_crash_logs",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title_id": {
                     "type": "string"
                   }
                 }
@@ -1695,6 +1756,24 @@
           "401": {
             "$ref": "#/components/responses/Envelope"
           }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "force": {
+                    "type": "boolean"
+                  },
+                  "owner": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -1733,6 +1812,9 @@
                   },
                   "ly": {
                     "type": "integer"
+                  },
+                  "owner": {
+                    "type": "string"
                   },
                   "r2": {
                     "type": "integer"
@@ -1866,6 +1948,9 @@
                   "ly": {
                     "type": "integer"
                   },
+                  "owner": {
+                    "type": "string"
+                  },
                   "r2": {
                     "type": "integer"
                   },
@@ -1909,11 +1994,23 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "again": {
+                    "type": "boolean"
+                  },
+                  "close_pad": {
+                    "type": "boolean"
+                  },
                   "name": {
+                    "type": "string"
+                  },
+                  "owner": {
                     "type": "string"
                   },
                   "start_timeout_ms": {
                     "type": "integer"
+                  },
+                  "takeover": {
+                    "type": "boolean"
                   },
                   "title_id": {
                     "type": "string"
@@ -2059,12 +2156,31 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "owner": {
+                    "type": "string"
+                  },
                   "user_id": {
                     "type": "integer"
                   }
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/pad/reset": {
+      "post": {
+        "operationId": "post_pad_reset",
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "400": {
+            "$ref": "#/components/responses/Envelope"
+          },
+          "401": {
+            "$ref": "#/components/responses/Envelope"
           }
         }
       }
@@ -3210,6 +3326,24 @@
             "$ref": "#/components/responses/Envelope"
           }
         },
+        "parameters": [
+          {
+            "name": "open_pad",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": false,
           "content": {
@@ -3220,6 +3354,9 @@
                   "addr": {
                     "type": "integer"
                   },
+                  "again": {
+                    "type": "boolean"
+                  },
                   "condition": {
                     "type": "string"
                   },
@@ -3229,6 +3366,9 @@
                   "is_rva": {
                     "type": "boolean"
                   },
+                  "owner": {
+                    "type": "string"
+                  },
                   "regex": {
                     "type": "string"
                   },
@@ -3237,6 +3377,9 @@
                   },
                   "source": {
                     "type": "string"
+                  },
+                  "takeover": {
+                    "type": "boolean"
                   },
                   "timeout_ms": {
                     "type": "integer"

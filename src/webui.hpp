@@ -521,8 +521,8 @@ async function padRefresh(){
 }
 async function padOpen(){
   $('padState').textContent='Opening...';
-  const r=await api('/pad/open',{});
-  if(r.ok)toast('Virtual controller open');
+  const r=await api('/pad/open',{again:true});
+  if(r.ok)toast(r.data.opened?'Virtual controller open':'Could not open it: '+r.data.detail,!r.data.opened);
   padRefresh();
 }
 async function padClose(){await api('/pad/close',{});padRefresh()}
@@ -533,7 +533,7 @@ async function padKey(mask,hold){
 async function takeShot(){
   const st=await api('/pad/status',undefined,'GET',true);
   if(!st||!st.ok||st.data.mode!=='os_virtual_pad'){
-    const o=await api('/pad/open',{});if(!o.ok)return;
+    const o=await api('/pad/open',{again:true});if(!o.ok||!o.data.opened)return;
   }
   toast('Taking a screenshot...');
   await api('/pad/inject',{buttons:1,hold_ms:1200});

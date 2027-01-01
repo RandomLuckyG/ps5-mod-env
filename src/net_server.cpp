@@ -1,4 +1,5 @@
 #include "net_server.hpp"
+#include "route_hint.hpp"
 #include "http_limits.hpp"
 #include "local_token.hpp"
 #include "safety.hpp"
@@ -619,7 +620,14 @@ HttpResponse NetServer::dispatch(const HttpRequest& req) {
     if (handle_selftest(req, jbody, resp)) return resp;
 
     resp.status = 404;
-    resp.body = err_resp("E_NOT_FOUND", "Unknown endpoint: " + req.method + " " + req.path);
+    static const char* const kRoutes[] = {
+#include "route_list.inc"
+    };
+    std::string hint = "Unknown endpoint: " + req.method + " " + req.path + " (daemon " PS5_MOD_ENV_VERSION;
+    const auto near_ones = routehint::nearest(req.path, kRoutes, sizeof(kRoutes) / sizeof(kRoutes[0]));
+    for (size_t i = 0; i < near_ones.size(); ++i) hint += (i ? ", " : "; did you mean ") + near_ones[i];
+    hint += ")";
+    resp.body = err_resp("E_NOT_FOUND", hint, "{\"version\":" + json_str(PS5_MOD_ENV_VERSION) + "}");
     return resp;
 }
 

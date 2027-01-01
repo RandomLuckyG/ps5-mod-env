@@ -61,6 +61,8 @@ uint64_t LogHub::push(const std::string& source, const std::string& level, const
     // Release mutex before invoking real-time klog callback (avoids deadlock if callback queries LogHub)
     pthread_mutex_unlock(&mu_);
     if (source == "klog") {
+        KlogCallback every = klog_line_cb_.load();
+        if (every) every(pushed_msg);
         KlogCallback cb = klog_cb_.load();
         if (cb && is_fatal_klog_signature(pushed_msg)) {
             cb(pushed_msg);

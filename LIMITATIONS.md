@@ -1,6 +1,6 @@
 # Open limitations
 
-What is still **not fixed, not proven, or limited by design** in release 1.3.0 and the 1.3.1 and 1.3.2 betas. Everything else from the old list was fixed and passed on a
+What is still **not fixed, not proven, or limited by design** in release 1.3.0 and the 1.3.1, 1.3.2 and 1.3.3 betas. Everything else from the old list was fixed and passed on a
 console; its evidence is in [docs/FIXED_LIMITATIONS.md](docs/FIXED_LIMITATIONS.md) and the CHANGELOG.
 Evidence comes from console sessions on Stormboy (CUSA14233) and Wukong (PPSA23226), firmware 13.60, one console. Nothing here has been tried on another firmware.
 
@@ -8,7 +8,7 @@ Status words: **by design** (will not change), **not possible** (explained), **u
 
 | # | Limit | Status | What would close it |
 |---|---|---|---|
-| 1 | A whole-console kernel panic produces no crash report | not possible | The daemon dies with the console, so nothing is left to write the report. The next start could read a saved klog, but the kernel does not keep one. |
+| 1 | A whole-console kernel panic produces no crash report | not possible | The daemon dies with the console, so nothing is left to write the report. `ps5_klog_record` keeps the log on the PC up to about a second before; no panic has been caught with it yet. |
 | 2 | Plugin hooks only support "return this constant" (`ret_int`) | partial | A general detour from a plugin: the daemon would have to accept plugin code addresses, a larger and riskier feature. |
 | 3 | Plugin hooks: 64-hook limit and 10 requests per tick | untested on a console (unit tests only) | Install 64 hooks on a game and remove them again. |
 | 4 | VFS redirects only affect files the game has not opened yet; the hook goes in within seconds of the start; at most 8 redirects; one game at a time | partial, opt-in | Starting the game suspended so the hook is in place before the first `open`. This setup (elfldr + kstuff) does not offer it. |
@@ -19,9 +19,12 @@ Status words: **by design** (will not change), **not possible** (explained), **u
 | 9 | Network watch: a long outage (minutes) and the "daemon stops answering on its own port" case were never run. Switching to another network was tested twice (the daemon logged "reopening the servers" and HTTP and FTP answered at the new address) | partly tested | Switch the console's network off for about two minutes with the daemon running; the second case cannot be caused on purpose. |
 | 10 | A game process stuck after `/console/kill` and `E_LOADER_NOT_READY` seen once or twice | likely cause fixed, never reproduced | The alive check counted a zombie as alive; it now uses the process state, kill waits and escalates. If it happens again: note `GET /logs`, `GET /proc/active` and the process state in the error text. |
 | 11 | The page-protection fallback of the memory reader (execute-only pages) never ran on a console | unproven | The normal kernel read always succeeded first. Reading 33 execute-only mappings left their protection unchanged. |
-| 13 | Firmware and consoles: everything was tested on firmware 13.60, one console, two games. The 1.3.1 and 1.3.2 betas (newer SDK) also passed on 13.60. Its offsets for firmware 14.23, 14.40 and 14.42 have not been run | untested elsewhere | Outside testers on other firmware versions and titles: send `ps5_mod_env_tester.elf`, follow the on-screen messages and report with the firmware report form. Firmware 14.xx also needs a kstuff build that supports it. |
+| 13 | Firmware and consoles: everything was tested on firmware 13.60, one console, two games. The 1.3.1, 1.3.2 and 1.3.3 betas (newer SDK) also passed on 13.60. Its offsets for firmware 14.23, 14.40 and 14.42 have not been run | untested elsewhere | Outside testers on other firmware versions and titles: send `ps5_mod_env_tester.elf`, follow the on-screen messages and report with the firmware report form. Firmware 14.xx also needs a kstuff build that supports it. |
 | 14 | Lua scripting | postponed | `docs/LUA_DESIGN.md` (design only, no runtime). |
 | 15 | The whole console went down once (2026-12-31) while a 1.3.1 beta daemon was being replaced after many memory tests | cause not proven | 1.3.2 puts all kernel access behind one lock and does not exit in the middle of it; 4 replacements after that passed. Save your game and close it before you replace the daemon. |
+| 16 | Virtual controller: taking over a wireless pad and giving it back with the PS button works (tested). Not tested: a pad on a USB cable, and PS pressed in the middle of a macro | partly tested | Press PS during a macro: it has to stop with `E_USER_HAS_PAD`. Repeat with a cable. |
+| 17 | `POST /console/refresh_home` removes what other homebrew put into the home screen (seen: an added icon was gone) until it is loaded again | by design | Load that homebrew again. |
+| 18 | `ps5_port_check` only reads files. Its advice for PS1, PS2, PS3, Xbox 360 and N64 games comes from the named projects, this project has not ported one | partial | Reports from people who did it. |
 
 ## Rules that stay
 One game at a time with kstuff + shadowmount+ (close the game and wait for `E_NO_ACTIVE_GAME` before launching another). Memory tools one at a time on a game. Back up saves first. Single-player and offline use.
@@ -37,5 +40,5 @@ One game at a time with kstuff + shadowmount+ (close the game and wait for `E_NO
 - **Crash reports** come from the kernel's own crash dump (signal or exception, fault address, registers, backtrace, modules; `GET /console/crash`). A console-wide kernel panic cannot be reported.
 - **Hooks:** the trampoline displaces whole instructions and refuses RIP-relative or relative-branch prologues (`E_HOOK_UNSAFE_PROLOGUE`); hooks are written while the game's threads are stopped (needs kstuff; without it the write happens without stopping them, with a warning in the log); code the small decoder does not know is refused (`E_HOOK_UNKNOWN_PROLOGUE`) unless you send `allow_unknown_prologue: true`, which keeps the old 14-byte copy with a warning in the log and can crash the game.
 - **Plugins:** injected by manual mapping; imports must come from `libkernel`. `mmap(PROT_EXEC)` inside a plugin gives non-executable pages; use a static array in the plugin (the whole image is a private RWX mapping) or `/exec/alloc_cave`. File logs work because the daemon creates `/data/ps5_mod_env/plugin_logs` at start.
-- **Virtual controller:** the first `open` creates the device and the console assigns it to the current user (it may show its "who is using this controller" screen; the daemon presses Cross on it by itself). Call `close` when done.
+- **Virtual controller:** the first `open` creates the device and the console assigns it to the current user (it may show its "who is using this controller" screen; the daemon presses Cross on it by itself). It stays connected until you call `close` or nothing was pressed for 10 minutes.
 - **Firmware:** everything above was verified on firmware 13.60 only. See [docs/FIRMWARE_COMPATIBILITY.md](docs/FIRMWARE_COMPATIBILITY.md) and the tester ELF.

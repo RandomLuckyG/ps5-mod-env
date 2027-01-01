@@ -15,6 +15,7 @@
 #ifndef PS5MOD_CRASH_DUMP_HPP
 #define PS5MOD_CRASH_DUMP_HPP
 
+#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -167,6 +168,39 @@ inline Dump parse_last_dump(const std::vector<std::string>& lines, long want_pid
         if (d.found && (want_pid <= 0 || d.pid == want_pid)) return d;
     }
     return Dump();
+}
+
+// One line per process every few seconds; it pushes the interesting lines out of a short log tail.
+inline bool is_noise(const std::string& line) { return line.find("[SceShellCore] FMEM") != std::string::npos; }
+
+// Does a line in the log of an ended game speak of a fault? "default" and the table of signal handlers do not.
+inline bool speaks_of_fault(const std::string& line) {
+    std::string low = line;
+    for (char& c : low) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    for (const char* k : {"sigsegv", "sigbus", "sigill"}) {
+        size_t p = low.find(k);
+        if (p == std::string::npos) continue;
+        p = low.find_first_not_of(": \t", p + strlen(k));
+        if (p != std::string::npos && (low.compare(p, 6, "normal") == 0 || low.compare(p, 8, "altstack") == 0)) return false;
+        return true;
+    }
+    if (low.find("panic") != std::string::npos || low.find("rip=") != std::string::npos) return true;
+    for (size_t p = low.find("fault"); p != std::string::npos; p = low.find("fault", p + 1))
+        if (p < 2 || low.compare(p - 2, 2, "de") != 0) return true;
+    return false;
+}
+
+// The last `max` useful lines before the crash: up to the start of the last dump (when this crash has
+// one), or up to `trigger`.
+inline std::vector<std::string> lines_before(const std::vector<std::string>& lines, const std::string& trigger, bool has_dump, size_t max) {
+    size_t end = lines.size();
+    for (size_t i = lines.size(); i-- > 0;) {
+        if (has_dump ? starts_with(lines[i], "# A user thread receives a fatal signal") : lines[i] == trigger) { end = i; break; }
+    }
+    std::vector<std::string> out;
+    for (size_t i = end; i-- > 0 && out.size() < max;)
+        if (!is_noise(lines[i]) && trim(lines[i]) != "#") out.push_back(lines[i]);
+    return std::vector<std::string>(out.rbegin(), out.rend());
 }
 
 }  // namespace crashdump

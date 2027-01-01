@@ -1,6 +1,6 @@
 ---
 name: ps5-mod-env
-description: Work on a PS5 through ps5-mod-env - install or update its daemon on the console, find values and make patches or cheats, reverse engineer, hook, write and inject SPRX plugins, port and debug games, read crashes, take screenshots, press buttons on a virtual controller. Use when the task touches a PS5 console, a PPSA or CUSA title, an ELF payload, elfldr or kstuff, or the ps5_* tools.
+description: Work on a PS5 through ps5-mod-env - install or update its daemon on the console, find values and make patches or cheats, reverse engineer, hook, write and inject SPRX plugins, port games from other consoles or the PC to the PS5, mod and debug them, read crashes, take screenshots, press buttons on a virtual controller. Use when the task touches a PS5 console, a PPSA or CUSA title, an ELF payload, elfldr or kstuff, or the ps5_* tools.
 ---
 
 # ps5-mod-env
@@ -13,7 +13,8 @@ A daemon on the console (REST :9500, FTP :1337) and an MCP server on the PC with
 - **Never read `DEVICE` memory or live-scan an executable image over 32 MB** (`include_device`, `include_image`). Both have hung the console. Search a dump on the PC instead.
 - **One game at a time.** To switch: kill, wait until none runs, launch.
 - Write only under `/data/` and `/mnt/usb0/`. Never touch system processes (`SceShellCore`, `SceShellUI`, `SceSysCore`).
-- No answer from the console: no retry loop. Say so and do work that needs no console. Five wrong PINs lock you out for 60 seconds.
+- **No answer from the console: three tries, then stop.** `E_CONSOLE_UNREACHABLE` counts for you and says what is down (`kind`) and which log lines came last. Tell the user at once that the console is not reachable, and do work that needs no console. No waiting, no loop. Five wrong PINs lock you out for 60 seconds.
+- Never restart `SceShellUI` yourself. `ps5_console_control refresh_home` is the one safe way (new icons, no game open); things that other homebrew put into the home screen are gone until they are loaded again.
 - Never write the console's address or PIN to a file, a log or a commit.
 - "It works" needs a test on the console: a screenshot, a value read back or the user's word. A log line is only a hint. Firmware 13.60 is the only one tested by the project.
 
@@ -25,7 +26,10 @@ A daemon on the console (REST :9500, FTP :1337) and an MCP server on the PC with
 | Tools, but the daemon does not answer | Section 3 |
 | `E_UNAUTHORIZED` | Ask for the PIN (notification on the PS5, or `/data/ps5_mod_env/pin.log`). Do not guess |
 | `ps5_snapshot` works | Look at `game`, title and version. **Read `references/playbooks.md` before you plan or start**: it has the exact tools in order for a patch, a struct, a hook, a plugin and a port |
+| A mod | **`references/modding.md`**: which kind, tools for each engine, steps, what goes wrong; then `playbooks.md` |
+| A port to the PS5 (from PS1, PS2, PS3, PS4, Xbox 360, N64, PC ...), 60 fps, frame generation | **`references/porting.md` first**: the way, the tools for each console, speed, mods |
 | Something fails | `references/troubleshooting.md` |
+| You do not know how | Look it up (web, the project's README), check it, and write it to the docs of the user's project with its source: `references/porting.md`, "Learn what is missing" |
 
 Once per session run `python scripts/update_check.py`. It looks at GitHub at most once a day and changes nothing.
 - `changed`: tell the user in one or two lines what is new and how to update (`how_to_update`). Update only when the user agrees. `newest_release` newer than the version in `/health`: offer it once.
@@ -49,10 +53,23 @@ The complete manual is `AI_AGENT_GUIDE.md` in the root of the repository or plug
 
 ## 4. See, play, wait
 
-- **You can see and play the game.** `ps5_pad_control open`, then `ps5_pad_and_see` presses and returns a picture; `ps5_pad_send` only presses. Do not ask the user for buttons or screenshots. Look at the picture before the next press (Cross on "New Game" can overwrite a save), and `close` the pad at the end.
-- A picture with `fresh: false` is old. Do not judge by it.
+- **You can see and play the game.** `ps5_pad_and_see` presses and returns a picture, `ps5_pad_send` only presses, `ps5_grab_screenshot` only looks. Do not ask the user for buttons or screenshots. Look at the picture before the next press: Cross on "New Game" can overwrite a save.
+- **One virtual pad, and it stays connected.** These tools use the pad that is there and connect one only when there is none. Never close and open it between steps or for a screenshot. Close it at the end of the work, or at once when the user wants to play.
+- **Taking over is your job.** `open` shows a message on the TV and disconnects the user's pad by itself. Tell the user that you took over; do not ask them to switch their pad off.
+
+| The pad | Do this |
+|---|---|
+| Is one connected? | `ps5_pad_control status`: `open`, `device_id`, `controllers` |
+| Presses change nothing (`changed_percent` about 0, picture `fresh`) | `ps5_pad_control reset` once (disconnects twice and opens again), press again. Still nothing: the game has to start with the pad connected, `ps5_game_restart` (unsaved progress is lost: ask, unless you started the game yourself) |
+| `E_USER_HAS_PAD` | The user pressed PS and took the controller back. Stop pressing, say so, go on with other work. `again: true` only after the user agrees |
+| `E_BUSY` | Another client or a macro presses. Do not open a second pad; wait or ask |
+| `E_NO_NEW_CAPTURE` | No new picture was made. Reset the pad once; some screens block screenshots |
+
+- The same path through a menu twice: store it as a macro (`ps5_pad_macro`) instead of finding it again.
 - **A crash does not wake you.** Never wait with a plain sleep. Use `ps5_wait_event` (up to 300 seconds, answers at once on an exit or a crash; needs daemon 1.3.2 or newer) or `ps5_wait_until` (30 seconds at most, repeat it), and after every wait check `ps5_snapshot`: same game, same pid? Game gone: stop pressing (you would press on the home screen), read `GET /console/crash`, tell the user.
-- Before a relaunch save `GET /console/crash` and the game's or plugin's own log: the next start overwrites most of them.
+- **Restart a game with `ps5_game_restart`**: it keeps the crash report, closes, waits, launches, watches and takes a picture. Register the game's own log once (`POST /crash/logs {title_id, paths}`) and it is copied at every crash and before every start; otherwise copy it yourself, the next start overwrites most logs.
+- **The kernel log is recorded by itself** before risky tools (`ps5_klog_record status` names the file). After the whole console went down: read it first (`ps5_klog_record read`), say what the last lines show, and do not repeat the step that came before it unchanged. Daemon older than 1.3.3 or another bridge: start it yourself.
+- `closed_by_daemon` in `GET /console/status` is you closing the game, not a crash.
 - Plugins work on PS4 (`CUSA*`) and PS5 (`PPSA*`) titles.
 
 ## 5. Work without stopping
@@ -61,6 +78,12 @@ The complete manual is `AI_AGENT_GUIDE.md` in the root of the repository or plug
 - Blocked: write the question down, take the sensible default or another task, and ask all open questions together at the end.
 - Stop and ask only for: something that cannot be undone or can lose the user's data (saves, installed titles, reboot or shutdown with a game open), publishing, a step the console needs a person for, or when nothing else is left.
 - The same step fails three times: change the approach.
+- **Act, do not ponder.** You know enough for a test on the console: run it, it answers faster than thinking. Two ways look equal: take the one that is easier to undo and say which.
+- **Do not test again what already passed.** Keep a list of what was tested, with the build and the result, and read it before you plan a run.
+- Prefer one run that answers several questions over several runs. Before a run write down what you expect to see.
+- The user is there: say in one line what you are about to do on the console, and what they will see. A step takes over a minute: say what it waits for. Asked "what is happening?": answer first, then go on.
+- The user plays or downloads something on the console: do not close the game, replace the daemon or take the controller.
+- Finished building is not finished: send it, run it, look at it. And tell the user exactly which build is on the console.
 
 ## 6. Offer a report when you find something new
 
